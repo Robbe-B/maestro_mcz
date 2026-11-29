@@ -11,6 +11,7 @@ from typing import cast
 from ..models.model_definitions import SUPPORTED_ALARM_CODES
 from ..models.models_types import (
     CounterMczConfigItem,
+    InstallationRule,
     MczConfigItem,
     MczResponseSource,
     MczStoveModelGeneration,
@@ -52,6 +53,29 @@ def get_response_value(
             else MczStoveModelGeneration.M2_PLUS
         ]
     return read_response_value(source, state, status, name)
+
+
+def is_installation_supported(
+    rule: InstallationRule,
+    model_name: str | None,
+    generation: MczStoveModelGeneration,
+    state: State | None,
+    *,
+    measured_temperature: bool = False,
+) -> bool:
+    """Extract the cached installation code and apply its transport-neutral rule."""
+    if state is None:
+        return False
+    installation: int | None = None
+    if rule.installation_sensor_get_name is not None:
+        value = read_response_value(
+            MczResponseSource.STATE, state, None, rule.installation_sensor_get_name
+        )
+        if type(value) is int:
+            installation = value
+    return rule.supports(
+        model_name, generation, installation, measured_temperature=measured_temperature
+    )
 
 
 def normalize_sensor_value(

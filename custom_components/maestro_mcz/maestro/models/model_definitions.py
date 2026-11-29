@@ -23,6 +23,7 @@ from .models_types import (
     CounterMczConfigItem,
     DateTimeMczConfigItem,
     FanMczConfigItem,
+    InstallationRule,
     MczResponseSource,
     MczStoveModelGeneration,
     NumberMczConfigItem,
@@ -33,6 +34,7 @@ from .models_types import (
     SwitchMczConfigItem,
     ThermostatMczConfigItem,
     TimeSyncButtonMczConfigItem,
+    WaterHeaterMczConfigItem,
 )
 
 SUPPORTED_ALARM_CODES = frozenset(
@@ -206,6 +208,121 @@ supported_thermostats = [
         value_response_source=MczResponseSource.STATUS,
         sensor_set_name_m1="m1_set_amb3",
         sensor_set_name_m2="set_amb3",
+    ),
+]
+
+# Keep the generation-specific rules explicit. M1 uses NTC
+# inputs (0: probe, 1: thermostat, 255: disconnected), not conf_imp.
+# M2 uses installations 1-6. Installation 2 is instantaneous
+# sanitary water, not the domestic storage tank requested here.
+# Storage uses installations 3/4; buffer uses 5/6. The first of each pair
+# has a thermostat, the second a temperature probe.
+HEATING_WATER_INSTALLATIONS = {
+    MczStoveModelGeneration.M1: InstallationRule(
+        model_keyword="hydro", generation=MczStoveModelGeneration.M1
+    ),
+    MczStoveModelGeneration.M2_PLUS: InstallationRule(
+        model_keyword="hydro",
+        generation=MczStoveModelGeneration.M2_PLUS,
+        installation_sensor_get_name="conf_imp",
+        supported_installations=frozenset({1, 2, 3, 4, 5, 6}),
+        measured_temperature_installations=frozenset({1, 2, 3, 4, 5, 6}),
+    ),
+}
+DOMESTIC_WATER_INSTALLATIONS = {
+    MczStoveModelGeneration.M1: InstallationRule(
+        model_keyword="hydro",
+        generation=MczStoveModelGeneration.M1,
+        installation_sensor_get_name="ingr_ntc3",
+        supported_installations=frozenset({0, 1}),
+        measured_temperature_installations=frozenset({0}),
+    ),
+    MczStoveModelGeneration.M2_PLUS: InstallationRule(
+        model_keyword="hydro",
+        generation=MczStoveModelGeneration.M2_PLUS,
+        installation_sensor_get_name="conf_imp",
+        supported_installations=frozenset({3, 4}),
+        measured_temperature_installations=frozenset({4}),
+    ),
+}
+BUFFER_INSTALLATIONS = {
+    MczStoveModelGeneration.M1: InstallationRule(
+        model_keyword="hydro",
+        generation=MczStoveModelGeneration.M1,
+        installation_sensor_get_name="ingr_ntc2",
+        supported_installations=frozenset({0, 1}),
+        measured_temperature_installations=frozenset({0}),
+    ),
+    MczStoveModelGeneration.M2_PLUS: InstallationRule(
+        model_keyword="hydro",
+        generation=MczStoveModelGeneration.M2_PLUS,
+        installation_sensor_get_name="conf_imp",
+        supported_installations=frozenset({5, 6}),
+        measured_temperature_installations=frozenset({6}),
+    ),
+}
+
+supported_water_heaters = [
+    WaterHeaterMczConfigItem(
+        user_friendly_name="Heating water",
+        translation_key="heating_water",
+        stove_model_generation=MczStoveModelGeneration.M1,
+        sensor_get_name="set_cald",
+        sensor_set_name="m1_set_cald",
+        sensor_set_config_name="temp_avanzate",
+        current_temperature_sensor_get_name="temp_caldaia",
+        installation_rule=HEATING_WATER_INSTALLATIONS[MczStoveModelGeneration.M1],
+    ),
+    WaterHeaterMczConfigItem(
+        user_friendly_name="Domestic hot water",
+        translation_key="domestic_hot_water",
+        stove_model_generation=MczStoveModelGeneration.M1,
+        sensor_get_name="set_boiler",
+        sensor_set_name="m1_set_boiler",
+        sensor_set_config_name="temp_avanzate",
+        current_temperature_sensor_get_name="temp_bollitore",
+        installation_rule=DOMESTIC_WATER_INSTALLATIONS[MczStoveModelGeneration.M1],
+    ),
+    WaterHeaterMczConfigItem(
+        user_friendly_name="Buffer tank",
+        translation_key="buffer_tank",
+        stove_model_generation=MczStoveModelGeneration.M1,
+        sensor_get_name="set_puffer",
+        sensor_set_name="m1_set_puffer",
+        sensor_set_config_name="temp_avanzate",
+        current_temperature_sensor_get_name="temp_puffer",
+        installation_rule=BUFFER_INSTALLATIONS[MczStoveModelGeneration.M1],
+    ),
+    WaterHeaterMczConfigItem(
+        user_friendly_name="Heating water",
+        translation_key="heating_water",
+        stove_model_generation=MczStoveModelGeneration.M2_PLUS,
+        sensor_get_name="set_cald",
+        sensor_set_name="set_cald",
+        sensor_set_config_name="cmd_temp_set_caldaia",
+        current_temperature_sensor_get_name="temp_caldaia",
+        installation_rule=HEATING_WATER_INSTALLATIONS[MczStoveModelGeneration.M2_PLUS],
+        maximum_temperature_sensor_get_name="temp_max_mand",
+    ),
+    WaterHeaterMczConfigItem(
+        user_friendly_name="Domestic hot water",
+        translation_key="domestic_hot_water",
+        stove_model_generation=MczStoveModelGeneration.M2_PLUS,
+        sensor_get_name="set_boiler",
+        sensor_set_name="set_boiler",
+        sensor_set_config_name="RA_Boiler",
+        current_temperature_sensor_get_name="temp_bollitore",
+        installation_rule=DOMESTIC_WATER_INSTALLATIONS[MczStoveModelGeneration.M2_PLUS],
+    ),
+    WaterHeaterMczConfigItem(
+        user_friendly_name="Buffer tank",
+        translation_key="buffer_tank",
+        stove_model_generation=MczStoveModelGeneration.M2_PLUS,
+        sensor_get_name="set_puffer",
+        sensor_set_name="set_puffer",
+        sensor_set_config_name="RA_puffer",
+        current_temperature_sensor_get_name="temp_puffer",
+        installation_rule=BUFFER_INSTALLATIONS[MczStoveModelGeneration.M2_PLUS],
     ),
 ]
 
@@ -687,7 +804,7 @@ supported_sensors = [
         },
     ),
     SensorMczConfigItem(
-        "Water temperature",
+        "Heating water temperature",
         "temp_caldaia",
         "water_temperature",
         UnitOfTemperature.CELSIUS,
@@ -700,6 +817,20 @@ supported_sensors = [
             MczStoveModelGeneration.M1: MczResponseSource.STATUS,
             MczStoveModelGeneration.M2_PLUS: MczResponseSource.STATE,
         },
+        installation_rules=HEATING_WATER_INSTALLATIONS,
+    ),
+    SensorMczConfigItem(
+        "Domestic hot water temperature",
+        "temp_bollitore",
+        "domestic_hot_water_temperature",
+        UnitOfTemperature.CELSIUS,
+        None,
+        None,
+        SensorDeviceClass.TEMPERATURE,
+        SensorStateClass.MEASUREMENT,
+        True,
+        value_response_source=MczResponseSource.STATE,
+        installation_rules=DOMESTIC_WATER_INSTALLATIONS,
     ),
     SensorMczConfigItem(
         "Buffer tank temperature",
@@ -712,6 +843,7 @@ supported_sensors = [
         SensorStateClass.MEASUREMENT,
         True,
         value_response_source=MczResponseSource.STATUS,
+        installation_rules=BUFFER_INSTALLATIONS,
     ),
     SensorMczConfigItem(
         "Wi-Fi probe temperature",

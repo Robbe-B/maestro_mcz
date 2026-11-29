@@ -35,6 +35,15 @@
       }
   },
   "exceptions": {
+    "water_heater_unavailable": {
+      "message": "Dit watercircuit kan momenteel geen doeltemperatuur ontvangen."
+    },
+    "water_heater_invalid_temperature": {
+      "message": "De temperatuur moet tussen {minimum} en {maximum} graden Celsius liggen."
+    },
+    "water_heater_whole_temperature": {
+      "message": "Dit watercircuit vereist een doeltemperatuur in hele graden."
+    },
     "device_removal_still_linked": {
       "message": "Deze kachel is nog gekoppeld aan je Maestro-account. Ontkoppel hem in de officiele MCZ-app voordat je hem uit Home Assistant probeert te verwijderen."
     },
@@ -79,6 +88,11 @@
     }
   },
   "entity": {
+    "water_heater": {
+      "heating_water": {"name": "Verwarmingswater", "state": {"on": "Aan", "off": "Uit"}},
+      "domestic_hot_water": {"name": "Sanitair warm water", "state": {"on": "Aan", "off": "Uit"}},
+      "buffer_tank": {"name": "Buffervat", "state": {"on": "Aan", "off": "Uit"}}
+    },
     "binary_sensor": {
       "alarm": {
         "name": "Alarm"
@@ -217,7 +231,10 @@
         "name": "Omgevingstemperatuur"
       },
       "water_temperature": {
-        "name": "Watertemperatuur"
+        "name": "Verwarmingswatertemperatuur"
+      },
+      "domestic_hot_water_temperature": {
+        "name": "Sanitair warmwatertemperatuur"
       },
       "puffer_temperature": {
         "name": "Buffervattemperatuur"

@@ -190,6 +190,79 @@ class ThermostatMczConfigItem(MczConfigItem):
         self.value_response_source = value_response_source
 
 
+@dataclass(frozen=True)
+class InstallationRule:
+    """Declare model, generation and installation support independently of transport."""
+
+    model_keyword: str
+    generation: MczStoveModelGeneration
+    installation_sensor_get_name: str | None = None
+    supported_installations: frozenset[int] = frozenset()
+    measured_temperature_installations: frozenset[int] = frozenset()
+
+    def supports(
+        self,
+        model_name: str | None,
+        generation: MczStoveModelGeneration,
+        installation: int | None,
+        *,
+        measured_temperature: bool = False,
+    ) -> bool:
+        """Check scalar installation data, distinguishing measurements from targets."""
+        if (
+            not isinstance(model_name, str)
+            or self.model_keyword.casefold() not in model_name.casefold()
+            or generation is not self.generation
+        ):
+            return False
+        if self.installation_sensor_get_name is None:
+            return True
+        allowed = (
+            self.measured_temperature_installations
+            if measured_temperature
+            else self.supported_installations
+        )
+        return type(installation) is int and installation in allowed
+
+
+@dataclass(kw_only=True)
+class WaterHeaterMczConfigItem(MczConfigItem):
+    """Bind one Hydro circuit to its target, reading and installation rules.
+
+    M1 discovers tanks through probe inputs; M2 discovers them through the
+    installation number. Selectable thermostat circuits have a target but no
+    measured water temperature. These rules do not control stove power.
+    """
+
+    current_temperature_sensor_get_name: str = ""
+    installation_rule: InstallationRule
+    maximum_temperature_sensor_get_name: str | None = None
+    value_response_source: MczResponseSource = MczResponseSource.STATE
+
+    def __init__(
+        self,
+        *,
+        user_friendly_name: str,
+        translation_key: str,
+        stove_model_generation: MczStoveModelGeneration,
+        sensor_get_name: str,
+        sensor_set_name: str,
+        sensor_set_config_name: str,
+        current_temperature_sensor_get_name: str,
+        installation_rule: InstallationRule,
+        maximum_temperature_sensor_get_name: str | None = None,
+    ) -> None:
+        """Declare concrete Cloud bindings without storing a stove's live state."""
+        super().__init__(user_friendly_name, stove_model_generation)
+        self.translation_key = translation_key
+        self.sensor_get_name = sensor_get_name
+        self.sensor_set_name = sensor_set_name
+        self.sensor_set_config_name = sensor_set_config_name
+        self.current_temperature_sensor_get_name = current_temperature_sensor_get_name
+        self.installation_rule = installation_rule
+        self.maximum_temperature_sensor_get_name = maximum_temperature_sensor_get_name
+
+
 @dataclass
 class FanMczConfigItem(MczConfigItem):
     """Declare fan readings, enable flags and mode-dependent command groups."""
@@ -621,6 +694,7 @@ class SensorMczConfigItem(MczConfigItem):
     state_class: SensorStateClass | None = None
     api_value_renames: dict[str, str] | None = None
     raw_text_attribute: str | None = None
+    installation_rules: dict[MczStoveModelGeneration, InstallationRule] | None = None
 
     def __init__(
         self,
@@ -638,6 +712,8 @@ class SensorMczConfigItem(MczConfigItem):
             MczResponseSource | dict[MczStoveModelGeneration, MczResponseSource]
         ) = MczResponseSource.STATE,
         raw_text_attribute: str | None = None,
+        installation_rules: dict[MczStoveModelGeneration, InstallationRule]
+        | None = None,
     ) -> None:
         """Create a 'Sensor' MCZ config item."""
         super().__init__(user_friendly_name, None)
@@ -652,6 +728,7 @@ class SensorMczConfigItem(MczConfigItem):
         self.api_value_renames = api_value_renames
         self.value_response_source = value_response_source
         self.raw_text_attribute = raw_text_attribute
+        self.installation_rules = installation_rules
 
 
 @dataclass(kw_only=True)

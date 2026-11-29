@@ -35,6 +35,15 @@
     }
   },
   "exceptions": {
+    "water_heater_unavailable": {
+      "message": "Ce circuit d'eau ne peut pas recevoir de température de consigne actuellement."
+    },
+    "water_heater_invalid_temperature": {
+      "message": "La température doit être comprise entre {minimum} et {maximum} degrés Celsius."
+    },
+    "water_heater_whole_temperature": {
+      "message": "Ce circuit d'eau nécessite une consigne en degrés entiers."
+    },
     "device_removal_still_linked": {
       "message": "Ce poêle est toujours associé à votre compte Maestro. Dissociez-le dans l'application officielle MCZ avant d'essayer de le supprimer de Home Assistant."
     },
@@ -79,6 +88,11 @@
     }
   },
   "entity": {
+    "water_heater": {
+      "heating_water": {"name": "Eau de chauffage", "state": {"on": "Allumé", "off": "Éteint"}},
+      "domestic_hot_water": {"name": "Eau chaude sanitaire", "state": {"on": "Allumé", "off": "Éteint"}},
+      "buffer_tank": {"name": "Ballon tampon", "state": {"on": "Allumé", "off": "Éteint"}}
+    },
     "binary_sensor": {
       "alarm": {
         "name": "Alarme"
@@ -217,7 +231,10 @@
         "name": "Température ambiante"
       },
       "water_temperature": {
-        "name": "Température de l'eau"
+        "name": "Température de l'eau de chauffage"
+      },
+      "domestic_hot_water_temperature": {
+        "name": "Température de l'eau chaude sanitaire"
       },
       "puffer_temperature": {
         "name": "Température du ballon tampon"

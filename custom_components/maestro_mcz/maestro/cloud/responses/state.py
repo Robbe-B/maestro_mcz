@@ -65,6 +65,7 @@ class State:
     conf_imp: int | None = None
     stato_valv: bool | None = None
     temp_caldaia: float | None = None
+    temp_max_mand: float | None = None
     set_cald: float | None = None
     ist_neg_cald: float | None = None
     ist_pos_cald: float | None = None
@@ -197,6 +198,8 @@ class State:
                             self.stato_valv = json[key]
                         case "temp_caldaia":
                             self.temp_caldaia = json[key]
+                        case "temp_max_mand":
+                            self.temp_max_mand = json[key]
                         case "set_cald":
                             self.set_cald = json[key]
                         case "ist_neg_cald":

@@ -619,12 +619,15 @@ async def test_empty_model_does_not_invent_controls(
         assert len(discovered_entities) == 0
 
 
-@pytest.mark.parametrize("platform", [str(platform) for platform in PLATFORMS])
+@pytest.mark.parametrize(
+    "platform",
+    [str(platform) for platform in PLATFORMS if str(platform) != "water_heater"],
+)
 def test_regular_entities_require_coordinator_and_stove_connectivity(
     entities, coordinator, stove, platform
 ):
     """Make controls unavailable when either HA, the cloud, or the stove cannot communicate."""
-    # 1. Exclude connection indicators; they explain failures rather than control the stove.
+    # 1. This air stove has no water circuits; exclude its connection indicators too.
     regular_controls = [
         control
         for control in entities[platform]

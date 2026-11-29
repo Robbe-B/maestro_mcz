@@ -35,6 +35,15 @@
     }
   },
   "exceptions": {
+    "water_heater_unavailable": {
+      "message": "This water circuit cannot currently accept a target."
+    },
+    "water_heater_invalid_temperature": {
+      "message": "Temperature must be between {minimum} and {maximum} degrees Celsius."
+    },
+    "water_heater_whole_temperature": {
+      "message": "This water circuit requires a whole-degree target."
+    },
     "device_removal_still_linked": {
       "message": "This stove is still linked to your Maestro account. Unlink it in the official MCZ app before trying to delete it from Home Assistant."
     },
@@ -79,6 +88,11 @@
     }
   },
   "entity": {
+    "water_heater": {
+      "heating_water": {"name": "Heating water", "state": {"on": "On", "off": "Off"}},
+      "domestic_hot_water": {"name": "Domestic hot water", "state": {"on": "On", "off": "Off"}},
+      "buffer_tank": {"name": "Buffer tank", "state": {"on": "On", "off": "Off"}}
+    },
     "binary_sensor": {
       "alarm": {
         "name": "Alarm"
@@ -217,10 +231,13 @@
         "name": "Ambient temperature"
       },
       "water_temperature": {
-        "name": "Water temperature"
+        "name": "Heating water temperature"
       },
       "puffer_temperature": {
         "name": "Buffer tank temperature"
+      },
+      "domestic_hot_water_temperature": {
+        "name": "Domestic hot water temperature"
       },
       "wifi_probe_temperature": {
         "name": "Wi-Fi probe temperature"

@@ -1979,7 +1979,7 @@ def test_generation_one_configuration_aliases(stove):
         ),
     ],
 )
-def test_model_generation_uses_only_ping_configuration(
+def test_model_generation_uses_ping_when_board_identity_is_unknown(
     stove,
     configuration,
     ping_group,
@@ -1988,8 +1988,8 @@ def test_model_generation_uses_only_ping_configuration(
     model_name,
     expected_generation,
 ):
-    """Recognize older ping commands and otherwise default to newer controls, regardless of product names."""
-    # 1. Give the stove power controls and a name that need not match its ping.
+    """Use ping for an unknown board, rather than guessing from names or power controls."""
+    # 1. Give an unknown board controls and a name that need not match its ping.
     stove.Model.model_name = model_name
     power_configuration = stove.get_sensor_configuration_by_model_configuration_name_and_sensor_name(
         "Spegnimento", "com_on_off"
@@ -2020,7 +2020,7 @@ def test_model_generation_uses_only_ping_configuration(
     # 2. Ask the stove for its centrally determined generation.
     detected_generation = stove.model_generation
 
-    # 3. Only an M1 ping selects M1; absent or unfamiliar pings use M2+.
+    # 3. Without a known board identity, only an M1 ping selects M1.
     assert detected_generation is expected_generation
 
 

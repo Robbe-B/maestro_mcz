@@ -348,11 +348,16 @@ class MaestroStove:
 
     @property
     def model_generation(self) -> MczStoveModelGeneration:
-        """Recognize M1's ping command, otherwise use M2+."""
+        """Recognize known M1 boards or their ping command, otherwise use M2+."""
         # Catalogue generation labels describe feature definitions, not stove identity.
-        # Detect the stove through ping only; matching a feature must not reclassify it.
+        # Matching a feature must not reclassify the stove.
         if self.Model is None:
             return MczStoveModelGeneration.M2_PLUS
+
+        # Older M1 models can omit PING STOVE. Their known board identity still
+        # selects M1 probe-input rules, rather than M2 installation numbers.
+        if self.SensorSetTypeId in M1_BOARD_TYPES:
+            return MczStoveModelGeneration.M1
 
         find_ping = (
             self.get_sensor_configuration_by_model_configuration_name_and_sensor_name

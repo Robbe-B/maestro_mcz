@@ -59,7 +59,7 @@ NODE_ALIASES = {
 
 
 @pytest.mark.parametrize(
-    "response_type,expected_count", [(State, 70), (Status, 145), (Node, 19)]
+    "response_type,expected_count", [(State, 71), (Status, 145), (Node, 19)]
 )
 def test_baseline_schema_does_not_silently_drop_fields(response_type, expected_count):
     """Keep every supported reading, so a parser change cannot silently lose data."""
