@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -10,6 +11,7 @@ from homeassistant.util import dt as dt_util
 
 from .coordinator import MczAccountCoordinator, MczConfigEntry
 from .datetime import MczDateTimeEntity
+from .entity import prevent_duplicate_unique_ids
 from .maestro.cloud.responses.model import SensorConfiguration
 from .maestro.models import model_definitions, models_types
 from .maestro.stove import MaestroStove
@@ -37,6 +39,7 @@ class MczButtonEntity(CoordinatorEntity[MczAccountCoordinator], ButtonEntity):
         super().__init__(coordinator)
         self.coordinator: MczAccountCoordinator = coordinator
         self._stove: MaestroStove = coordinator.stoves[stove_unique_code]
+        self._supported_button = supported_button
         if supported_button.translation_key is None:
             self._attr_name = supported_button.user_friendly_name
         control_name = matching_button_configuration.configuration.sensor_name
@@ -65,8 +68,10 @@ class MczButtonEntity(CoordinatorEntity[MczAccountCoordinator], ButtonEntity):
         # Check 1: coordinator is available
         if not super().available:
             return False
-        # Check 2: is the stove connected
-        return self._stove.is_connected
+        # Actions can become unsupported after the installation changes.
+        return self._stove.is_connected and self._stove.is_feature_supported(
+            self._supported_button
+        )
 
     def _set_button_configuration(
         self, matching_button_configuration: SensorConfiguration
@@ -93,6 +98,8 @@ class MczButtonEntity(CoordinatorEntity[MczAccountCoordinator], ButtonEntity):
 
     async def async_press(self) -> None:
         """Button pressed action execute."""
+        # Recheck at press time so an old button cannot send an unsupported command.
+        self._stove.require_feature_support(self._supported_button)
         if (
             self._button_configuration is not None
             and self._attr_return_value is not None
@@ -145,6 +152,7 @@ class MczTimeSyncButtonEntity(CoordinatorEntity[MczAccountCoordinator], ButtonEn
         super().__init__(coordinator)
         self.coordinator: MczAccountCoordinator = coordinator
         self._stove: MaestroStove = coordinator.stoves[stove_unique_code]
+        self._supported_button = supported_time_sync_button
         self._mcz_date_time_entity = MczDateTimeEntity(
             coordinator,
             stove_unique_code,
@@ -175,8 +183,10 @@ class MczTimeSyncButtonEntity(CoordinatorEntity[MczAccountCoordinator], ButtonEn
         # Check 1: coordinator is available
         if not super().available:
             return False
-        # Check 2: is the stove connected
-        return self._stove.is_connected
+        # Synchronization follows its own declaration as well as clock connectivity.
+        return self._stove.is_connected and self._stove.is_feature_supported(
+            self._supported_button
+        )
 
     def _set_time_sync_button_configuration(
         self, matching_time_sync_button_configuration: SensorConfiguration
@@ -189,6 +199,7 @@ class MczTimeSyncButtonEntity(CoordinatorEntity[MczAccountCoordinator], ButtonEn
 
     async def async_press(self) -> None:
         """Button pressed action execute."""
+        self._stove.require_feature_support(self._supported_button)
         if (
             self._time_sync_button_configuration is not None
             and self._mcz_date_time_entity is not None
@@ -209,6 +220,10 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up button entities from a config entry."""
+    # Actions and time-sync buttons must not compete for one button identity.
+    async_add_entities = prevent_duplicate_unique_ids(
+        Platform.BUTTON, async_add_entities
+    )
     coordinator: MczAccountCoordinator = entry.runtime_data.coordinator
     entities = []
     for stove in coordinator.stoves.values():
@@ -222,6 +237,7 @@ def _getStoveButtonEntities(
     """Get the button entities to create for this stove."""
     entities: list[CoordinatorEntity[MczAccountCoordinator]] = []
     # buttons
+    # Both action lists use shared matching to omit unsupported definitions.
     supported_buttons = stove.get_supported_sensor_configurations(
         model_definitions.supported_buttons
     )

@@ -6,12 +6,13 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.const import EntityCategory
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import MczAccountCoordinator, MczConfigEntry
+from .entity import prevent_duplicate_unique_ids
 from .maestro.cloud.model_value_reader import get_response_value
 from .maestro.models import model_definitions, models_types
 from .maestro.stove import MaestroStove
@@ -93,8 +94,10 @@ class MczBinarySensorEntity(
         # Check 1: coordinator is available
         if not super().available:
             return False
-        # Check 2: is the stove connected
-        return self._stove.is_connected
+        # Keep enable/readback conditions separate from installation support changes.
+        return self._stove.is_connected and self._stove.is_feature_supported(
+            self._supported_binary_sensor
+        )
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -108,7 +111,9 @@ class MczBinarySensorEntity(
             self._stove.Status,
             self._stove.model_generation,
         )
-        if not _binary_sensor_enabled(self._stove, self._supported_binary_sensor):
+        if not self._stove.is_feature_supported(
+            self._supported_binary_sensor
+        ) or not _binary_sensor_enabled(self._stove, self._supported_binary_sensor):
             value = None
         if value is not None and self._inverted:
             value = not value
@@ -230,6 +235,10 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up binary sensor entities from a config entry."""
+    # Model readings and connection diagnostics share this platform's ID space.
+    async_add_entities = prevent_duplicate_unique_ids(
+        Platform.BINARY_SENSOR, async_add_entities
+    )
     coordinator: MczAccountCoordinator = entry.runtime_data.coordinator
     entities = []
     for stove in coordinator.stoves.values():
@@ -255,7 +264,9 @@ def _getStoveBinarySensorEntities(
             definitions.append(definition)
     supported_binary_sensors = filter(
         lambda supported_binary_sensor: (
-            _binary_sensor_enabled(stove, supported_binary_sensor)
+            # Read-only definitions also need support checks, without a command match.
+            stove.is_feature_supported(supported_binary_sensor)
+            and _binary_sensor_enabled(stove, supported_binary_sensor)
             and (
                 any(
                     supported_binary_sensor.sensor_get_name == binary_sensor_name

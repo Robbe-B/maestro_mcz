@@ -12,12 +12,13 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import MczAccountCoordinator, MczConfigEntry
+from .entity import prevent_duplicate_unique_ids
 from .maestro.cloud.model_value_reader import get_response_value, read_response_value
 from .maestro.cloud.responses.model import SensorConfiguration
 from .maestro.models import model_definitions, models_types
@@ -67,6 +68,9 @@ class MczClimateEntity(CoordinatorEntity[MczAccountCoordinator], ClimateEntity):
         super().__init__(coordinator)
         self.coordinator: MczAccountCoordinator = coordinator
         self._stove: MaestroStove = coordinator.stoves[stove_unique_code]
+        self._support_definitions: list[models_types.MczConfigItem] = [
+            supported_power_sensor
+        ]
         self._legacy_preset_commands: dict[
             str, tuple[SensorConfiguration, bool | int]
         ] = {}
@@ -93,6 +97,7 @@ class MczClimateEntity(CoordinatorEntity[MczAccountCoordinator], ClimateEntity):
             and first_supported_thermostat[1] is not None
         ):
             self._supported_thermostat = first_supported_thermostat[0]
+            self._support_definitions.append(self._supported_thermostat)
             self.entity_registry_enabled_default = (
                 self._supported_thermostat.enabled_by_default
             )
@@ -119,6 +124,7 @@ class MczClimateEntity(CoordinatorEntity[MczAccountCoordinator], ClimateEntity):
             self._supported_climate_function_mode = (
                 first_supported_climate_function_mode[0]
             )
+            self._support_definitions.append(self._supported_climate_function_mode)
             self._set_climate_function_mode_configuration(
                 first_supported_climate_function_mode[1]
             )
@@ -132,8 +138,11 @@ class MczClimateEntity(CoordinatorEntity[MczAccountCoordinator], ClimateEntity):
         # Check 1: coordinator is available
         if not super().available:
             return False
-        # Check 2: is the stove connected
-        return self._stove.is_connected
+        # This composite entity needs all bound controls to remain supported.
+        return self._stove.is_connected and all(
+            self._stove.is_feature_supported(definition)
+            for definition in self._support_definitions
+        )
 
     @property
     def hvac_mode(self) -> HVACMode | None:
@@ -203,6 +212,7 @@ class MczClimateEntity(CoordinatorEntity[MczAccountCoordinator], ClimateEntity):
                 self._stove.Name,
             )
             return None
+        self._support_definitions.append(mode)
         return configuration
 
     def _set_legacy_preset_commands(
@@ -372,6 +382,8 @@ class MczClimateEntity(CoordinatorEntity[MczAccountCoordinator], ClimateEntity):
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set the climate preset mode."""
+        # Recheck the bound controls before any cached climate command is used.
+        self._stove.require_feature_support(*self._support_definitions)
         if self._climate_function_mode_configuration is None:
             return
         if (
@@ -398,6 +410,7 @@ class MczClimateEntity(CoordinatorEntity[MczAccountCoordinator], ClimateEntity):
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set the climate hvac mode."""
+        self._stove.require_feature_support(*self._support_definitions)
         if self._power_configuration is not None:
             if (
                 self.hvac_mode is not None and self.hvac_mode is not hvac_mode
@@ -429,6 +442,7 @@ class MczClimateEntity(CoordinatorEntity[MczAccountCoordinator], ClimateEntity):
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the climate temperature."""
+        self._stove.require_feature_support(*self._support_definitions)
         if self._thermostat_configuration is not None:
             await self._stove.activateProgram(
                 self._thermostat_configuration.configuration.sensor_id,
@@ -599,6 +613,10 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up climate entities from a config entry."""
+    # Reject conflicting climate identities without affecting other platforms.
+    async_add_entities = prevent_duplicate_unique_ids(
+        Platform.CLIMATE, async_add_entities
+    )
     coordinator: MczAccountCoordinator = entry.runtime_data.coordinator
     entities = []
     for stove in coordinator.stoves.values():
@@ -612,6 +630,7 @@ def _getStoveClimateEntities(
     """Get the climate entities to create for this stove."""
     entities: list[CoordinatorEntity[MczAccountCoordinator]] = []
     first_supported_power_sensor = stove.get_first_supported_sensor_configuration(
+        # Shared matching omits unsupported controls, including optional capabilities.
         model_definitions.supported_power_settings
     )
     if (

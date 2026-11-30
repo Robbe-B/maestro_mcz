@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import logging
 from collections import Counter
 from copy import copy
 from dataclasses import asdict
@@ -15,9 +16,11 @@ from zoneinfo import ZoneInfo
 import pytest
 from homeassistant.components.climate import ClimateEntityFeature, HVACAction, HVACMode
 from homeassistant.components.fan import FanEntityFeature
-from homeassistant.const import UnitOfTemperature
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.entity import EntityCategory
+from homeassistant.components.number import NumberMode
+from homeassistant.const import STATE_UNAVAILABLE, Platform, UnitOfTemperature
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.entity import Entity, EntityCategory
+from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.util import dt as dt_util
 
 from custom_components.maestro_mcz import PLATFORMS
@@ -30,6 +33,7 @@ from custom_components.maestro_mcz.button import (
     MczTimeSyncButtonEntity,
 )
 from custom_components.maestro_mcz.climate import MczClimateEntity
+from custom_components.maestro_mcz.entity import prevent_duplicate_unique_ids
 from custom_components.maestro_mcz.fan import (
     MczFanEntity,
     get_supported_fan_configurations,
@@ -191,6 +195,142 @@ async def entities(hass, entry, coordinator):
         add_entities.assert_called_once()
         entities_by_platform[str(platform)] = add_entities.call_args.args[0]
     return entities_by_platform
+
+
+@pytest.mark.parametrize(
+    "platform,factory",
+    [
+        ("binary_sensor", "_getStoveBinarySensorEntities"),
+        ("button", "_getStoveButtonEntities"),
+        ("climate", "_getStoveClimateEntities"),
+        ("datetime", "_getStoveDateTimeEntities"),
+        ("fan", "_getStoveFanEntities"),
+        ("number", "_getStoveNumberEntities"),
+        ("select", "_getStoveSelectEntities"),
+        ("sensor", "_getStoveSensorEntities"),
+        ("switch", "_getStoveSwitchEntities"),
+        ("water_heater", "_getStoveWaterHeaterEntities"),
+    ],
+)
+async def test_each_platform_keeps_the_first_entity_for_a_unique_id(
+    hass, entry, coordinator, monkeypatch, caplog, platform, factory
+):
+    """Skip conflicting definitions without hiding other settings or other stoves."""
+    # 1. Discovery supplies one duplicate, another setting and another stove.
+    candidates = []
+    for unique_id in (
+        "SERIAL-001-setting",
+        "SERIAL-001-setting",
+        "SERIAL-001-other",
+        "SERIAL-002-setting",
+    ):
+        candidate = Entity()
+        candidate._attr_unique_id = unique_id
+        candidates.append(candidate)
+    module = importlib.import_module(f"custom_components.maestro_mcz.{platform}")
+    monkeypatch.setattr(module, factory, Mock(return_value=candidates))
+    if platform == "sensor":
+        monkeypatch.setattr(
+            module, "_get_new_system_info_entities", Mock(return_value=[])
+        )
+
+    # 2. Run the real platform setup, including its shared discovery guard.
+    added = Mock()
+    await module.async_setup_entry(hass, entry, added)
+
+    # 3. Only the later collision is omitted, with a useful warning.
+    loaded_entities = added.call_args.args[0]
+    assert loaded_entities == [candidates[0], candidates[2], candidates[3]]
+    warnings = [
+        record.message
+        for record in caplog.records
+        if record.name == "custom_components.maestro_mcz.entity"
+    ]
+    assert len(warnings) == 1
+    assert f"{platform} unique ID SERIAL-001-setting" in warnings[0]
+
+
+def test_duplicate_guard_preserves_platform_scope_and_missing_ids(caplog):
+    """Allow legal cross-platform IDs and anonymous entities, even in later batches."""
+    # 1. Two platforms have independent identities; some entities have no stable ID.
+    sensor_added = Mock()
+    button_added = Mock()
+    add_sensors = prevent_duplicate_unique_ids(Platform.SENSOR, sensor_added)
+    add_buttons = prevent_duplicate_unique_ids(Platform.BUTTON, button_added)
+    candidates = []
+    for unique_id in ("same-id", "same-id", None, None, "", ""):
+        candidate = Entity()
+        candidate._attr_unique_id = unique_id
+        candidates.append(candidate)
+
+    # 2. A later sensor batch repeats the ID, while a button legitimately shares it.
+    add_sensors([candidates[0]])
+    add_sensors(
+        candidates[1:], update_before_add=True, config_subentry_id="test-subentry"
+    )
+    add_sensors([candidates[1]])
+    add_buttons([candidates[1]])
+
+    # 3. Anonymous entities survive; each platform retains its own first match.
+    assert sensor_added.call_args_list[0].args[0] == [candidates[0]]
+    assert sensor_added.call_args_list[1].args[0] == candidates[2:]
+    assert sensor_added.call_args_list[1].args[1] is True
+    assert (
+        sensor_added.call_args_list[1].kwargs["config_subentry_id"] == "test-subentry"
+    )
+    assert sensor_added.call_args_list[2].args[0] == []
+    assert button_added.call_args.args[0] == [candidates[1]]
+    warnings = [
+        record.message
+        for record in caplog.records
+        if record.name == "custom_components.maestro_mcz.entity"
+    ]
+    assert len(warnings) == 1
+    assert "sensor unique ID same-id" in warnings[0]
+
+
+async def test_later_sensor_discovery_cannot_duplicate_an_existing_reading(
+    hass, entry, coordinator, stove, monkeypatch, caplog
+):
+    """Keep live readings when a later diagnostic reuses the same sensor identity."""
+    # 1. A live room reading exists before the colliding diagnostic becomes known.
+    diagnostic = copy(
+        next(
+            definition
+            for definition in model_definitions.supported_sensors
+            if definition.sensor_get_name == "temp_amb_install"
+        )
+    )
+    diagnostic.user_friendly_name = "Late diagnostic"
+    monkeypatch.setattr(
+        model_definitions, "supported_system_info_sensors", [diagnostic]
+    )
+    module = importlib.import_module("custom_components.maestro_mcz.sensor")
+    added = Mock()
+    with patch.object(
+        stove.device_metadata, "get_sensor_value", return_value=None
+    ) as read:
+        await module.async_setup_entry(hass, entry, added)
+        initial_entities = added.call_args.args[0]
+        initial_ids = {candidate.unique_id for candidate in initial_entities}
+        assert f"{stove.UniqueCode}-temp_amb_install" in initial_ids
+
+        # 2. The diagnostic arrives through the normal deferred-discovery listener.
+        read.return_value = "reported later"
+        coordinator.async_update_listeners()
+        coordinator.async_update_listeners()
+
+    # 3. No second entity replaces the reading, and repeated refreshes do not spam logs.
+    assert added.call_count == 2
+    assert added.call_args.args[0] == []
+    warnings = [
+        record.message
+        for record in caplog.records
+        if record.name == "custom_components.maestro_mcz.entity"
+    ]
+    assert len(warnings) == 1
+    assert "Late diagnostic" in warnings[0]
+    assert f"sensor unique ID {stove.UniqueCode}-temp_amb_install" in warnings[0]
 
 
 def entity(entities, platform, cls=None):
@@ -372,6 +512,260 @@ def test_all_platforms_discover_supported_entities_and_keep_legacy_ids(entities)
     for platform_entities in entities.values():
         for item in platform_entities:
             assert item.device_info.identifiers == {("maestro_mcz", "SERIAL-001")}
+
+
+@pytest.mark.parametrize("support_kind", ["none", "single", "by-generation"])
+@pytest.mark.parametrize(
+    "platform,catalogue,sensor_name,actions",
+    [
+        (
+            "climate",
+            "supported_power_settings",
+            "stato_stufa",
+            [
+                ("async_set_hvac_mode", {"hvac_mode": HVACMode.OFF}),
+                ("async_set_temperature", {"temperature": 23}),
+                ("async_set_preset_mode", {"preset_mode": "auto"}),
+            ],
+        ),
+        (
+            "fan",
+            "supported_fans",
+            "set_vent_v1",
+            [
+                ("async_turn_on", {}),
+                ("async_turn_off", {}),
+                ("async_set_percentage", {"percentage": 50}),
+                ("async_set_preset_mode", {"preset_mode": "auto"}),
+            ],
+        ),
+        (
+            "number",
+            "supported_numbers",
+            "rit_usc_standby",
+            [("async_set_native_value", {"value": 20})],
+        ),
+        (
+            "select",
+            "supported_pots",
+            "set_pot_man",
+            [("async_select_option", {"option": "2"})],
+        ),
+        (
+            "select",
+            "supported_selectors",
+            "toni_buzz",
+            [("async_select_option", {"option": "2"})],
+        ),
+        (
+            "switch",
+            "supported_switches",
+            "att_eco",
+            [("async_turn_on", {}), ("async_turn_off", {})],
+        ),
+        ("button", "supported_buttons", None, [("async_press", {})]),
+        ("button", "supported_time_sync_buttons", "giorno", [("async_press", {})]),
+        (
+            "datetime",
+            "supported_date_times",
+            "giorno",
+            [
+                (
+                    "async_set_value",
+                    {"value": datetime(2026, 11, 30, 10, 15, tzinfo=UTC)},
+                )
+            ],
+        ),
+        ("binary_sensor", "supported_binary_sensors", "is_in_error", []),
+        ("sensor", "supported_sensors", "temp_amb_install", []),
+        ("sensor", "supported_system_info_sensors", "sm_vs_app", []),
+    ],
+)
+async def test_catalogue_support_is_consistent_across_platforms(
+    hass,
+    entry,
+    coordinator,
+    stove,
+    controller,
+    monkeypatch,
+    platform,
+    catalogue,
+    sensor_name,
+    actions,
+    support_kind,
+):
+    """Apply optional installation support without restricting other entities."""
+    # 1. Add a support declaration to one otherwise unchanged advertised feature.
+    definition = copy(
+        next(
+            item
+            for item in getattr(model_definitions, catalogue)
+            if item.sensor_get_name == sensor_name
+        )
+    )
+    has_rule = support_kind != "none"
+    if support_kind == "single":
+        definition.installation_rule = model_definitions.HEATING_WATER_INSTALLATIONS[
+            models_types.MczStoveModelGeneration.M2_PLUS
+        ]
+    elif support_kind == "by-generation":
+        definition.installation_rule = model_definitions.HEATING_WATER_INSTALLATIONS
+    monkeypatch.setattr(model_definitions, catalogue, [definition])
+    stove.Model.model_name = "Synthetic Hydro Stove"
+    if platform == "fan":
+        manual_group = next(
+            group
+            for group in stove.Model.model_configurations
+            if group.configuration_name == "Manuale"
+        )
+        manual_group.configurations[0].mappings = {"auto": 0}
+    module = importlib.import_module(f"custom_components.maestro_mcz.{platform}")
+    added = Mock()
+    expected_translation_key = (
+        "main_climate" if platform == "climate" else definition.translation_key
+    )
+
+    # 2. Unsupported definitions stay absent; unrestricted ones still appear.
+    stove.State.conf_imp = 255
+    await module.async_setup_entry(hass, entry, added)
+    initially_present = any(
+        item.translation_key == expected_translation_key
+        for item in added.call_args.args[0]
+    )
+    assert initially_present is not has_rule
+    stove.State.conf_imp = 1
+    await module.async_setup_entry(hass, entry, added)
+    control = next(
+        item
+        for item in added.call_args.args[0]
+        if item.translation_key == expected_translation_key
+    )
+    # Enable configuration entities that are normally disabled so HA publishes them.
+    control.entity_registry_enabled_default = True
+    component = EntityComponent(logging.getLogger(__name__), platform, hass)
+    await component.async_add_entities([control])
+    assert control.available
+    for action, arguments in actions:
+        controller.activate_program_with_commands_for_stove.reset_mock()
+        await getattr(control, action)(**arguments)
+        controller.activate_program_with_commands_for_stove.assert_awaited_once()
+
+    # 3. Lost support blocks every action before HA has published the change.
+    stove.State.conf_imp = 255
+    assert control.available is not has_rule
+    for action, arguments in actions:
+        controller.activate_program_with_commands_for_stove.reset_mock()
+        coordinator.update_data_after_set.reset_mock()
+        if has_rule:
+            with pytest.raises(ServiceValidationError) as raised:
+                await getattr(control, action)(**arguments)
+            assert raised.value.translation_key == "feature_unavailable"
+            controller.activate_program_with_commands_for_stove.assert_not_awaited()
+            coordinator.update_data_after_set.assert_not_awaited()
+        else:
+            await getattr(control, action)(**arguments)
+            controller.activate_program_with_commands_for_stove.assert_awaited_once()
+    control._handle_coordinator_update()
+    published = hass.states.get(control.entity_id)
+    assert (published.state == STATE_UNAVAILABLE) is has_rule
+
+    # 4. Restoring support reuses the same entity and its existing identity.
+    original_id = control.unique_id
+    stove.State.conf_imp = 1
+    control._handle_coordinator_update()
+    assert control.available
+    assert control.unique_id == original_id
+    assert hass.states.get(control.entity_id).state != STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    "catalogue,feature",
+    [
+        ("supported_thermostats", ClimateEntityFeature.TARGET_TEMPERATURE),
+        ("supported_climate_function_modes", ClimateEntityFeature.PRESET_MODE),
+    ],
+)
+async def test_climate_optional_controls_follow_their_own_support(
+    hass, entry, coordinator, stove, monkeypatch, catalogue, feature
+):
+    """Omit unsupported climate capabilities without hiding unrestricted stove power."""
+    # 1. Restrict only one optional control, leaving the shared power control unchanged.
+    definition = copy(getattr(model_definitions, catalogue)[0])
+    definition.installation_rule = model_definitions.HEATING_WATER_INSTALLATIONS
+    monkeypatch.setattr(model_definitions, catalogue, [definition])
+    stove.Model.model_name = "Synthetic Hydro Stove"
+    stove.State.conf_imp = 255
+    module = importlib.import_module("custom_components.maestro_mcz.climate")
+    added = Mock()
+
+    # 2. Climate remains available, but does not advertise an unsupported capability.
+    await module.async_setup_entry(hass, entry, added)
+    control = added.call_args.args[0][0]
+    assert control.available
+    assert not control.supported_features & feature
+
+    # 3. A supported installation supplies the capability through normal matching.
+    stove.State.conf_imp = 1
+    await module.async_setup_entry(hass, entry, added)
+    supported_control = added.call_args.args[0][0]
+    assert supported_control.available
+    assert supported_control.supported_features & feature
+    stove.State.conf_imp = 255
+    assert not supported_control.available
+
+
+async def test_fixed_fan_follows_shared_installation_support(
+    hass, entry, coordinator, stove, controller, monkeypatch
+):
+    """Keep directly addressed fans as safe as fans whose commands depend on mode."""
+    # 1. Bind a fan directly to an advertised command and a supported configuration.
+    definition = copy(model_definitions.supported_fans[0])
+    definition.sensor_set_config_name = "Manuale"
+    definition.installation_rule = model_definitions.HEATING_WATER_INSTALLATIONS
+    monkeypatch.setattr(model_definitions, "supported_fans", [definition])
+    stove.Model.model_name = "Synthetic Hydro Stove"
+    stove.State.conf_imp = 1
+    module = importlib.import_module("custom_components.maestro_mcz.fan")
+    added = Mock()
+    await module.async_setup_entry(hass, entry, added)
+    control = added.call_args.args[0][0]
+    assert control.available
+    assert control._fixed_fan_configuration is not None
+
+    # 2. A changed installation immediately invalidates the previously matched command.
+    stove.State.conf_imp = 255
+    assert not control.available
+    with pytest.raises(ServiceValidationError):
+        await control.async_turn_on()
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+    await module.async_setup_entry(hass, entry, added)
+    assert added.call_args.args[0] == []
+
+
+def test_shared_support_requires_a_declared_generation(hydro_hysteresis_stove):
+    """Do not borrow another generation's rule when a definition lacks this stove."""
+    # 1. Declare support only for the other generation, despite valid installation data.
+    stove = hydro_hysteresis_stove
+    other_generation = (
+        models_types.MczStoveModelGeneration.M2_PLUS
+        if stove.model_generation is models_types.MczStoveModelGeneration.M1
+        else models_types.MczStoveModelGeneration.M1
+    )
+    definition = models_types.MczConfigItem(
+        "Setting",
+        None,
+        installation_rule={
+            other_generation: model_definitions.HEATING_WATER_INSTALLATIONS[
+                other_generation
+            ]
+        },
+    )
+    stove.State.conf_imp = 1
+
+    # 2. Both availability checks and direct commands reject the unsupported family.
+    assert not stove.is_feature_supported(definition)
+    with pytest.raises(ServiceValidationError):
+        stove.require_feature_support(definition)
 
 
 @pytest.mark.parametrize(
@@ -627,7 +1021,7 @@ def test_regular_entities_require_coordinator_and_stove_connectivity(
     entities, coordinator, stove, platform
 ):
     """Make controls unavailable when either HA, the cloud, or the stove cannot communicate."""
-    # 1. This air stove has no water circuits; exclude its connection indicators too.
+    # 1. This AIR stove has no water-heating controls; exclude connection indicators too.
     regular_controls = [
         control
         for control in entities[platform]
@@ -1309,6 +1703,303 @@ async def test_number_int_commands_are_converted_and_refreshed(
     coordinator.update_data_after_set.assert_awaited_once()
 
 
+@pytest.fixture(params=["M1", "M2"])
+def hydro_hysteresis_stove(stove, configuration, request):
+    """Identify each HYDRO generation using its real model command metadata."""
+    stove.Model.model_name = "Synthetic Hydro Stove"
+    if request.param == "M1":
+        stove.Model.model_configurations.append(
+            ModelConfiguration(
+                {
+                    "ConfigurationName": "PING STOVE",
+                    "ConfigurationId": "m1-ping",
+                    "Timed": False,
+                    "Limitations": None,
+                    "Configurations": [configuration("m1_cod_for_spe_mqtt")],
+                }
+            )
+        )
+    return stove
+
+
+@pytest.mark.parametrize(
+    "translation_prefix,suffix,m2_group",
+    [
+        ("buffer", "puffer", "RA_puffer"),
+        ("heating_water", "cald", "Set isteresi caldaia"),
+        ("domestic_hot_water", "boiler", "RA_Boiler"),
+    ],
+)
+@pytest.mark.parametrize("direction,reading,maximum", [("neg", 15, 20), ("pos", 0, 10)])
+@pytest.mark.parametrize("thermostat", [False, True], ids=["probe", "thermostat"])
+async def test_hydro_hysteresis_uses_advertised_number_controls(
+    hass,
+    entry,
+    coordinator,
+    hydro_hysteresis_stove,
+    controller,
+    configuration,
+    translation_prefix,
+    suffix,
+    m2_group,
+    direction,
+    reading,
+    maximum,
+    thermostat,
+):
+    """Keep supported HYDRO temperature margins within the model's limits."""
+    # 1. The HYDRO installation configuration supports this temperature setting.
+    stove = hydro_hysteresis_stove
+    is_m1 = stove.model_generation is models_types.MczStoveModelGeneration.M1
+    prefix = "m1_" if is_m1 else ""
+    group = "temp_avanzate" if is_m1 else m2_group
+    if prefix:
+        stove.State.conf_imp = -1
+        stove.State.ingr_ntc2 = int(thermostat)
+        stove.State.ingr_ntc3 = int(thermostat)
+    else:
+        stove.State.conf_imp = {
+            "puffer": 5 if thermostat else 6,
+            "boiler": 3 if thermostat else 4,
+            "cald": 1,
+        }[suffix]
+    field = f"ist_{direction}_{suffix}"
+    command_name = f"{prefix}{field}"
+    stove.Model.model_configurations.append(
+        ModelConfiguration(
+            {
+                "ConfigurationName": group,
+                "ConfigurationId": "water-margins",
+                "Timed": False,
+                "Limitations": None,
+                "Configurations": [
+                    configuration(command_name, "double", Min="0", Max=str(maximum))
+                ],
+            }
+        )
+    )
+    setattr(stove.Status, field, reading)
+    setattr(stove.State, field, 99)  # Existing hysteresis numbers read Status.
+    start_stop_group = next(
+        group
+        for group in stove.Model.model_configurations
+        if group.configuration_name == "Start&Stop"
+    )
+    start_stop_group.configurations.append(
+        Configuration(configuration(f"{prefix}ist_eco_{direction}_amb", "double"))
+    )
+
+    # 2. Use normal number discovery, keeping unavailable sibling controls absent.
+    platform = importlib.import_module("custom_components.maestro_mcz.number")
+    added = Mock()
+    await platform.async_setup_entry(hass, entry, added)
+    controls = [
+        item
+        for item in added.call_args.args[0]
+        if item.translation_key
+        in {
+            f"{translation_prefix}_negative_hysteresis",
+            f"{translation_prefix}_positive_hysteresis",
+        }
+    ]
+    assert len(controls) == 1
+    control = controls[0]
+    assert control.unique_id == f"{stove.UniqueCode}-{field}"
+    assert control.native_value == reading
+    assert control.native_min_value == 0
+    assert control.native_max_value == maximum
+    expected_step = 1 if prefix else 0.1
+    assert control.native_step == expected_step
+    assert control.mode == NumberMode.AUTO
+    assert control.native_unit_of_measurement == UnitOfTemperature.CELSIUS
+    component = EntityComponent(logging.getLogger(__name__), "number", hass)
+    await component.async_add_entities([control])
+    published = hass.states.get(control.entity_id)
+    assert published.attributes["step"] == expected_step
+    assert published.attributes["mode"] == NumberMode.AUTO
+    assert published.attributes["min"] == 0
+    assert published.attributes["max"] == maximum
+    direction_name = "negative" if direction == "neg" else "positive"
+    start_stop = next(
+        item
+        for item in added.call_args.args[0]
+        if item.translation_key == f"start_stop_{direction_name}_hysteresis"
+    )
+    assert start_stop.native_step == 1
+    assert start_stop.mode == NumberMode.AUTO
+
+    # 3. Fractional writes retain their value and use the advertised command addresses.
+    await control.async_set_native_value(4.5)
+    activation = controller.activate_program_with_commands_for_stove.await_args
+    assert activation.args[2] == "water-margins"
+    command = last_sent_command(controller)
+    assert command.SensorId == f"id-{command_name}"
+    assert command.Value == 4.5
+    coordinator.update_data_after_set.assert_awaited_once()
+
+    # 4. A changed HYDRO installation configuration withdraws this setting safely.
+    controller.activate_program_with_commands_for_stove.reset_mock()
+    coordinator.update_data_after_set.reset_mock()
+    if not prefix:
+        stove.State.conf_imp = 255
+    elif suffix == "puffer":
+        stove.State.ingr_ntc2 = 255
+    elif suffix == "boiler":
+        stove.State.ingr_ntc3 = 255
+    else:
+        stove.Model.model_name = "Synthetic Air Stove"
+    with pytest.raises(ServiceValidationError) as raised:
+        await control.async_set_native_value(4.5)
+    assert raised.value.translation_key == "feature_unavailable"
+    control._handle_coordinator_update()
+    assert not control.available
+    assert control.native_value is None
+    assert hass.states.get(control.entity_id).state == STATE_UNAVAILABLE
+    assert start_stop.available
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+    coordinator.update_data_after_set.assert_not_awaited()
+    added.reset_mock()
+    await platform.async_setup_entry(hass, entry, added)
+    assert control.unique_id not in {item.unique_id for item in added.call_args.args[0]}
+
+
+@pytest.mark.parametrize(
+    "buffer_input,storage_input,layout,expected_m1,expected_m2",
+    [
+        (0, 255, 6, {"cald", "puffer"}, {"cald", "puffer"}),
+        (1, 255, 5, {"cald", "puffer"}, {"cald", "puffer"}),
+        (255, 0, 4, {"cald", "boiler"}, {"cald", "boiler"}),
+        (255, 1, 3, {"cald", "boiler"}, {"cald", "boiler"}),
+        (255, 255, 1, {"cald"}, {"cald"}),
+        (255, 255, 2, {"cald"}, {"cald"}),
+        (255, 255, 255, {"cald"}, set()),
+        (None, None, None, {"cald"}, set()),
+    ],
+    ids=[
+        "buffer-probe",
+        "buffer-thermostat",
+        "storage-probe",
+        "storage-thermostat",
+        "heating-only",
+        "instantaneous-water-not-storage",
+        "disconnected-inputs-or-invalid-layout",
+        "missing-inputs-or-layout",
+    ],
+)
+@pytest.mark.parametrize("air_model", [False, True], ids=["hydro", "air"])
+async def test_hydro_hysteresis_discovery_follows_installation_configuration(
+    hass,
+    entry,
+    coordinator,
+    hydro_hysteresis_stove,
+    configuration,
+    buffer_input,
+    storage_input,
+    layout,
+    expected_m1,
+    expected_m2,
+    air_model,
+):
+    """Use the HYDRO installation configuration, not advertised commands alone."""
+    # 1. Advertise all water-temperature margins, regardless of the installation.
+    stove = hydro_hysteresis_stove
+    is_m1 = stove.model_generation is models_types.MczStoveModelGeneration.M1
+    prefix = "m1_" if is_m1 else ""
+    groups = {
+        "cald": "temp_avanzate" if is_m1 else "Set isteresi caldaia",
+        "boiler": "temp_avanzate" if is_m1 else "RA_Boiler",
+        "puffer": "temp_avanzate" if is_m1 else "RA_puffer",
+    }
+    controls_by_group = {}
+    for suffix, group in groups.items():
+        controls_by_group.setdefault(group, []).extend(
+            configuration(f"{prefix}ist_{direction}_{suffix}", "double")
+            for direction in ("neg", "pos")
+        )
+    for group, controls in controls_by_group.items():
+        stove.Model.model_configurations.append(
+            ModelConfiguration(
+                {
+                    "ConfigurationName": group,
+                    "ConfigurationId": f"margins-{group}",
+                    "Timed": False,
+                    "Limitations": None,
+                    "Configurations": controls,
+                }
+            )
+        )
+    stove.State.ingr_ntc2 = buffer_input
+    stove.State.ingr_ntc3 = storage_input
+    stove.State.conf_imp = layout
+    if air_model:
+        stove.Model.model_name = "Synthetic Air Stove"
+
+    # 2. Discover numbers through the normal platform setup.
+    platform = importlib.import_module("custom_components.maestro_mcz.number")
+    added = Mock()
+    await platform.async_setup_entry(hass, entry, added)
+    actual_fields = {
+        item._prop
+        for item in added.call_args.args[0]
+        if item._prop.endswith(("_cald", "_boiler", "_puffer"))
+    }
+
+    # 3. Tank thermostats retain settings; absent tanks and AIR models do not.
+    expected_water_controls = expected_m1 if is_m1 else expected_m2
+    if air_model:
+        expected_water_controls = set()
+    expected_fields = {
+        f"ist_{direction}_{suffix}"
+        for suffix in expected_water_controls
+        for direction in ("neg", "pos")
+    }
+    assert actual_fields == expected_fields
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    ["puffer", "cald", "boiler"],
+    ids=["buffer", "heating-water", "domestic-hot-water"],
+)
+async def test_hydro_hysteresis_is_absent_without_advertised_commands(
+    hass,
+    entry,
+    coordinator,
+    hydro_hysteresis_stove,
+    suffix,
+):
+    """Do not create adjustable water margins merely because readings are present."""
+    # 1. Cached readings alone do not advertise a writable setting.
+    hydro_hysteresis_stove.State.ingr_ntc2 = 0
+    hydro_hysteresis_stove.State.ingr_ntc3 = 0
+    hydro_hysteresis_stove.State.conf_imp = {
+        "puffer": 6,
+        "cald": 1,
+        "boiler": 4,
+    }[suffix]
+    setattr(hydro_hysteresis_stove.Status, f"ist_neg_{suffix}", 15)
+    setattr(hydro_hysteresis_stove.Status, f"ist_pos_{suffix}", 0)
+    # 2. Normal discovery has no matching water hysteresis command.
+    platform = importlib.import_module("custom_components.maestro_mcz.number")
+    added = Mock()
+    await platform.async_setup_entry(hass, entry, added)
+    controls = [
+        item
+        for item in added.call_args.args[0]
+        if item.translation_key
+        in {
+            "buffer_negative_hysteresis",
+            "buffer_positive_hysteresis",
+            "heating_water_negative_hysteresis",
+            "heating_water_positive_hysteresis",
+            "domestic_hot_water_negative_hysteresis",
+            "domestic_hot_water_positive_hysteresis",
+        }
+    ]
+    # 3. Keep both controls absent instead of guessing command addresses.
+    assert controls == []
+
+
 async def test_number_double_command_and_bounds(entities, controller):
     """Preserve fractional settings and show the model's allowed adjustment range."""
     # 1. Describe this number control as accepting fractional values.
@@ -1317,6 +2008,7 @@ async def test_number_double_command_and_bounds(entities, controller):
     assert item.native_min_value == 0
     assert item.native_max_value == 120
     assert item.native_step == 1
+    assert item.mode == NumberMode.AUTO
     # 2. Enter a fractional value; it must not be rounded to a whole number.
     await item.async_set_native_value(17.5)
     command = last_sent_command(controller)

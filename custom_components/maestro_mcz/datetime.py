@@ -7,11 +7,13 @@ from typing import cast
 
 import homeassistant.util.dt as dt_util
 from homeassistant.components.datetime import DateTimeEntity
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import MczAccountCoordinator, MczConfigEntry
+from .entity import prevent_duplicate_unique_ids
 from .maestro.cloud.model_value_reader import get_response_value
 from .maestro.cloud.requests.activate_program import ProgramCommand
 from .maestro.cloud.responses.model import SensorConfiguration
@@ -77,8 +79,10 @@ class MczDateTimeEntity(CoordinatorEntity[MczAccountCoordinator], DateTimeEntity
         # Check 1: coordinator is available
         if not super().available:
             return False
-        # Check 2: is the stove connected
-        return self._stove.is_connected
+        # Clock definitions can declare support that changes after discovery.
+        return self._stove.is_connected and self._stove.is_feature_supported(
+            self._supported_date_time_sensor
+        )
 
     @property
     def native_value(self) -> datetime | None:
@@ -205,6 +209,8 @@ class MczDateTimeEntity(CoordinatorEntity[MczAccountCoordinator], DateTimeEntity
 
     async def async_set_value(self, value: datetime) -> None:
         """Update the date/time."""
+        # Do not send a cached clock command after its declared support is lost.
+        self._stove.require_feature_support(self._supported_date_time_sensor)
         list_of_commands: list[ProgramCommand] = []
         converted_to_timezone = value.astimezone(dt_util.DEFAULT_TIME_ZONE)
         if converted_to_timezone is not None:
@@ -423,6 +429,10 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up datetime entities from a config entry."""
+    # Overlapping clock definitions must not publish the same datetime twice.
+    async_add_entities = prevent_duplicate_unique_ids(
+        Platform.DATETIME, async_add_entities
+    )
     coordinator: MczAccountCoordinator = entry.runtime_data.coordinator
     entities = []
     for stove in coordinator.stoves.values():
@@ -437,6 +447,7 @@ def _getStoveDateTimeEntities(
     """Get the date time entities to create for this stove."""
     entities: list[CoordinatorEntity[MczAccountCoordinator]] = []
     supported_date_times = stove.get_all_matching_sensor_configurations_by_model_configuration_name_and_sensor_name(
+        # Shared matching omits unsupported clock definitions before creating entities.
         model_definitions.supported_date_times
     )
     if supported_date_times is not None:

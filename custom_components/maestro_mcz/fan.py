@@ -6,6 +6,7 @@ import math
 from typing import Any
 
 from homeassistant.components.fan import FanEntity, FanEntityFeature
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -15,6 +16,7 @@ from homeassistant.util.percentage import (
 )
 
 from .coordinator import MczAccountCoordinator, MczConfigEntry
+from .entity import prevent_duplicate_unique_ids
 from .maestro.cloud.model_value_reader import get_response_value, read_response_value
 from .maestro.cloud.responses.model import (
     SensorConfiguration,
@@ -82,7 +84,10 @@ class MczFanEntity(CoordinatorEntity[MczAccountCoordinator], FanEntity):
 
     @property
     def available(self) -> bool:
-        return self._attr_available
+        # Installation support can change independently of mode and Silent settings.
+        return self._attr_available and self._stove.is_feature_supported(
+            self._supported_fan
+        )
 
     @property
     def is_on(self) -> bool | None:
@@ -106,6 +111,8 @@ class MczFanEntity(CoordinatorEntity[MczAccountCoordinator], FanEntity):
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set the preset mode of the fan."""
+        # Every action rechecks support before using a cached mode-specific command.
+        self._stove.require_feature_support(self._supported_fan)
         if (
             self._current_fan_configuration is not None
             and self._current_fan_configuration.configuration is not None
@@ -127,6 +134,7 @@ class MczFanEntity(CoordinatorEntity[MczAccountCoordinator], FanEntity):
         **kwargs: Any,
     ) -> None:
         """Turn on the fan."""
+        self._stove.require_feature_support(self._supported_fan)
         if self._current_fan_configuration is not None:
             if preset_mode is not None:
                 await self.async_set_preset_mode(preset_mode)
@@ -137,6 +145,7 @@ class MczFanEntity(CoordinatorEntity[MczAccountCoordinator], FanEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the fan."""
+        self._stove.require_feature_support(self._supported_fan)
         if self._current_fan_configuration is not None:
             await self._stove.activateProgram(
                 self._current_fan_configuration.configuration.sensor_id,
@@ -147,6 +156,7 @@ class MczFanEntity(CoordinatorEntity[MczAccountCoordinator], FanEntity):
 
     async def async_set_percentage(self, percentage: int) -> None:
         """Set the speed percentage of the fan."""
+        self._stove.require_feature_support(self._supported_fan)
         if self._attr_speed_count > 1:
             value_in_range = math.ceil(
                 percentage_to_ranged_value((1, self._attr_speed_count), percentage)
@@ -359,6 +369,8 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up fan entities from a config entry."""
+    # Conflicting matched controls must not publish duplicate fan identities.
+    async_add_entities = prevent_duplicate_unique_ids(Platform.FAN, async_add_entities)
     coordinator: MczAccountCoordinator = entry.runtime_data.coordinator
     entities = []
     for stove in coordinator.stoves.values():
@@ -374,6 +386,9 @@ def get_supported_fan_configurations(
     """Select each fan's generation-specific mode groups before model matching."""
     matches = []
     for fan in fans:
+        # Mode-dependent fans bypass the ordinary command matcher, not support rules.
+        if not stove.is_feature_supported(fan):
+            continue
         for sensor_name in get_control_names(fan):
             mode_groups = fan.mode_to_configuration_name_mapping
             if sensor_name == fan.sensor_set_name_m2:

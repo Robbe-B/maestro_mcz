@@ -35,14 +35,17 @@
       }
   },
   "exceptions": {
+    "feature_unavailable": {
+      "message": "Deze functie is momenteel niet beschikbaar."
+    },
     "water_heater_unavailable": {
-      "message": "Dit watercircuit kan momenteel geen doeltemperatuur ontvangen."
+      "message": "Deze watertemperatuur kan momenteel niet worden aangepast."
     },
     "water_heater_invalid_temperature": {
       "message": "De temperatuur moet tussen {minimum} en {maximum} graden Celsius liggen."
     },
     "water_heater_whole_temperature": {
-      "message": "Dit watercircuit vereist een doeltemperatuur in hele graden."
+      "message": "Stel deze watertemperatuur in hele graden in."
     },
     "device_removal_still_linked": {
       "message": "Deze kachel is nog gekoppeld aan je Maestro-account. Ontkoppel hem in de officiele MCZ-app voordat je hem uit Home Assistant probeert te verwijderen."
@@ -138,6 +141,24 @@
       },
       "ambient_positive_hysteresis": {
         "name": "Omgeving - positieve hysterese"
+      },
+      "heating_water_negative_hysteresis": {
+        "name": "Verwarmingswater - negatieve hysterese"
+      },
+      "heating_water_positive_hysteresis": {
+        "name": "Verwarmingswater - positieve hysterese"
+      },
+      "domestic_hot_water_negative_hysteresis": {
+        "name": "Sanitair warm water - negatieve hysterese"
+      },
+      "domestic_hot_water_positive_hysteresis": {
+        "name": "Sanitair warm water - positieve hysterese"
+      },
+      "buffer_negative_hysteresis": {
+        "name": "Buffervat - negatieve hysterese"
+      },
+      "buffer_positive_hysteresis": {
+        "name": "Buffervat - positieve hysterese"
       },
       "circulation_pump_minimum_temperature": {
         "name": "Circulatiepomp - aan - minimumtemperatuur"

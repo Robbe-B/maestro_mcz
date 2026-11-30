@@ -250,8 +250,9 @@ async def test_real_platform_uses_m1_seconds_and_m2_default(
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+@pytest.mark.parametrize("restricted", [False, True])
 async def test_new_counter_definition_drives_discovery_and_presentation(
-    hass, entry, controller, monkeypatch
+    hass, entry, controller, monkeypatch, restricted
 ):
     """Support another counter through its definition without changing sensor code."""
     # 1. Describe a different counter that displays a saved seconds field in minutes.
@@ -263,7 +264,15 @@ async def test_new_counter_definition_drives_discovery_and_presentation(
         display_precision=1,
         device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.TOTAL,
+        installation_rule=(
+            model_definitions.HEATING_WATER_INSTALLATIONS if restricted else None
+        ),
     )
+    controller.get_stove_model_for_stove.return_value.model_name = (
+        "Synthetic Hydro Stove"
+    )
+    state_response = controller.get_stove_state_for_stove.return_value
+    state_response.conf_imp = 1
     monkeypatch.setattr(model_definitions, "supported_counters", [custom_counter])
     controller.get_counters_for_stove.return_value = Counters(
         {"cont_tot_t_lav3": 5400, "num_acc": 123}
@@ -291,6 +300,23 @@ async def test_new_counter_definition_drives_discovery_and_presentation(
     assert "icon" not in state.attributes
     assert registry.async_get(entity_id).entity_category is None
     assert registry.async_get_entity_id("sensor", DOMAIN, "SERIAL-001-num_acc") is None
+
+    # 4. Optional support follows live configuration without fetching statistics again.
+    initial_requests = controller.get_counters_for_stove.await_count
+    account = entry.runtime_data.coordinator
+    state_response.conf_imp = 255
+    await account.async_refresh()
+    await hass.async_block_till_done()
+    changed_state = hass.states.get(entity_id).state
+    if restricted:
+        assert changed_state == "unavailable"
+    else:
+        assert float(changed_state) == 90
+    state_response.conf_imp = 1
+    await account.async_refresh()
+    await hass.async_block_till_done()
+    assert float(hass.states.get(entity_id).state) == 90
+    assert controller.get_counters_for_stove.await_count == initial_requests
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
