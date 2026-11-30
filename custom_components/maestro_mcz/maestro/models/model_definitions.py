@@ -543,7 +543,7 @@ supported_numbers = [
         sensor_set_name_m1="m1_rit_usc_standby",
         sensor_set_name_m2="rit_usc_standby",
     ),
-    # Docs: docs/entities/shutdown-delay/README.md
+    # Docs: docs/entities/start-stop-shutdown-delay/README.md
     NumberMczConfigItem(
         user_friendly_name="Start / stop - delay in shutdown",
         sensor_get_name="rit_ing_standby",

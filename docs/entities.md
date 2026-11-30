@@ -53,7 +53,7 @@ There are no separate entities for each preset or each room-temperature setting.
 | [Manual power](entities/manual-power/README.md) | Dropdown for stove power, not fan speed |
 | [Start / stop](entities/start-stop/README.md) | Switch for eco start / stop, not main power |
 | [Timer](entities/timer/README.md) | Switch for the existing schedule, not a schedule editor |
-| [Ignition delay](entities/ignition-delay/README.md) / [Shutdown delay](entities/shutdown-delay/README.md) | Two separate number controls |
+| [Ignition delay](entities/ignition-delay/README.md) / [Shutdown delay](entities/start-stop-shutdown-delay/README.md) | Two separate number controls |
 | Start / stop hysteresis: [negative](entities/start-stop-negative-hysteresis/README.md) / [positive](entities/start-stop-positive-hysteresis/README.md) | Two temperature-margin controls |
 | Ambient hysteresis: [negative](entities/ambient-negative-hysteresis/README.md) / [positive](entities/ambient-positive-hysteresis/README.md) | Two temperature-margin controls |
 | [Tones](entities/tones/README.md) | Sound-level dropdown |
