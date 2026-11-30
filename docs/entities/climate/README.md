@@ -2,43 +2,54 @@
 
 [All entities](../../entities.md#general-controls)
 
-The stove's main **climate entity** combines shared stove power, a room-temperature
-target where supported, and its available presets. It uses the stove's name,
-not a separate entity for each room target or preset.
+**Climate control · AIR and HYDRO**
 
-Choose **Heat** to enable heating or **Off** to request shutdown. **Heat** does
-not mean the flame is burning: the stove may be starting, stopping or on standby.
-The current action gives more detail.
+Control shared stove power, adjust the room-temperature target and choose an operating
+preset. This entity uses your stove's name; the example is named **Stove**.
 
-![Home Assistant dark-theme stove climate dialog with room temperature, target, power mode and preset controls](overview.png)
+![Home Assistant dark-theme Stove climate control entity with sample data](overview.png)
 
-*Home Assistant dark-theme example with sample data. Controls vary by model.*
+*Home Assistant dark-theme example with sample data.*
+
+## Using the control
+
+Choose **Heat** to enable heating or **Off** to request shutdown. Adjust the room target
+with the dial or buttons, within your model's displayed limits.
+
+Open **Preset** to choose from the options your model supplies, such as **Manual**,
+**Auto**, **Overnight**, **Comfort** or **Turbo**. On some older models, advertised
+presets may not work; use Manual or Auto if that happens.
+
+> [!NOTE]
+> **Heat** means the stove is enabled, not necessarily burning. Check
+> [Current state](../current-state/README.md) for startup, standby or cooling down.
+> **Auto** is a preset, not an alternative to Heat/Off.
+
+### Power and presets
+
+![Home Assistant dark-theme climate power menu showing Heat and Off](modes.png)
+
+*Power choices on the same sample entity.*
+
+![Home Assistant dark-theme climate preset menu showing Manual, Auto, Overnight, Comfort and Turbo](presets.png)
+
+*Sample preset menu. The list depends on your model.*
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-Both AIR and HYDRO models need a recognized power control. A room target and
-presets are added only when matching controls are provided. The first recognized
-room target is used; additional advertised room targets do not create extra
-climate entities.
+Available when your model provides a power control. A room target and presets appear
+only when supplied by the model. One room target is used; additional room settings do
+not create extra climate entities.
 
-Possible presets include **Manual**, **Auto**, **Overnight**, **Comfort** and
-**Turbo**. Your model determines the list and allowed temperature range.
-**Auto** is a preset, not an alternative to the **Heat**/**Off** power choices.
-Some older stoves can advertise presets they cannot use; try Manual or Auto
-if another preset does not work.
-
-![Home Assistant climate power menu expanded to show Heat and Off](modes.png)
-
-![Home Assistant climate preset menu expanded to show Manual, Auto, Overnight, Comfort and Turbo](presets.png)
-
-*The same sample entity with its power and preset menus open. Your model
-determines which presets appear.*
-
-On HYDRO stoves, this remains a room target; how it affects heat demand depends
-on the installation. Use the separate [water-temperature controls](../../entities.md#water-temperatures)
-for water targets. All share this stove power control.
+On HYDRO models, this is still a room-temperature target. The separate
+[water-temperature controls](../../entities.md#water-temperatures) share this stove
+power control.

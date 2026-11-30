@@ -2,18 +2,35 @@
 
 [All entities](../../entities.md#general-controls)
 
-**Ambient - positive hysteresis** is a **temperature-margin number control**
-for the above-target side of room-temperature regulation. It is not the
-room-temperature target or the eco start / stop margin.
+**Temperature-margin number control · AIR and HYDRO**
+
+**Ambient - positive hysteresis** adjusts the margin above the room-temperature target
+for room-temperature regulation. It does not change the target itself.
+
+![Home Assistant dark-theme Ambient - positive hysteresis entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Using the control
+
+Adjust in whole degrees within the displayed range. Its effect depends on the stove's
+operating mode and installation. This is separate from the
+[eco start / stop margin](../start-stop-positive-hysteresis/README.md).
+
+> [!WARNING]
+> These are advanced regulation settings. Follow your stove manual or installer rather
+> than choosing a margin from the example image.
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-AIR or HYDRO models must provide the recognized ambient setting. Use the
-displayed range and whole-degree increments. How the stove responds to
-room temperature depends on its operating mode and installation.
-Follow your manual before changing advanced settings.
+Available when your model provides this setting. The choices or limits shown in Home
+Assistant come from your stove.

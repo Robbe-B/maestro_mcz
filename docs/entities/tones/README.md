@@ -2,20 +2,29 @@
 
 [All entities](../../entities.md#general-controls)
 
-**Tones** is a **dropdown** for the stove's sound level. Choose from the options
-your model exposes, such as **Silent**, **Normal** or **High**.
-This is not a fan-silencing control or a way to bypass safety alarms.
+**Dropdown · AIR and HYDRO**
 
-![Home Assistant dark-theme Tones dropdown with Normal selected](overview.png)
+**Tones** changes the stove's sound level.
 
-*Home Assistant dark-theme example with sample data. Available options depend on the model.*
+![Home Assistant dark-theme Tones entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Using the control
+
+Choose an offered sound level, such as **Silent**, **Normal** or **High**. This does not
+silence fans or bypass safety alarms.
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-AIR or HYDRO models must supply the recognized sound-level control.
-Only the options shown in your Home Assistant dropdown are offered.
+Available when your model provides this setting. The choices or limits shown in Home
+Assistant come from your stove.

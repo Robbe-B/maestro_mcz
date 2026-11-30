@@ -2,21 +2,37 @@
 
 [All entities](../../entities.md#connectivity-and-alarms)
 
-**Alarm** is a **read-only diagnostic binary sensor** indicating the stove's
-current reported error state. On means an error is reported; Off does not
-certify safe operation.
+**Read-only diagnostic warning · AIR and HYDRO**
+
+**Alarm** indicates whether the stove is reporting an error. Home Assistant shows
+**Problem** for an active error and **OK** when no error is reported.
+
+![Home Assistant dark-theme Alarm entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+> [!WARNING]
+> This is not a safety system. **OK** does not certify safe operation. Use the stove
+> panel and manual, together with [Last alarm code](../last-alarm-code/README.md), to
+> understand a problem.
+
+See [known alarm meanings](../last-alarm-code/README.md#known-alarm-meanings)
+for a code reference and [alarm troubleshooting](../../troubleshooting.md#stove-reports-an-alarm)
+for the checks to make before considering a reset.
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-AIR and HYDRO models qualify when the error reading is provided.
-Missing data is unknown; lost live connectivity makes it unavailable.
-Use [Last alarm code](../last-alarm-code/README.md) and the stove's panel or manual
-to understand the problem.
+Appears when the stove supplies the error reading. Missing data stays unknown; live
+connection loss makes it unavailable.
 
-The integration is not a safety system or fault-diagnosis service.
-A [low-pellet warning](../pellet-level-low/README.md) does not by itself mean Alarm is on.
+[Pellet level low](../pellet-level-low/README.md) is a separate warning and does not by
+itself turn Alarm on.

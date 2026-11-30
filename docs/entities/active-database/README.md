@@ -2,21 +2,28 @@
 
 [All entities](../../entities.md#system-information)
 
-**Active database** is a **read-only diagnostic text sensor** for the stove's
-active settings database name. This is the stove's settings information,
-not Home Assistant's database.
+**Read-only diagnostic text sensor · AIR and HYDRO**
+
+**Active database** shows the name of the stove's active settings database. This is the
+stove's settings information, not Home Assistant's database.
+
+![Home Assistant dark-theme Active database entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-AIR and HYDRO models qualify after a usable database name is received or
-recognized. The sensor can appear after a later update and is enabled by
-default for history. Not every reported database identifier can be translated
-into a name.
+Appears after a usable name is received or identified, including on a later update
+without reloading. Not every identifier can be translated into a name. Enabled by
+default for history; live connection loss makes it unavailable.
 
-It does not select, edit or download settings databases. Connection loss
-makes the entity unavailable like other live diagnostics.
+This entity cannot select, edit or download settings databases.

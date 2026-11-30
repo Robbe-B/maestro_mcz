@@ -2,21 +2,33 @@
 
 [All entities](../../entities.md#general-controls)
 
-**Timer** is a **switch** that enables or disables the stove's existing schedule.
-Create and edit that schedule in the official app; Home Assistant does not
-provide a schedule editor for this integration.
+**Switch · AIR and HYDRO**
 
-![Home Assistant dark-theme Timer entity with its switch on](overview.png)
+**Timer** enables or disables the schedule already stored in your stove.
+
+![Home Assistant dark-theme Timer entity with sample data](overview.png)
 
 *Home Assistant dark-theme example with sample data.*
+
+## Using the control
+
+Create or edit the schedule in the official Maestro app, then use this switch to enable
+or disable it.
+
+> [!TIP]
+> There is no schedule editor in this integration. If scheduled actions occur at the
+> wrong time, check the [stove clock](../date-time/README.md).
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-Available for AIR or HYDRO models that provide a recognized timer control.
-Switching it on does not create a schedule or mean the stove is heating now.
-Check the [stove clock](../date-time/README.md) if scheduled actions occur at the wrong time.
+Available when your model provides a timer setting. Switching it on does not mean the
+stove is heating now.

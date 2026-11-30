@@ -2,23 +2,30 @@
 
 [All entities](../../entities.md#connectivity-and-alarms)
 
-**Pellet level low** is a **read-only binary sensor** for the hopper level
-probe. On means the probe reports the reserve warning; Off means enough pellets.
-It is not a weight measurement or a percentage estimate.
+**Read-only hopper warning · AIR and HYDRO with a level probe**
+
+**Pellet level low** reports the hopper probe's reserve warning. **Problem** means low
+pellets; **OK** means the probe reports enough pellets. It is not a weight or percentage
+measurement.
+
+![Home Assistant dark-theme Pellet level low entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Availability
+
+**Stoves:** AIR and HYDRO with a level probe.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-AIR or HYDRO models must expose a recognized probe setting, report it enabled,
-and supply a probe reading before the sensor appears. No sensor is inferred
-just because the model could accept that accessory.
+Appears only when the model offers a level-probe setting, the probe is reported enabled
+and a reading is supplied. A model's ability to accept the accessory is not enough.
 
-If the probe is disabled or its enabled status is unknown, the reading clears
-to unknown rather than reporting low pellets. The same applies to a missing
-probe reading; connection loss makes it unavailable.
-Other warnings can update at different times, and low pellets alone do not
-mean [Alarm](../alarm/README.md) is active.
+Disabled, missing or unclear probe readings show unknown, not low pellets. Connection
+loss makes the sensor unavailable. This warning alone does not mean
+[Alarm](../alarm/README.md) is active.

@@ -2,18 +2,33 @@
 
 [All entities](../../entities.md#general-controls)
 
-**Manual power** is a **dropdown** for the stove's combustion power setting.
-Choose one of the levels offered by your model; this does not set fan speed.
-Whether that setting is used in the current preset is determined by the stove.
+**Dropdown · AIR and HYDRO**
+
+**Manual power** selects the stove's combustion power level, not fan speed or main
+power.
+
+![Home Assistant dark-theme Manual power entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Using the control
+
+Choose a level from the dropdown. Your model supplies the range; whether the setting is
+used in the current preset is decided by the stove.
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-Available for AIR or HYDRO models that provide a recognized manual-power
-control. The model supplies the available levels; do not assume every stove
-uses the same range. Use the [climate control](../climate/README.md) for shared stove power
-and [fan entities](../fans/README.md) for ventilation.
+Available when your model provides this setting. The choices or limits shown in Home
+Assistant come from your stove.
+
+Use [Stove climate control](../climate/README.md) for Heat/Off and
+[fan controls](../fans/README.md) for ventilation.

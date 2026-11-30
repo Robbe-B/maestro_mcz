@@ -2,21 +2,31 @@
 
 [All entities](../../entities.md#connectivity-and-alarms)
 
-**Cloud connection status** is a **read-only diagnostic binary sensor** for
-the integration's connection to the Maestro cloud. On means the integration
-considers that connection authenticated and usable.
+**Read-only connection indicator · AIR and HYDRO**
+
+**Cloud connection status** shows whether the integration considers its Maestro cloud
+connection authenticated and usable. Home Assistant displays **Connected** or
+**Disconnected**.
+
+![Home Assistant dark-theme Cloud connection status entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-Created for every discovered AIR or HYDRO stove. It stays available during
-connection failures so it can report Off. It does not establish that the stove
-itself is online: check [Device connection status](../device-connection-status/README.md)
-as well.
+Created for every discovered stove. It remains available during connection failures so
+it can report Disconnected.
 
-This is the last known connection assessment, not an independent continuous
-internet test. See [connection troubleshooting](../../troubleshooting.md#entities-are-unavailable-or-values-stop-updating).
+It does not prove the stove itself is online: also check
+[Device connection status](../device-connection-status/README.md). This is the last
+known assessment, not a continuous internet test. See
+[connection troubleshooting](../../troubleshooting.md#entities-are-unavailable-or-values-stop-updating).

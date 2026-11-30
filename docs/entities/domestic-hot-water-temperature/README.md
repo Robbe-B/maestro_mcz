@@ -2,22 +2,33 @@
 
 [All entities](../../entities.md#water-temperatures)
 
-**Domestic hot water temperature** is a **read-only temperature sensor** for
-the domestic hot-water storage tank. It requires a temperature probe;
-a thermostat's on/off demand is not a measured temperature.
+**Read-only temperature sensor · HYDRO**
+
+**Domestic hot water temperature** shows the temperature of water in the domestic
+storage tank. It is a measurement, not a target setting.
+
+![Home Assistant dark-theme Domestic hot water temperature entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+> [!NOTE]
+> A thermostat reports heat demand, not a measured temperature. The
+> [Domestic hot water target](../domestic-hot-water/README.md) can still be available
+> without this sensor.
+
+## Availability
+
+**Stoves:** HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-HYDRO only, with a reading during setup. M1 needs the domestic-tank input
-configured as a probe, not a thermostat or an unused input. M2 needs
-[HYDRO installation configuration](../../entities.md#hydro-installation-configuration)
-4. Configuration 3 is thermostat-only and does not qualify for this sensor.
-
-The [Domestic hot water control](../domestic-hot-water/README.md) has different eligibility:
-thermostat installations can keep a target without this temperature sensor.
-Loss of probe eligibility or connectivity makes an existing sensor unavailable.
+M1 needs the domestic-tank input configured as a probe. M2 needs
+[HYDRO installation configuration](../../troubleshooting.md#hydro-water-controls-and-probes)
+4; thermostat-only configuration 3 does not supply this measurement. A valid reading is
+needed during setup. If it appears later, reload the integration. Lost probe eligibility
+or connectivity makes the sensor unavailable.

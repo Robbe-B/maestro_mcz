@@ -2,18 +2,33 @@
 
 [All entities](../../entities.md#general-controls)
 
-**Start / stop - delay in shutdown** is a **number control**, in seconds, for the
-delay associated with entering eco standby. It is not a countdown or the
-duration of the stove's cooling-down process.
+**Number control · seconds · AIR and HYDRO**
+
+**Start / stop - delay in shutdown** changes the delay associated with entering eco
+standby. It is a setting, not a countdown or the duration of ignition or cooling down.
+
+![Home Assistant dark-theme Start / stop - delay in shutdown entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Using the control
+
+Adjust in whole seconds within the displayed range. Its effect depends on
+[Start / stop](../start-stop/README.md) and the stove's own operating rules.
+
+> [!WARNING]
+> Check your stove manual or installer before changing standby timing.
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-AIR or HYDRO models must supply the recognized delay control. Adjust in
-whole seconds within the displayed range. Its effect depends on
-[Start / stop](../start-stop/README.md) and the stove's operating rules.
-Check your manual before changing it.
+Available when your model provides this setting. The choices or limits shown in Home
+Assistant come from your stove.

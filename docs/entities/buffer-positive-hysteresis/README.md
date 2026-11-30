@@ -2,22 +2,36 @@
 
 [All entities](../../entities.md#water-temperature-margins)
 
-**Buffer tank - positive hysteresis** is a **number control** for the margin
-above the buffer target. It does not change the target itself or control
-the pump directly.
+**Temperature-margin number control · HYDRO**
+
+**Buffer tank - positive hysteresis** adjusts the margin above the buffer tank target.
+It is not a second target or an on/off control.
+
+![Home Assistant dark-theme Buffer tank - positive hysteresis entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Using the control
+
+Use the displayed range. M1 adjustments are in whole degrees; M2 uses 0.1-degree steps.
+
+> [!WARNING]
+> Follow your stove manual or installer when choosing a temperature margin. The image
+> shows sample values, not recommended settings.
+
+## Availability
+
+**Stoves:** HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-Requires a recognized setting on a HYDRO model. M1 needs the buffer input
-configured for a thermostat or probe. M2 needs
-[HYDRO installation configuration](../../entities.md#hydro-installation-configuration)
-5 or 6. Thermostat installations remain eligible without a temperature probe.
-
-Use the displayed range and follow your manual or installer. M1 adjusts in
-whole degrees; M2 uses 0.1-degree steps. Loss of installation support makes the
-setting unavailable and prevents adjustment.
+Available when your model supplies the setting. M1 needs the buffer input configured for
+a thermostat or probe. M2 needs
+[HYDRO installation configuration](../../troubleshooting.md#hydro-water-controls-and-probes)
+5 or 6. A thermostat is enough; a measured tank temperature is not required. Lost
+installation support makes it unavailable and prevents adjustment.

@@ -2,22 +2,35 @@
 
 [All entities](../../entities.md#pump-status)
 
-**Circulation pump - on - minimum temperature** is a **temperature number
-control** for the stove's pump-on threshold. It does not start or stop the pump
-immediately, and its value is not a running-state indication.
+**Temperature number control · HYDRO water heating**
+
+**Circulation pump - on - minimum temperature** changes the stove's pump-on temperature
+threshold. It does not start or stop the pump immediately.
+
+![Home Assistant dark-theme Circulation pump - on - minimum temperature entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Using the control
+
+Adjust in whole degrees within your model's displayed range. For the separate read-only
+indication, see [Pump running](../pump-running/README.md).
+
+> [!WARNING]
+> Consult your installer before changing pump operation. The threshold is not a
+> pump-running indication.
+
+## Availability
+
+**Stoves:** HYDRO water heating.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-This setting is intended for HYDRO water heating and is offered when the model
-supplies the recognized threshold control. It has no additional tank-probe or
-numbered HYDRO installation configuration restriction in the integration.
-Do not assume it is available on every HYDRO stove or a general AIR feature.
-
-Use the displayed model range and whole-degree steps. Consult your installer
-before changing pump operation. For the separate read-only indication,
-see [Pump running](../pump-running/README.md).
+Offered when the model supplies this pump threshold setting. The integration adds no
+tank-probe or numbered-installation restriction. It is not guaranteed on every HYDRO
+stove or offered as a general AIR feature.

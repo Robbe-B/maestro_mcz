@@ -2,13 +2,24 @@
 
 [Documentation home](README.md) | [Configuration](configuration.md) | [Troubleshooting](troubleshooting.md)
 
-Choose a feature below to see what it does, how it appears in Home Assistant,
-and which stove generations and connections support it. Each page covers the
-same function across models; different models do not need different guides.
+Find the control or reading you need below. Each feature page includes a
+Home Assistant example, instructions and a support table for your stove.
 
-**AIR** stoves heat rooms with air and fans. **HYDRO** stoves heat water and may
-also have a room fan. **M1** and **M2** describe the stove generation, not how it
-heats; M2 here includes the newer generation handled by the integration.
+## Find a feature
+
+| I want to… | Go to |
+|---|---|
+| Turn the stove on/off or change the room target | [Stove climate control](entities/climate/README.md) |
+| Adjust room ventilation | [AIR fans](#air-controls) or [HYDRO room fan](#room-fan) |
+| Change a water target or check a tank temperature | [Water temperatures](#water-temperatures) |
+| Adjust eco standby, timing or temperature margins | [General settings](#other-settings) or [water margins](#water-temperature-margins) |
+| Understand a reading or operating phase | [Measurements and status](#measurements-and-status) |
+| Check alarms or a connection problem | [Connectivity and alarms](#connectivity-and-alarms) |
+| Check consumption, lifetime totals or the clock | [Statistics](#lifetime-statistics), [consumption](#consumption-history) or [clock](#stove-clock) |
+
+**AIR** stoves heat rooms with air and fans. **HYDRO** stoves heat water and
+may also have a room fan. **M1** and **M2** are stove generations; M2 here
+includes newer models handled by the integration.
 
 ## Reading the support tables
 
@@ -19,15 +30,13 @@ for Cloud, that generation is excluded; for BLE, support is **not implemented**,
 not a statement about the stove's Bluetooth hardware.
 All current features need the Maestro cloud.
 
-A listed control is not a promise for every stove: the stove must supply a
-matching control recognized by the integration. Its available choices and
-temperature limits can differ from another model. The official app having a
-feature does not guarantee a corresponding Home Assistant entity.
+Model-specific choices, limits and required equipment are explained on each
+page. An app feature does not guarantee a corresponding Home Assistant entity.
 
-Names below are English defaults; Home Assistant translates them and keeps
-your custom names. Use your actual entity IDs in automations. Images show real
-Home Assistant controls in the default dark theme with sample data, not a
-connected stove. Controls and layout can vary by model and Home Assistant version.
+> [!NOTE]
+> Images show the real Home Assistant dark-theme interface with **sample data**,
+> not a connected stove. Names follow Home Assistant's language and preserve
+> your custom names; available controls can differ from the examples.
 
 ## General controls
 
@@ -65,29 +74,17 @@ presets can change with the stove's operating mode.
 | Stored domestic hot water | [Domestic hot water](entities/domestic-hot-water/README.md) | [Domestic hot water temperature](entities/domestic-hot-water-temperature/README.md) |
 | Stored heating water in a buffer | [Buffer tank](entities/buffer-tank/README.md) | [Buffer tank temperature](entities/buffer-tank-temperature/README.md) |
 
-Targets are water-heater entities, not independent boilers you can switch on.
-Their **On**/**Off** state describes shared stove power, not heat delivery to a
-particular tank. Standby still shows **On**. Use the [climate control](entities/climate/README.md)
-for stove power.
+> [!NOTE]
+> Water targets share [stove power](entities/climate/README.md). There are
+> **no independent tank on/off controls**. On/Off follows the stove, not heat
+> delivery to a particular tank; standby still shows On.
 
 ### HYDRO installation configuration
 
-These are physical installation settings, not options to change to reveal
-entities. Leave changes to your installer. A supported installation still
-needs the relevant model control or temperature reading.
-
-| M2 configuration | Eligible temperature targets and hysteresis settings | Eligible tank-temperature measurement |
-|---|---|---|
-| 1 / 2 | Heating water; 2 provides instantaneous hot water, not a storage tank | No storage-tank measurement |
-| 3 | Heating water and domestic hot water | Thermostat only: no measured domestic tank temperature |
-| 4 | Heating water and domestic hot water | Domestic hot-water tank probe |
-| 5 | Heating water and buffer tank | Thermostat only: no measured buffer temperature |
-| 6 | Heating water and buffer tank | Buffer tank probe |
-
-For **M1**, heating-water eligibility does not use this numbered table.
-Domestic and buffer tanks need their respective input configured for a
-thermostat or probe; measured tank temperatures need a probe. An unused or
-unrecognized input does not establish support.
+A tank thermostat can support a target without supplying a measured temperature.
+For the configuration table and missing-entity help, see
+[HYDRO controls and probes](troubleshooting.md#hydro-water-controls-and-probes).
+Leave physical installation changes to your installer.
 
 ### Water-temperature margins
 
@@ -139,15 +136,9 @@ are lifetime totals. These are separate from live readings and refresh hourly.
 
 #### Statistics refresh behavior
 
-Statistics refresh at startup and hourly. Turning off automatic polling also
-stops scheduled statistics requests. A statistics failure does not interrupt
-live heating controls.
-
-Saved totals can remain visible while the stove is offline. They become
-unavailable during a detected cloud-connection failure or when the latest
-statistics request fails or omits that total. Recovery can reuse a saved total
-if the last statistics request succeeded. Missing values are never treated
-as zero.
+Saved totals can remain visible with the stove offline, but need a usable
+cloud update. See [statistics and saved readings](troubleshooting.md#statistics-and-saved-readings)
+for refresh timing, missing values and recovery.
 
 ### Consumption history
 
@@ -177,24 +168,11 @@ An entity can be **absent**, **disabled**, **unknown**, or **unavailable**:
 
 | What you see | Meaning |
 |---|---|
-| Absent | The model, installation or required first reading did not qualify for discovery |
-| Disabled | The entity exists, but Home Assistant is not loading it |
-| Unknown | The entity exists but has no usable reading |
-| Unavailable | Its required connection, update or supported configuration is currently missing |
+| Absent | Not offered for this model, equipment or initial readings |
+| Disabled | Exists, but Home Assistant is not loading it |
+| Unknown | Has no usable reading yet |
+| Unavailable | A required connection, update or installation condition is missing |
 
-Most live temperature and status sensors need a reading during setup. If a
-reading first becomes available later, reload the integration to discover it.
-System information, lifetime totals and yesterday's consumption can appear
-after a later successful update without reloading.
-
-To find disabled entities, open **Settings > Devices & services > Entities**,
-filter by **Maestro MCZ**, and include disabled entities. Enable an entity only
-if you need it and it applies to your stove.
-
-Live controls and readings normally become unavailable when the stove or cloud
-connection is lost. Connection indicators and saved history have different
-rules, explained on their pages. Allow time for cloud updates after changing
-a setting; see [response time](configuration.md#updates-and-response-time).
-
-For an unexpected missing feature, follow the
-[reporting guidance](troubleshooting.md#devices-or-entities-are-missing).
+For help finding disabled entities, discovering a later reading or reporting
+a missing feature, see [missing devices or entities](troubleshooting.md#devices-or-entities-are-missing).
+For slow-changing values, see [updates and response time](configuration.md#updates-and-response-time).

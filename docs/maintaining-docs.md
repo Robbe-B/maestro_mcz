@@ -40,6 +40,20 @@ changes do not require new pictures. Keep `# Docs:` references in
 `maestro/models/model_definitions.py` pointing to the same logical guide;
 these references are not needed in platform or other modules.
 
+Make pages easy to scan: explain the purpose and entity type, show AIR/HYDRO
+applicability, include a real UI example, then explain any actions and support
+conditions. Use short descriptive headings, not empty sections for a template.
+Simple sensors need less explanation than a climate control. Keep the grouped
+index focused on finding features; link detailed troubleshooting or installation
+tables rather than repeating them.
+
+Every logical entity page needs a meaningful screenshot with its correct name,
+unit and controls. Repeated functions can use one clearly identified example,
+such as Fan 1 or operating time at power 1. Do not relabel or reuse a tank image
+for a different circuit. Use GitHub **NOTE**, **TIP** or **WARNING** callouts
+where they help explain a limitation or risk. Keep color to the rendered callouts
+and support symbols; avoid decorative emoji or warnings on every simple sensor.
+
 ## Capturing Home Assistant examples
 
 Use the real frontend, not drawn or generated lookalikes. The current captures
@@ -62,8 +76,9 @@ the documentation has no screenshot framework or extra dependency.
 4. Take PNG screenshots using the browser or Playwright. Crop to the card or
    dialog, including the **whole floating menu** when expanded. Do not redraw
    controls, alter the theme with CSS or include browser chrome or personal data.
-5. Save descriptive files such as `overview.png`, `modes.png` and `presets.png`
-   beside the feature's `README.md`. Replace affected images, remove superseded
+5. Save an `overview.png` beside every logical feature's `README.md`, with
+   additional files such as `modes.png` and `presets.png` where useful.
+   Replace affected images, remove superseded
    files, and check relative links, readable text and descriptive alt text.
    Label them as **Home Assistant dark-theme examples with sample data**.
 6. Stop the temporary instance and browser helpers after capturing. Keep all

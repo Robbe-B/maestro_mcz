@@ -2,25 +2,38 @@
 
 [All entities](../../entities.md#connectivity-and-alarms)
 
-**Alarm reset** is a **button** that requests a remote reset. It is not a
-universal fault-clearing button. Resolve the cause and follow your stove's
-manual before attempting a reset or restart.
+**Button · AIR and HYDRO**
 
-![Home Assistant dark-theme Alarm reset entity with a Press button](overview.png)
+**Alarm reset** requests a remote reset of a stove alarm.
+
+![Home Assistant dark-theme Alarm reset entity with sample data](overview.png)
 
 *Home Assistant dark-theme example with sample data.*
+
+## Using the control
+
+Press the button only after resolving the cause and following your stove manual's reset
+procedure. Check [Alarm](../alarm/README.md) and
+[Current state](../current-state/README.md) first: **Last alarm code** can refer
+to an earlier fault.
+
+Use the [known alarm meanings](../last-alarm-code/README.md#known-alarm-meanings)
+as a reference and follow [alarm troubleshooting](../../troubleshooting.md#stove-reports-an-alarm).
+
+> [!WARNING]
+> A remote reset cannot clear every alarm safely. Some MCZ manuals require panel resets
+> for **A01, A02, A03, A05 and A21**; the applicable codes depend on your model.
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-AIR or HYDRO models need to provide a recognized reset control.
-Even when the button exists, some alarms require physical intervention and a
-reset on the stove's own panel; the integration cannot bypass that restriction.
-
-For example, MCZ manual guidance lists **A01, A02, A03, A05 and A21** as
-panel-reset-only alarms. The applicable codes may differ by model.
-See [Last alarm code](../last-alarm-code/README.md) and your own manual.
+Available when your model provides a remote-reset setting. Some alarms require physical
+intervention and a reset on the stove's panel; the integration cannot bypass this.

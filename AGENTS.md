@@ -31,11 +31,19 @@ Keep generation and binding alternatives for the same function on one page,
 not separate pages for internal configurations. Describe only current behavior:
 what users see, can do and need to know about limits. Keep pages short and
 nontechnical; no changelogs, migration narratives or implementation history.
-Use small ✅/❌ support tables with nearby conditions and make clear that BLE is
-not implemented. Capture actual Home Assistant UI in its default dark theme,
-not drawn approximations. Use neutral sample data and truthful supported
-capabilities; include more-info and expanded option menus where useful. Label
-images as Home Assistant dark-theme examples with sample data. Follow the
+Give every logical entity page a meaningful, correctly named screenshot.
+Use a consistent reading order: purpose and entity type, visible AIR/HYDRO
+applicability, example, usage when needed, then support and relevant limits.
+Use descriptive headings without empty or repetitive template sections.
+Use GitHub NOTE/TIP/WARNING callouts only for useful clarification or real risks;
+avoid decorative emoji, raw color styling and warnings on trivial readings.
+Keep the grouped index easy to browse; link detailed recovery or installation
+explanations in troubleshooting instead of expanding the index.
+Use small ✅/❌ support tables with nearby model/equipment conditions and make
+clear that BLE is not implemented. Capture actual Home Assistant UI in its
+default dark theme, not drawn approximations. Use neutral sample data and
+truthful supported capabilities; include more-info and expanded option menus
+where useful. Label images as Home Assistant dark-theme examples with sample data. Follow the
 recapture instructions in `docs/maintaining-docs.md`; keep capture procedures
 out of user entity pages. Link shared explanations instead of repeating them;
 keep local links and image alt text accurate.
