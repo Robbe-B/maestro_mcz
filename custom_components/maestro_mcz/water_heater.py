@@ -1,4 +1,4 @@
-"""Expose Cloud Hydro circuits without adding independent stove power controls."""
+"""Expose Cloud HYDRO water temperatures without independent stove power controls."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from homeassistant.const import (
     PRECISION_TENTHS,
     STATE_OFF,
     STATE_ON,
+    Platform,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -23,10 +24,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import MczAccountCoordinator, MczConfigEntry
-from .maestro.cloud.model_value_reader import (
-    get_response_value,
-    is_installation_supported,
-)
+from .entity import prevent_duplicate_unique_ids
+from .maestro.cloud.model_value_reader import get_response_value
 from .maestro.cloud.responses.model import SensorConfiguration
 from .maestro.models.model_definitions import (
     supported_power_settings,
@@ -42,22 +41,6 @@ from .maestro.types.enums import SensorTypeEnum
 _LOGGER = logging.getLogger(__name__)
 
 
-def _is_supported_circuit(
-    stove: MaestroStove,
-    definition: WaterHeaterMczConfigItem,
-    *,
-    measured_temperature: bool = False,
-) -> bool:
-    """Use the shared installation rule for target or measured-temperature support."""
-    return is_installation_supported(
-        definition.installation_rule,
-        stove.Model.model_name if stove.Model is not None else None,
-        stove.model_generation,
-        stove.State,
-        measured_temperature=measured_temperature,
-    )
-
-
 def _temperature(value: object) -> float | None:
     """Keep genuine numeric readings, never disconnected probes or ON/OFF flags."""
     if not isinstance(value, (int, float)) or isinstance(value, bool):
@@ -70,10 +53,10 @@ def _temperature(value: object) -> float | None:
 
 
 class MczWaterHeaterEntity(CoordinatorEntity[MczAccountCoordinator], WaterHeaterEntity):
-    """Read one circuit and send its model-addressed temperature command.
+    """Read one water temperature and send its model-addressed target command.
 
     Installation support is checked on every update and before every write.
-    Losing a probe configuration must not leave a formerly enabled circuit
+    A changed HYDRO installation configuration must not leave unsupported settings
     writable. Thermostat-only tanks keep their target without inventing a
     current temperature. Stove power remains on the existing climate control.
     """
@@ -107,22 +90,23 @@ class MczWaterHeaterEntity(CoordinatorEntity[MczAccountCoordinator], WaterHeater
 
     @property
     def available(self) -> bool:
-        """Hide stale circuit readings when Cloud or installation support is lost."""
+        """Hide stale readings when Cloud or HYDRO installation support is lost."""
         return (
             super().available
             and self._stove.is_connected
-            and _is_supported_circuit(self._stove, self._definition)
+            # Recheck HYDRO installation configuration without excluding thermostats.
+            and self._stove.is_feature_supported(self._definition)
         )
 
     @property
     def current_operation(self) -> str | None:
-        """Report shared stove power, not whether this circuit is receiving heat.
+        """Report shared stove power, not whether this water is being heated.
 
         Home Assistant uses this read-only value as the entity's displayed state.
         Standby still means power is enabled; missing or unrecognized status
-        cannot establish power. No circuit operation or power service is exposed.
+        cannot establish power. No separate water-heater power service is exposed.
         """
-        if not _is_supported_circuit(self._stove, self._definition):
+        if not self._stove.is_feature_supported(self._definition):
             return None
         power = get_response_value(
             supported_power_settings[0],
@@ -220,6 +204,7 @@ class MczWaterHeaterEntity(CoordinatorEntity[MczAccountCoordinator], WaterHeater
 
     async def async_set_temperature(self, **kwargs: object) -> None:
         """Validate a target without truncation, then use the ordinary Cloud path."""
+        # Availability rechecks HYDRO installation configuration before a target is sent.
         if not self.available or not self._can_set_temperature():
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="water_heater_unavailable"
@@ -265,13 +250,14 @@ class MczWaterHeaterEntity(CoordinatorEntity[MczAccountCoordinator], WaterHeater
         bounds = self._get_bounds()
         if bounds is not None:
             self._attr_min_temp, self._attr_max_temp = bounds
-        if not _is_supported_circuit(self._stove, self._definition):
+        if not self._stove.is_feature_supported(self._definition):
             return
         self._attr_native_target_temperature = _temperature(
             get_response_value(self._definition, self._stove.State, self._stove.Status)
         )
-        if _is_supported_circuit(
-            self._stove, self._definition, measured_temperature=True
+        # Thermostats retain targets, but a measured temperature needs a probe.
+        if self._stove.is_feature_supported(
+            self._definition, measured_temperature=True
         ):
             self._attr_native_current_temperature = _temperature(
                 get_response_value(
@@ -300,7 +286,11 @@ async def async_setup_entry(
     entry: MczConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Create supported circuits using the same catalogue matching as other platforms."""
+    """Create water controls supported by the HYDRO installation configuration."""
+    # Conflicting definitions must not publish the same heater twice.
+    async_add_entities = prevent_duplicate_unique_ids(
+        Platform.WATER_HEATER, async_add_entities
+    )
     coordinator = entry.runtime_data.coordinator
     entities = []
     for stove in coordinator.stoves.values():
@@ -311,13 +301,12 @@ async def async_setup_entry(
 def _getStoveWaterHeaterEntities(
     coordinator: MczAccountCoordinator, stove: MaestroStove
 ) -> list[MczWaterHeaterEntity]:
-    """Create only installed circuits, never every target found in the payload."""
+    """Use HYDRO installation configuration, not every target in the payload."""
     entities = []
     for definition, configuration in (
         stove.get_supported_sensor_configurations(supported_water_heaters) or []
     ):
-        if not _is_supported_circuit(stove, definition):
-            continue
+        # Shared matching already checks HYDRO installation configuration.
         entity = MczWaterHeaterEntity(
             coordinator, stove.UniqueCode, definition, configuration
         )

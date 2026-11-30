@@ -8,11 +8,15 @@ from homeassistant.components.number import (
     DEFAULT_STEP,
     NumberEntity,
 )
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .const import DOMAIN
 from .coordinator import MczAccountCoordinator, MczConfigEntry
+from .entity import prevent_duplicate_unique_ids
 from .maestro.cloud.model_value_reader import get_response_value
 from .maestro.cloud.responses.model import SensorConfiguration
 from .maestro.models import model_definitions, models_types
@@ -58,7 +62,11 @@ class MczNumberEntity(CoordinatorEntity[MczAccountCoordinator], NumberEntity):
             SensorTypeEnum.INT.value,
             SensorTypeEnum.DOUBLE.value,
         }:
-            self._attr_native_step = DEFAULT_STEP
+            self._attr_native_step = (
+                supported_number.step
+                if supported_number.step is not None
+                else DEFAULT_STEP
+            )
             self._attr_native_min_value = float(
                 matching_number_configuration.configuration.min or DEFAULT_MIN_VALUE
             )
@@ -69,12 +77,14 @@ class MczNumberEntity(CoordinatorEntity[MczAccountCoordinator], NumberEntity):
 
     @property
     def available(self) -> bool:
-        """Check availability based on coordinator and stove connection."""
+        """Require the connection and the definition's supported configuration."""
         # Check 1: coordinator is available
         if not super().available:
             return False
-        # Check 2: is the stove connected
-        return self._stove.is_connected
+        # HYDRO installation configuration can change after discovery.
+        return self._stove.is_connected and self._stove.is_feature_supported(
+            self._supported_number
+        )
 
     @property
     def native_value(self) -> float | None:
@@ -82,6 +92,11 @@ class MczNumberEntity(CoordinatorEntity[MczAccountCoordinator], NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         """Set the value."""
+        # A stale control must not dispatch after its configuration becomes unsupported.
+        if self._supported_number.installation_rule is not None and not self.available:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="feature_unavailable"
+            )
         if self._number_configuration is not None:
             converted_value: float
             if (
@@ -105,6 +120,9 @@ class MczNumberEntity(CoordinatorEntity[MczAccountCoordinator], NumberEntity):
         self.async_write_ha_state()
 
     def _handle_coordinator_update_internal(self) -> None:
+        if not self._stove.is_feature_supported(self._supported_number):
+            self._attr_native_value = None
+            return
         value = get_response_value(
             self._supported_number,
             self._stove.State,
@@ -121,6 +139,10 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up number entities from a config entry."""
+    # Several command groups can describe one numeric setting.
+    async_add_entities = prevent_duplicate_unique_ids(
+        Platform.NUMBER, async_add_entities
+    )
     coordinator: MczAccountCoordinator = entry.runtime_data.coordinator
     entities = []
     for stove in coordinator.stoves.values():
@@ -135,6 +157,7 @@ def _getStoveNumberEntities(
     """Get the number entities to create for this stove."""
     entities: list[CoordinatorEntity[MczAccountCoordinator]] = []
     supported_numbers = stove.get_supported_sensor_configurations(
+        # Shared matching omits unsupported installations, not just missing commands.
         model_definitions.supported_numbers
     )
     if supported_numbers is not None:

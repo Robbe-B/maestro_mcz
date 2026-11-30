@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import MczAccountCoordinator, MczConfigEntry
+from .entity import prevent_duplicate_unique_ids
 from .maestro.cloud.model_value_reader import get_response_value
 from .maestro.cloud.responses.model import SensorConfiguration
 from .maestro.models import model_definitions, models_types
@@ -98,8 +100,10 @@ class MczSelectEntity(CoordinatorEntity[MczAccountCoordinator], SelectEntity):
         # Check 1: coordinator is available
         if not super().available:
             return False
-        # Check 2: is the stove connected
-        return self._stove.is_connected
+        # A previously offered setting may disappear after installation changes.
+        return self._stove.is_connected and self._stove.is_feature_supported(
+            self._supported_selector
+        )
 
     @property
     def current_option(self) -> str | None:
@@ -107,6 +111,8 @@ class MczSelectEntity(CoordinatorEntity[MczAccountCoordinator], SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         """Set the value."""
+        # Recheck support before dispatch, even if HA has not refreshed availability.
+        self._stove.require_feature_support(self._supported_selector)
         if self._selector_configuration is not None:
             if (
                 self._attr_options_mappings
@@ -168,6 +174,10 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up select entities from a config entry."""
+    # General and power selectors share the same select identity space.
+    async_add_entities = prevent_duplicate_unique_ids(
+        Platform.SELECT, async_add_entities
+    )
     coordinator: MczAccountCoordinator = entry.runtime_data.coordinator
     entities: list[CoordinatorEntity[MczAccountCoordinator]] = []
     for stove in coordinator.stoves.values():
@@ -182,6 +192,7 @@ def _getStoveSelectEntities(
     """Get the select entities to create for this stove."""
     entities: list[CoordinatorEntity[MczAccountCoordinator]] = []
     supported_pots = stove.get_supported_sensor_configurations(
+        # Shared matching requires both an advertised command and declared support.
         model_definitions.supported_pots
     )
     if supported_pots is not None:

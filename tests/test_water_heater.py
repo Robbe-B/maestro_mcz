@@ -1,6 +1,7 @@
 """Human-readable scenarios for separate Cloud Hydro water circuits."""
 
 import logging
+from copy import copy
 from unittest.mock import Mock, patch
 
 import pytest
@@ -11,6 +12,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.translation import async_get_translations
 
+from custom_components.maestro_mcz import water_heater
 from custom_components.maestro_mcz.const import M1_BOARD_TYPES
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroConnectionException,
@@ -101,6 +103,119 @@ async def discover_water_circuits(hass, entry):
     added = Mock()
     await async_setup_entry(hass, entry, added)
     return {entity.translation_key: entity for entity in added.call_args.args[0]}
+
+
+@pytest.mark.parametrize("recognized_heating_group", [False, True])
+async def test_heating_water_requires_its_recognized_command_group(
+    hass, entry, coordinator, stove, controller, configuration, recognized_heating_group
+):
+    """Do not enable heating-water writes merely because another group has the same target."""
+    # 1. This HYDRO installation has heating water and a domestic hot-water probe.
+    stove.Model.model_name = "Hydro Stove - 1 Fan"
+    stove.State.conf_imp = 4
+    stove.State.temp_caldaia = 54.3
+    stove.State.set_cald = 80
+    stove.State.temp_bollitore = 47.1
+    stove.State.set_boiler = 70
+    groups = [
+        ("Set temp", "set_cald", "50.0", "100.0"),
+        ("temp_avanzate", "set_cald", "50.0", "1000.0"),
+        ("RA_Boiler", "set_boiler", "55", "75"),
+    ]
+    if recognized_heating_group:
+        groups.append(("cmd_temp_set_caldaia", "set_cald", "50", "90"))
+    for group, command, minimum, maximum in groups:
+        stove.Model.model_configurations.append(
+            ModelConfiguration(
+                {
+                    "ConfigurationName": group,
+                    "ConfigurationId": f"target-{group}",
+                    "Timed": False,
+                    "Limitations": None,
+                    "Configurations": [
+                        configuration(command, "double", Min=minimum, Max=maximum)
+                    ],
+                }
+            )
+        )
+
+    # 2. Only recognized command groups may create heaters.
+    added = Mock()
+    await async_setup_entry(hass, entry, added)
+    heaters = added.call_args.args[0]
+    expected_heaters = {"domestic_hot_water"}
+    if recognized_heating_group:
+        expected_heaters.add("heating_water")
+    assert {heater.translation_key for heater in heaters} == expected_heaters
+
+    # 3. A supported heater keeps its own address and bounds; no other group is used.
+    if recognized_heating_group:
+        heating = next(
+            item for item in heaters if item.translation_key == "heating_water"
+        )
+        component = EntityComponent(logging.getLogger(__name__), "water_heater", hass)
+        await component.async_add_entities(heaters)
+        published = hass.states.get(heating.entity_id)
+        assert published.attributes["current_temperature"] == 54.3
+        assert published.attributes["temperature"] == 80
+        assert published.attributes["min_temp"] == 50
+        assert published.attributes["max_temp"] == 90
+        assert heating.unique_id == f"{stove.UniqueCode}-set_cald"
+        assert er.async_get(hass).async_get(heating.entity_id).disabled_by is None
+        await heating.async_set_temperature(temperature=85.5)
+        activation = controller.activate_program_with_commands_for_stove.await_args
+        assert activation.args[2] == "target-cmd_temp_set_caldaia"
+        assert activation.args[4][0].SensorId == "id-set_cald"
+        assert activation.args[4][0].Value == 85.5
+        coordinator.update_data_after_set.assert_awaited_once()
+    else:
+        controller.activate_program_with_commands_for_stove.assert_not_awaited()
+
+
+async def test_duplicate_heater_definitions_keep_the_first_control(
+    hass, entry, coordinator, water_stove, monkeypatch, caplog
+):
+    """Keep one working heater and warn when duplicate declarations share its identity."""
+    # 1. Two catalogue declarations match the same existing heating-water command.
+    first_definition = next(
+        definition
+        for definition in water_heater.supported_water_heaters
+        if definition.translation_key == "heating_water"
+        and definition.stove_model_generation is water_stove.model_generation
+    )
+    duplicate_definition = copy(first_definition)
+    duplicate_definition.user_friendly_name = "Duplicate heating water"
+    monkeypatch.setattr(
+        water_heater,
+        "supported_water_heaters",
+        [*water_heater.supported_water_heaters, duplicate_definition],
+    )
+
+    # 2. Run normal discovery, including the shared unique-ID guard.
+    added = Mock()
+    await async_setup_entry(hass, entry, added)
+    heaters = added.call_args.args[0]
+    heating_controls = [
+        heater for heater in heaters if heater.translation_key == "heating_water"
+    ]
+
+    # 3. The original control remains alongside the buffer heater, with one warning.
+    assert len(heating_controls) == 1
+    assert heating_controls[0]._definition is first_definition
+    assert {heater.translation_key for heater in heaters} == {
+        "heating_water",
+        "buffer_tank",
+    }
+    warnings = [
+        record.message
+        for record in caplog.records
+        if record.name == "custom_components.maestro_mcz.entity"
+    ]
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert f"water_heater unique ID {water_stove.UniqueCode}-set_cald" in warning
+    assert "Duplicate heating water" in warning
+    assert f"group={first_definition.sensor_set_config_name}" in warning
 
 
 @pytest.mark.parametrize(

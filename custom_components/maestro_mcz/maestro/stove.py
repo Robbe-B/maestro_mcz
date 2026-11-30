@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import ClassVar
 
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
 
 from ..const import DOMAIN, M1_BOARD_TYPES, MANUFACTURER
@@ -14,7 +14,11 @@ from .cloud.controller.controller import (
     MaestroConnectionException,
 )
 from .cloud.controller.controller_interface import MaestroControllerInterface
-from .cloud.model_value_reader import get_response_value, normalize_sensor_value
+from .cloud.model_value_reader import (
+    get_response_value,
+    is_feature_supported,
+    normalize_sensor_value,
+)
 from .cloud.provider import CloudStoveProvider
 from .cloud.requests.activate_program import ProgramCommand
 from .cloud.responses.model import (
@@ -504,6 +508,28 @@ class MaestroStove:
             )
         return None
 
+    def is_feature_supported(
+        self,
+        definition: MczConfigItem,
+        *,
+        measured_temperature: bool | None = None,
+    ) -> bool:
+        """Check declared support through the cached Cloud response boundary."""
+        return is_feature_supported(
+            definition,
+            self.Model.model_name if self.Model is not None else None,
+            self.model_generation,
+            self.State,
+            measured_temperature=measured_temperature,
+        )
+
+    def require_feature_support(self, *definitions: MczConfigItem) -> None:
+        """Reject stale commands even before the next entity state update."""
+        if not all(self.is_feature_supported(definition) for definition in definitions):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="feature_unavailable"
+            )
+
     def get_first_matching_sensor_configuration_by_model_configuration_name_and_sensor_name[
         T: MczConfigItem
     ](
@@ -511,6 +537,9 @@ class MaestroStove:
     ) -> tuple[T, SensorConfiguration] | None:
         """Get the first sensor configuration matching by the name of the model configuration and sensor name."""
         for x in mcz_config_items_list_to_match:
+            # Advertised commands alone do not prove this installation supports them.
+            if not self.is_feature_supported(x):
+                continue
             if x.sensor_set_config_name is not None:
                 matching_configuration = self.get_sensor_configuration_by_model_configuration_name_and_sensor_name(
                     x.sensor_set_config_name, x.sensor_set_name
@@ -527,6 +556,8 @@ class MaestroStove:
         """Get the all sensor configurations matching by the name of the model configuration and sensor name."""
         temp_list = []
         for x in mcz_config_items_list_to_match:
+            if not self.is_feature_supported(x):
+                continue
             if x.sensor_set_config_name is not None:
                 matching_configuration = self.get_sensor_configuration_by_model_configuration_name_and_sensor_name(
                     x.sensor_set_config_name, x.sensor_set_name
@@ -545,6 +576,8 @@ class MaestroStove:
         """Get the all sensor configurations matching for the matching mode by the name of the model configuration and sensor name."""
         temp_list = []
         for x in mcz_config_items_list_to_match:
+            if not self.is_feature_supported(x):
+                continue
             temp_mode_configurations: dict[str, SensorConfiguration] = {}
             if x.mode_to_configuration_name_mapping is not None:
                 for mode in x.mode_to_configuration_name_mapping:
@@ -570,6 +603,8 @@ class MaestroStove:
         """Select declared generation-specific commands, then match their advertised names."""
         matches = []
         for definition in definitions:
+            if not self.is_feature_supported(definition):
+                continue
             if definition.sensor_set_config_name is None:
                 continue
             for sensor_name in get_control_names(definition):

@@ -35,14 +35,17 @@
     }
   },
   "exceptions": {
+    "feature_unavailable": {
+      "message": "Esta función no está disponible actualmente."
+    },
     "water_heater_unavailable": {
-      "message": "Este circuito de agua no puede recibir una temperatura objetivo actualmente."
+      "message": "Esta temperatura del agua no se puede ajustar actualmente."
     },
     "water_heater_invalid_temperature": {
       "message": "La temperatura debe estar entre {minimum} y {maximum} grados Celsius."
     },
     "water_heater_whole_temperature": {
-      "message": "Este circuito de agua requiere una temperatura objetivo en grados enteros."
+      "message": "Ajuste esta temperatura del agua en grados enteros."
     },
     "device_removal_still_linked": {
       "message": "Esta estufa sigue vinculada a tu cuenta Maestro. Desvincúlala en la aplicación oficial de MCZ antes de intentar eliminarla de Home Assistant."
@@ -138,6 +141,24 @@
       },
       "ambient_positive_hysteresis": {
         "name": "Ambiente - histéresis positiva"
+      },
+      "heating_water_negative_hysteresis": {
+        "name": "Agua de calefacción - histéresis negativa"
+      },
+      "heating_water_positive_hysteresis": {
+        "name": "Agua de calefacción - histéresis positiva"
+      },
+      "domestic_hot_water_negative_hysteresis": {
+        "name": "Agua caliente sanitaria - histéresis negativa"
+      },
+      "domestic_hot_water_positive_hysteresis": {
+        "name": "Agua caliente sanitaria - histéresis positiva"
+      },
+      "buffer_negative_hysteresis": {
+        "name": "Depósito de inercia - histéresis negativa"
+      },
+      "buffer_positive_hysteresis": {
+        "name": "Depósito de inercia - histéresis positiva"
       },
       "circulation_pump_minimum_temperature": {
         "name": "Temperatura mínima de activación de la bomba de circulación"

@@ -21,7 +21,7 @@ Find [general controls](#general-controls), [AIR controls](#air-controls),
 
 Use the main climate control to turn the stove on with **Heat** or off with **Off**.
 Its temperature target is for the room, where supported. On HYDRO stoves, water
-targets have [separate controls](#water-circuits); whether room temperature
+targets have [separate controls](#water-temperatures); whether room temperature
 controls heat demand depends on the installation.
 
 Possible presets include **Manual**, **Auto**, **Overnight**, **Comfort**, and **Turbo**. Your stove determines the available presets and temperature range.
@@ -31,9 +31,9 @@ Possible presets include **Manual**, **Auto**, **Overnight**, **Comfort**, and *
 Some older stoves may show extra presets they do not support. Use **Manual** or **Auto** if another preset does not work.
 
 **Heat** means heating is enabled, not that the stove is burning; it may be
-starting up, shutting down or on standby. HYDRO water circuits use this same
-power control: their **On**/**Off** states describe stove
-power, not individual tank heating. Standby still shows **On**; water circuits
+starting up, shutting down or on standby. HYDRO water-temperature controls use
+this same power control: their **On**/**Off** states describe stove
+power, not individual tank heating. Standby still shows **On**; these controls
 have no separate power switches.
 
 ### Other settings
@@ -61,30 +61,38 @@ HYDRO stoves can also have a [room fan](#room-fan).
 
 ## HYDRO controls
 
-### Water circuits
+### Water temperatures
 
 Supported HYDRO stoves show **Heating water**, **Domestic hot water** (storage
-tank), and **Buffer tank**, depending on the installed circuits. Each shows its
-temperature and target where supported.
+tank), and **Buffer tank**, depending on the HYDRO installation configuration.
+Each shows its temperature and target where supported.
 
 Targets stay within the stove's allowed range. Some controls are read-only or
 accept only whole degrees. M2 decimal controls adjust in tenths of a degree.
-Missing data shows as unknown; unavailable circuits cannot be adjusted.
+Missing data shows as unknown; unavailable controls cannot be adjusted.
 
 **Circulation pump - on - minimum temperature** adjusts the pump-on temperature
 threshold on supported HYDRO models.
 
-### Installation configurations
+**Heating water**, **Domestic hot water**, and **Buffer tank** each have negative
+and positive hysteresis controls for the temperature margins below and above their
+target, where supported.
+These controls follow the HYDRO installation configuration.
+Tank settings remain available with an external thermostat.
+On M2 stoves, enter these margins in steps of 0.1 °C.
 
-For **M2 stoves**, the existing installation configuration determines the circuits:
+### HYDRO installation configuration
 
-| Configuration | Water circuits | Tank temperature reading |
+For **M2 stoves**, the HYDRO installation configuration determines the available
+controls:
+
+| Configuration | Water-temperature controls | Tank temperature reading |
 |---|---|---|
 | 1 / 2 | Heating water; 2 also supports instantaneous hot water, not a storage tank | No tank |
 | 3 / 4 | Heating water + Domestic hot water storage | 3: thermostat only; 4: temperature probe |
 | 5 / 6 | Heating water + Buffer tank | 5: thermostat only; 6: temperature probe |
 
-For **M1 stoves**, buffer and domestic storage circuits depend on their configured
+For **M1 stoves**, buffer and domestic hot-water tanks depend on their configured
 probe or thermostat inputs, not the M2 table above. Probes provide measured
 temperatures; thermostat-only tanks do not.
 

@@ -35,14 +35,17 @@
     }
   },
   "exceptions": {
+    "feature_unavailable": {
+      "message": "This feature is currently unavailable."
+    },
     "water_heater_unavailable": {
-      "message": "This water circuit cannot currently accept a target."
+      "message": "This water temperature cannot currently be adjusted."
     },
     "water_heater_invalid_temperature": {
       "message": "Temperature must be between {minimum} and {maximum} degrees Celsius."
     },
     "water_heater_whole_temperature": {
-      "message": "This water circuit requires a whole-degree target."
+      "message": "Set this water temperature in whole degrees."
     },
     "device_removal_still_linked": {
       "message": "This stove is still linked to your Maestro account. Unlink it in the official MCZ app before trying to delete it from Home Assistant."
@@ -138,6 +141,24 @@
       },
       "ambient_positive_hysteresis": {
         "name": "Ambient - positive hysteresis"
+      },
+      "heating_water_negative_hysteresis": {
+        "name": "Heating water - negative hysteresis"
+      },
+      "heating_water_positive_hysteresis": {
+        "name": "Heating water - positive hysteresis"
+      },
+      "domestic_hot_water_negative_hysteresis": {
+        "name": "Domestic hot water - negative hysteresis"
+      },
+      "domestic_hot_water_positive_hysteresis": {
+        "name": "Domestic hot water - positive hysteresis"
+      },
+      "buffer_negative_hysteresis": {
+        "name": "Buffer tank - negative hysteresis"
+      },
+      "buffer_positive_hysteresis": {
+        "name": "Buffer tank - positive hysteresis"
       },
       "circulation_pump_minimum_temperature": {
         "name": "Circulation pump - on - minimum temperature"

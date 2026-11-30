@@ -85,6 +85,19 @@ Within `custom_components\maestro_mcz\maestro`:
 - `cloud\model_value_reader.py` reads the declared field from the selected cached
   State/Status response; it does not fetch HTTP responses.
 
+Declare optional installation eligibility in catalogue entries and reuse shared
+support checks across platforms, rather than duplicating configuration logic.
+Omit unsupported entries at discovery; reflect support loss in availability
+and reject unsupported writes. Entries without rules keep existing behavior.
+Keep control eligibility distinct from measured-temperature eligibility:
+thermostat installations can expose controls without measured tank temperatures.
+Use "HYDRO installation configuration" for HYDRO-specific rules. Keep scalar
+eligibility policy transport-neutral and cached Cloud field access in the reader.
+
+Use the shared discovery guard for entity unique IDs within each platform.
+Keep the first definition and warn about later collisions, including across
+deferred discovery batches. Identical IDs on different platforms are allowed.
+
 # Live communication
 
 `maestro\stove.py` contains `MaestroStove`: identity, model loading/matching,

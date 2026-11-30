@@ -35,14 +35,17 @@
     }
   },
   "exceptions": {
+    "feature_unavailable": {
+      "message": "Cette fonction est actuellement indisponible."
+    },
     "water_heater_unavailable": {
-      "message": "Ce circuit d'eau ne peut pas recevoir de température de consigne actuellement."
+      "message": "Cette température de l'eau ne peut pas être réglée actuellement."
     },
     "water_heater_invalid_temperature": {
       "message": "La température doit être comprise entre {minimum} et {maximum} degrés Celsius."
     },
     "water_heater_whole_temperature": {
-      "message": "Ce circuit d'eau nécessite une consigne en degrés entiers."
+      "message": "Réglez cette température de l'eau en degrés entiers."
     },
     "device_removal_still_linked": {
       "message": "Ce poêle est toujours associé à votre compte Maestro. Dissociez-le dans l'application officielle MCZ avant d'essayer de le supprimer de Home Assistant."
@@ -138,6 +141,24 @@
       },
       "ambient_positive_hysteresis": {
         "name": "Ambiance - hystérésis positive"
+      },
+      "heating_water_negative_hysteresis": {
+        "name": "Eau de chauffage - hystérésis négative"
+      },
+      "heating_water_positive_hysteresis": {
+        "name": "Eau de chauffage - hystérésis positive"
+      },
+      "domestic_hot_water_negative_hysteresis": {
+        "name": "Eau chaude sanitaire - hystérésis négative"
+      },
+      "domestic_hot_water_positive_hysteresis": {
+        "name": "Eau chaude sanitaire - hystérésis positive"
+      },
+      "buffer_negative_hysteresis": {
+        "name": "Ballon tampon - hystérésis négative"
+      },
+      "buffer_positive_hysteresis": {
+        "name": "Ballon tampon - hystérésis positive"
       },
       "circulation_pump_minimum_temperature": {
         "name": "Température minimale de mise en marche du circulateur"

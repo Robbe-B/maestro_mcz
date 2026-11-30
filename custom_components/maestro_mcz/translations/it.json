@@ -35,14 +35,17 @@
     }
   },
   "exceptions": {
+    "feature_unavailable": {
+      "message": "Questa funzione non è attualmente disponibile."
+    },
     "water_heater_unavailable": {
-      "message": "Questo circuito dell'acqua non può attualmente ricevere una temperatura impostata."
+      "message": "Questa temperatura dell'acqua non può essere regolata al momento."
     },
     "water_heater_invalid_temperature": {
       "message": "La temperatura deve essere compresa tra {minimum} e {maximum} gradi Celsius."
     },
     "water_heater_whole_temperature": {
-      "message": "Questo circuito dell'acqua richiede una temperatura impostata in gradi interi."
+      "message": "Impostare questa temperatura dell'acqua in gradi interi."
     },
     "device_removal_still_linked": {
       "message": "Questa stufa è ancora collegata al tuo account Maestro. Scollegala nell'app ufficiale MCZ prima di provare a rimuoverla da Home Assistant."
@@ -138,6 +141,24 @@
       },
       "ambient_positive_hysteresis": {
         "name": "Ambiente - isteresi positiva"
+      },
+      "heating_water_negative_hysteresis": {
+        "name": "Acqua di riscaldamento - isteresi negativa"
+      },
+      "heating_water_positive_hysteresis": {
+        "name": "Acqua di riscaldamento - isteresi positiva"
+      },
+      "domestic_hot_water_negative_hysteresis": {
+        "name": "Acqua calda sanitaria - isteresi negativa"
+      },
+      "domestic_hot_water_positive_hysteresis": {
+        "name": "Acqua calda sanitaria - isteresi positiva"
+      },
+      "buffer_negative_hysteresis": {
+        "name": "Puffer - isteresi negativa"
+      },
+      "buffer_positive_hysteresis": {
+        "name": "Puffer - isteresi positiva"
       },
       "circulation_pump_minimum_temperature": {
         "name": "Temperatura minima di attivazione del circolatore"

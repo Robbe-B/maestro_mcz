@@ -5,11 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import MczAccountCoordinator, MczConfigEntry
+from .entity import prevent_duplicate_unique_ids
 from .maestro.cloud.model_value_reader import get_response_value
 from .maestro.cloud.responses.model import SensorConfiguration
 from .maestro.models import model_definitions, models_types
@@ -58,8 +60,10 @@ class MczSwitchEntity(CoordinatorEntity[MczAccountCoordinator], SwitchEntity):
         # Check 1: coordinator is available
         if not super().available:
             return False
-        # Check 2: is the stove connected
-        return self._stove.is_connected
+        # Installation changes can invalidate a switch discovered earlier.
+        return self._stove.is_connected and self._stove.is_feature_supported(
+            self._supported_switch
+        )
 
     @property
     def is_on(self) -> bool | None:
@@ -67,6 +71,8 @@ class MczSwitchEntity(CoordinatorEntity[MczAccountCoordinator], SwitchEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Set the switch on."""
+        # Guard writes independently of the last published availability state.
+        self._stove.require_feature_support(self._supported_switch)
         if self._switch_configuration is not None:
             await self._stove.activateProgram(
                 self._switch_configuration.configuration.sensor_id,
@@ -77,6 +83,7 @@ class MczSwitchEntity(CoordinatorEntity[MczAccountCoordinator], SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Set the switch off."""
+        self._stove.require_feature_support(self._supported_switch)
         if self._switch_configuration is not None:
             await self._stove.activateProgram(
                 self._switch_configuration.configuration.sensor_id,
@@ -107,6 +114,10 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up switch entities from a config entry."""
+    # Alternative command definitions must not create competing switch identities.
+    async_add_entities = prevent_duplicate_unique_ids(
+        Platform.SWITCH, async_add_entities
+    )
     coordinator: MczAccountCoordinator = entry.runtime_data.coordinator
     entities = []
     for stove in coordinator.stoves.values():
@@ -121,6 +132,7 @@ def _getStoveSwitchEntities(
     """Get the switch entities to create for this stove."""
     entities: list[CoordinatorEntity[MczAccountCoordinator]] = []
     supported_switches = stove.get_supported_sensor_configurations(
+        # Shared matching also omits commands unsupported by this installation.
         model_definitions.supported_switches
     )
     if supported_switches is not None:

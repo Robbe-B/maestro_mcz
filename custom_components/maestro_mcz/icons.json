@@ -46,6 +46,24 @@
       "ambient_positive_hysteresis": {
         "default": "mdi:thermometer-plus"
       },
+      "heating_water_negative_hysteresis": {
+        "default": "mdi:thermometer-minus"
+      },
+      "heating_water_positive_hysteresis": {
+        "default": "mdi:thermometer-plus"
+      },
+      "domestic_hot_water_negative_hysteresis": {
+        "default": "mdi:thermometer-minus"
+      },
+      "domestic_hot_water_positive_hysteresis": {
+        "default": "mdi:thermometer-plus"
+      },
+      "buffer_negative_hysteresis": {
+        "default": "mdi:thermometer-minus"
+      },
+      "buffer_positive_hysteresis": {
+        "default": "mdi:thermometer-plus"
+      },
       "circulation_pump_minimum_temperature": {
         "default": "mdi:pump"
       }

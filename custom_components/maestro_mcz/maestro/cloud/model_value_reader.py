@@ -78,6 +78,36 @@ def is_installation_supported(
     )
 
 
+def is_feature_supported(
+    config: MczConfigItem,
+    model_name: str | None,
+    generation: MczStoveModelGeneration,
+    state: State | None,
+    *,
+    measured_temperature: bool | None = None,
+) -> bool:
+    """Apply optional catalogue support without changing unrestricted features."""
+    rule = config.installation_rule
+    if rule is None:
+        return True
+    if isinstance(rule, dict):
+        selected_rule = rule.get(generation)
+        if selected_rule is None:
+            return False
+        rule = selected_rule
+    return is_installation_supported(
+        rule,
+        model_name,
+        generation,
+        state,
+        measured_temperature=(
+            config.requires_temperature_probe
+            if measured_temperature is None
+            else measured_temperature
+        ),
+    )
+
+
 def normalize_sensor_value(
     config: SensorMczConfigItem,
     value: bool | float | str | None,

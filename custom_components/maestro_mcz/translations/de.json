@@ -35,14 +35,17 @@
     }
   },
   "exceptions": {
+    "feature_unavailable": {
+      "message": "Diese Funktion ist derzeit nicht verfügbar."
+    },
     "water_heater_unavailable": {
-      "message": "Dieser Wasserkreislauf kann derzeit keine Solltemperatur übernehmen."
+      "message": "Diese Wassertemperatur kann derzeit nicht eingestellt werden."
     },
     "water_heater_invalid_temperature": {
       "message": "Die Temperatur muss zwischen {minimum} und {maximum} Grad Celsius liegen."
     },
     "water_heater_whole_temperature": {
-      "message": "Dieser Wasserkreislauf erfordert eine Solltemperatur in ganzen Grad."
+      "message": "Stellen Sie diese Wassertemperatur in ganzen Grad ein."
     },
     "device_removal_still_linked": {
       "message": "Dieser Ofen ist noch mit deinem Maestro-Konto verknüpft. Hebe die Verknüpfung in der offiziellen MCZ-App auf, bevor du versuchst, ihn aus Home Assistant zu entfernen."
@@ -138,6 +141,24 @@
       },
       "ambient_positive_hysteresis": {
         "name": "Raumtemperatur - positive Hysterese"
+      },
+      "heating_water_negative_hysteresis": {
+        "name": "Heizwasser - negative Hysterese"
+      },
+      "heating_water_positive_hysteresis": {
+        "name": "Heizwasser - positive Hysterese"
+      },
+      "domestic_hot_water_negative_hysteresis": {
+        "name": "Brauchwarmwasser - negative Hysterese"
+      },
+      "domestic_hot_water_positive_hysteresis": {
+        "name": "Brauchwarmwasser - positive Hysterese"
+      },
+      "buffer_negative_hysteresis": {
+        "name": "Pufferspeicher - negative Hysterese"
+      },
+      "buffer_positive_hysteresis": {
+        "name": "Pufferspeicher - positive Hysterese"
       },
       "circulation_pump_minimum_temperature": {
         "name": "Mindesteinschalttemperatur der Umwälzpumpe"
