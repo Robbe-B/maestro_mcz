@@ -39,26 +39,68 @@ from .models_types import (
 
 SUPPORTED_ALARM_CODES = frozenset(
     {
+        # Meanings describe the current translated labels, not every MCZ model.
+        # Consult the model's manual for exact triggers; these are not diagnoses.
+        # Ignition alarm (The stove did not establish a flame during startup.)
         "A01",
+        # Flame alarm (The fire went out unexpectedly during operation.)
         "A02",
+        # Pellet safety alarm (The pellet-hopper temperature exceeded its safety
+        # limit, triggering the stove's overheating protection.)
         "A03",
+        # Flue-gas temperature alarm (The exhaust-gas temperature exceeded the
+        # permitted safety limit.)
         "A04",
+        # Obstruction alarm (The stove reports inadequate exhaust draught or
+        # combustion airflow; this code alone does not identify a blockage.)
         "A05",
+        # Water temperature alarm (The stove reports a water-temperature problem;
+        # the precise trigger for this code has not been verified.)
         "A07",
+        # Flue-gas fan alarm (The stove reports that its exhaust fan is not
+        # operating correctly; this does not establish why.)
         "A08",
+        # Thermocouple alarm (The flue-gas temperature sensor is not providing
+        # a valid exhaust-temperature measurement.)
         "A09",
+        # Auger alarm (The motor that drives the pellet-feed screw is reported
+        # to be operating incorrectly.)
         "A11",
+        # Gear motor sensor alarm (The feedback sensor monitoring the
+        # pellet-feed motor is reported faulty.)
         "A12",
+        # Circuit board temperature alarm (The stove's electronic control board
+        # has reached an excessive temperature.)
         "A13",
+        # Active sensor alarm (The stove reports a fault in its Active
+        # combustion-air sensor, not the room-temperature sensor.)
         "A14",
+        # Auger lock alarm (The pellet-feed screw is reported blocked; the code
+        # does not identify what is obstructing it.)
         "A17",
+        # Water safety thermostat alarm (A water-circuit safety input has
+        # triggered; the exact thermostat or pressure condition is model-specific.)
         "A18",
+        # Water sensor alarm (The stove reports a fault in its water-temperature
+        # probe, rather than a confirmed high-water-temperature reading.)
         "A19",
+        # Auxiliary sensor alarm (The additional probe connected to the heating
+        # installation is reported faulty; its role depends on the installation.)
         "A20",
+        # Safety alarm (A safety input has triggered, such as a door, pellet-lid
+        # or air-pressure check; the applicable inputs depend on the model.)
         "A21",
+        # Room sensor alarm (The sensor used to measure room temperature is
+        # reported faulty.)
         "A22",
+        # Brazier closure alarm (The stove has not confirmed that the brazier
+        # is closed.)
         "A23",
+        # Pump fault (The circulation pump is reported blocked or not
+        # operating correctly.)
         "A24",
+        # Power supply alarm (The stove reports a power-supply problem;
+        # the precise trigger for this code has not been verified.)
         "A99",
     }
 )

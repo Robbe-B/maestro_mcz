@@ -2,22 +2,38 @@
 
 [All entities](../../entities.md#general-controls)
 
-**Start / stop** is a **switch** for the stove's eco start / stop function.
-It is **not the main power switch**. Use [Heat or Off](../climate/README.md) to control
-shared stove power.
+**Switch · AIR and HYDRO**
+
+**Start / stop** enables or disables the stove's eco start / stop function. How it
+enters standby and restarts depends on your stove and installation.
+
+![Home Assistant dark-theme Start / stop entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Using the control
+
+Turn the switch on to enable the function, or off to disable it.
+
+> [!NOTE]
+> This is **not the main power switch**. Use [Heat or Off](../climate/README.md) to
+> enable heating or request shutdown.
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-AIR and HYDRO models need to provide the recognized eco setting. Its effect on
-standby and restart follows the stove's own operation and installation.
+Available when your model provides the eco start / stop setting. Separate delay and
+hysteresis settings appear only if the model also supplies those controls.
 
-Separate controls may expose [ignition delay](../ignition-delay/README.md),
-[shutdown delay](../shutdown-delay/README.md), and
-[negative](../start-stop-negative-hysteresis/README.md) /
-[positive hysteresis](../start-stop-positive-hysteresis/README.md). Enabling this switch
-does not guarantee that all those settings are exposed.
+Related settings: [ignition delay](../ignition-delay/README.md),
+[shutdown delay](../shutdown-delay/README.md),
+[negative hysteresis](../start-stop-negative-hysteresis/README.md) and
+[positive hysteresis](../start-stop-positive-hysteresis/README.md).

@@ -2,21 +2,31 @@
 
 [All entities](../../entities.md#water-temperatures)
 
-**Heating water temperature** is a **read-only temperature sensor** for the
-water heated inside the stove. It is not the domestic tank or buffer reading.
+**Read-only temperature sensor · HYDRO**
+
+**Heating water temperature** shows the temperature of water heated inside the stove,
+not a domestic or buffer tank. It is a measurement, not a target setting.
+
+![Home Assistant dark-theme Heating water temperature entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+> [!NOTE]
+> The separate [Heating water target](../heating-water/README.md) needs a
+> model-supported control. This measurement can exist without that control.
+
+## Availability
+
+**Stoves:** HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-HYDRO only, with a temperature reading during setup. M1 has no extra
-installation-number restriction for this measurement. M2 requires
-[HYDRO installation configuration](../../entities.md#hydro-installation-configuration)
-1 through 6; an unknown configuration does not establish support.
-
-The [Heating water target](../heating-water/README.md) is a separate water-heater entity
-that also requires a recognized target control. This sensor can exist without
-that control. Losing installation support or the connection makes it unavailable.
+M1 has no additional numbered-installation restriction. M2 needs
+[HYDRO installation configuration](../../troubleshooting.md#hydro-water-controls-and-probes)
+1–6. A valid reading is needed during setup. If it appears later, reload the
+integration. Lost probe eligibility or connectivity makes the sensor unavailable.

@@ -2,32 +2,48 @@
 
 [All entities](../../entities.md#water-temperatures)
 
-**Heating water** is a **water-heater entity** for water heated inside the stove
-for the heating system. It shows a target and, when available, a current
-temperature. Change only the target: there is **no independent power switch**.
-Its On/Off state follows [shared stove power](../climate/README.md), including On in standby.
+**Water-heater target control · HYDRO**
 
-![Home Assistant dark-theme Heating water dialog with current and target temperatures and no power buttons](overview.png)
+**Heating water** lets you view and adjust the target for water heated inside the stove
+for the heating system. The current temperature is shown when a valid reading is
+available.
 
-*Home Assistant dark-theme example with sample data. Values and permitted range are examples.*
+![Home Assistant dark-theme Heating water entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+Sample temperatures and limits; your stove supplies its own.
+
+## Using the control
+
+Adjust the target with the dial or buttons, using the displayed limits.
+Whole-degree-only controls reject fractional values; M2 decimal controls offer
+0.1-degree buttons. A setting can be read-only if adjustment is not allowed or its
+limits are missing. The stove's reported heating-water maximum can further lower the
+upper limit.
+
+> [!NOTE]
+> There is **no independent power or mode control**. On/Off follows
+> [shared stove power](../climate/README.md), including On during standby; it does not
+> mean this water is actively being heated.
+
+## Availability
+
+**Stoves:** HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-Requires a HYDRO model with a recognized heating-water target control.
-M1 has no extra installation-number restriction here; M2 requires
-[HYDRO installation configuration](../../entities.md#hydro-installation-configuration)
-1 through 6. A separate [temperature sensor](../heating-water-temperature/README.md)
-or hysteresis setting does not guarantee this target control is recognized.
+Your model must supply this target setting; a separate temperature sensor or hysteresis
+setting does not guarantee it is available. M1 has no additional numbered-installation
+restriction. M2 needs
+[HYDRO installation configuration](../../troubleshooting.md#hydro-water-controls-and-probes)
+1–6. Lost installation support or connectivity makes the entity unavailable.
 
-Use the displayed limits. M2's reported heating-water maximum can lower the
-allowed upper limit. Whole-degree-only controls reject fractional targets;
-M2 decimal controls show 0.1-degree adjustment buttons. A matched control can
-be read-only if its model does not permit adjustment or supplies unusable limits.
-
-Missing current or target readings stay unknown independently. Loss of
-connectivity or installation support makes the entity unavailable.
+See the separate
+[heating water temperature sensor](../heating-water-temperature/README.md). Missing
+readings remain unknown.

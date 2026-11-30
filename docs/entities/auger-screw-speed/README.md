@@ -2,17 +2,28 @@
 
 [All entities](../../entities.md#measurements-and-status)
 
-**Auger screw speed** is a **read-only diagnostic sensor**, in revolutions
-per minute, for the reported speed of the screw that feeds pellets.
-It does not let you directly command the pellet-feed motor.
+**Read-only diagnostic sensor · rpm · AIR and HYDRO**
+
+**Auger screw speed** shows the reported speed of the screw that feeds pellets in
+revolutions per minute. It does not let you directly command the pellet-feed motor.
+
+![Home Assistant dark-theme Auger screw speed entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-AIR and HYDRO models need to supply the reading during setup. No particular
-HYDRO installation configuration is required. Interpret it alongside the
-stove's current phase rather than assuming any one speed is always correct.
+Appears when the stove supplies this reading during setup. If it first becomes available
+later, reload the integration. Live connection loss makes the sensor unavailable.
+
+The expected speed depends on the stove's operating phase. Use your manual or service
+support to interpret unusual readings.

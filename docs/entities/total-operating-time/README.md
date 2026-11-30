@@ -2,21 +2,29 @@
 
 [All entities](../../entities.md#lifetime-statistics)
 
-**Total operating time** is a **read-only diagnostic sensor** for the stove's
-lifetime working time. Home Assistant displays whole hours while preserving
-finer detail for history when supplied.
+**Read-only diagnostic total · hours · AIR and HYDRO**
+
+**Total operating time** shows the stove's lifetime working time. Home Assistant
+displays whole hours while preserving finer detail when supplied.
+
+![Home Assistant dark-theme Total operating time entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-AIR and HYDRO models qualify once the cloud returns a usable total.
-This is not a live session timer and cannot be reset from this entity.
-It refreshes at startup and hourly; the sensor can appear on a later update.
+Appears once the cloud supplies this total, including zero; it can appear on a later
+update. Refreshes at startup and hourly. Saved totals can remain visible with the stove
+offline, but not during a cloud or statistics-request failure.
+[More about statistics](../../troubleshooting.md#statistics-and-saved-readings).
 
-Saved readings can remain available with the stove offline, but become
-unavailable during a detected cloud or statistics-request failure.
-Missing data is not zero. See [statistics refresh behavior](../../entities.md#statistics-refresh-behavior).
+This is not a live session timer and cannot be reset from this sensor.

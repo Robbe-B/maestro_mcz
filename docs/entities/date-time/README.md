@@ -2,28 +2,37 @@
 
 [All entities](../../entities.md#stove-clock)
 
-**Date & time** is an **editable date/time entity** for the stove's clock.
-It is **disabled by default**; enable it from
-**Settings > Devices & services > Entities** if you need manual clock editing.
-It does not edit the timer schedule.
+**Editable date/time entity · AIR and HYDRO**
 
-![Home Assistant dark-theme Date and time entity with editable date and time fields](overview.png)
+**Date & time** lets you view and manually edit the stove clock. It does not edit the
+timer schedule.
 
-*Home Assistant dark-theme example with sample data. Enable the entity before using it.*
+![Home Assistant dark-theme Date and time entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Using the control
+
+Edit the date and time, then check the result on the stove. For a one-button copy of the
+current time, use [Set system date & time](../set-system-date-time/README.md).
+
+> [!TIP]
+> This entity is **disabled by default**. Open **Settings > Devices & services >
+> Entities**, include disabled entities and enable it only if you need manual clock
+> editing.
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-AIR or HYDRO models need recognized clock controls. Reads need a valid
-date, hour and minute; incomplete or invalid dates show unknown.
-Writes use Home Assistant's configured timezone and only the clock components
-the model exposes. M1 controls omit seconds; where seconds are absent, displayed
-seconds default to zero rather than representing a separate seconds reading.
-
-To copy the current system time instead, use
-[Set system date & time](../set-system-date-time/README.md). Check the result on the stove,
-particularly before relying on scheduled operation.
+Available when your model provides stove-clock settings. Reads need a valid date, hour
+and minute; incomplete or invalid dates show unknown. Writes use Home Assistant's
+timezone and only the clock components your model supports. M1 omits seconds; displayed
+seconds then default to zero.

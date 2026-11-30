@@ -2,21 +2,34 @@
 
 [All entities](../../entities.md#stove-clock)
 
-**Set system date & time** is a **button** that requests synchronization of
-the stove clock with Home Assistant's current system time, using Home Assistant's
-configured timezone. It is enabled by default on supported models.
+**Clock synchronization button · AIR and HYDRO**
+
+**Set system date & time** copies Home Assistant's current system time to the stove,
+using Home Assistant's configured timezone.
+
+![Home Assistant dark-theme Set system date and time entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Using the control
+
+Press the button, then check the time on the stove, especially before relying on its
+timer.
+
+> [!TIP]
+> This does not edit the schedule. To choose a date and time manually, use
+> [Date & time](../date-time/README.md).
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-AIR or HYDRO models need recognized stove-clock controls.
-Only clock components the model exposes can be sent; for example, M1 clock
-controls do not include seconds. Missing clock components are not created.
-
-After pressing the button, check the time on the stove, especially if you
-use its timer. This is not a schedule editor.
-For manual clock editing, see the separate [Date & time entity](../date-time/README.md).
+Available when your model provides stove-clock settings; enabled by default. Only
+supported clock components are sent. M1 clock controls do not include seconds.

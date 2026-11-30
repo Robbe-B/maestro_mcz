@@ -2,22 +2,29 @@
 
 [All entities](../../entities.md#measurements-and-status)
 
-**Ambient temperature** is a **read-only temperature sensor** for the room
-temperature reported by the stove. It is not a target or a water measurement.
-Change the room target through the [climate control](../climate/README.md), where supported.
+**Read-only temperature sensor · AIR and HYDRO**
 
-![Home Assistant dark-theme Ambient temperature sensor showing a sample 21 degrees Celsius](overview.png)
+**Ambient temperature** shows the room temperature reported by the stove. Change the
+room target through [Stove climate control](../climate/README.md), when offered.
 
-*Home Assistant dark-theme example with sample data, not a live reading.*
+![Home Assistant dark-theme Ambient temperature entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+> [!NOTE]
+> A room-temperature reading does not guarantee an adjustable room target. On HYDRO
+> models, the installation determines how room temperature affects heat demand.
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-AIR and HYDRO models are eligible when a room-temperature reading is supplied
-during setup. A reading here does not guarantee that the model provides an
-adjustable room target. On HYDRO, the installation determines how room
-temperature affects heat demand.
+Appears when the stove supplies this reading during setup. If it first becomes available
+later, reload the integration. Live connection loss makes the sensor unavailable.

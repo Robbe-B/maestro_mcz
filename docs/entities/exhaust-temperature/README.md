@@ -2,18 +2,28 @@
 
 [All entities](../../entities.md#measurements-and-status)
 
-**Exhaust temperature** is a **read-only diagnostic temperature sensor** for
-the stove's reported flue-gas temperature. Use it for observation and history,
-not as a user-adjustable heating target or an independent safety monitor.
+**Read-only diagnostic temperature sensor · AIR and HYDRO**
+
+**Exhaust temperature** shows the flue-gas temperature reported by the stove. Use it for
+observation and history; it is not an adjustable heating target.
+
+![Home Assistant dark-theme Exhaust temperature entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-AIR and HYDRO models need to supply this reading during setup. The integration
-does not impose a tank-probe or HYDRO installation configuration requirement.
-Interpret values using your model's manual; the integration does not diagnose
-combustion problems from this reading.
+Appears when the stove supplies this reading during setup. If it first becomes available
+later, reload the integration. Live connection loss makes the sensor unavailable.
+
+Interpret the reading using your model's manual. This cloud reading is not an
+independent safety monitor.

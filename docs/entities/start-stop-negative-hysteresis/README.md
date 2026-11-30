@@ -2,18 +2,36 @@
 
 [All entities](../../entities.md#general-controls)
 
-**Start / stop - negative hysteresis** is a **temperature-margin number control**
-for the below-target side of eco start / stop. It changes a margin, not the room
-target itself. Consult your manual for how the stove uses it to resume heating.
+**Temperature-margin number control · AIR and HYDRO**
+
+**Start / stop - negative hysteresis** adjusts the margin below the room-temperature
+target for eco start / stop. It does not change the target itself.
+
+![Home Assistant dark-theme Start / stop - negative hysteresis entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Using the control
+
+Adjust in whole degrees within the displayed range. This applies to
+[Start / stop](../start-stop/README.md), not the separate
+[ambient margin](../ambient-negative-hysteresis/README.md). Consult your manual for how
+the stove uses it to resume heating.
+
+> [!WARNING]
+> These are advanced regulation settings. Follow your stove manual or installer rather
+> than choosing a margin from the example image.
+
+## Availability
+
+**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-AIR or HYDRO models must provide the recognized setting. Use the displayed
-range and whole-degree increments. This is separate from
-[ambient hysteresis](../ambient-negative-hysteresis/README.md) and applies to
-the [Start / stop](../start-stop/README.md) function.
+Available when your model provides this setting. The choices or limits shown in Home
+Assistant come from your stove.

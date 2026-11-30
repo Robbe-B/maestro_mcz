@@ -2,29 +2,47 @@
 
 [All entities](../../entities.md#water-temperatures)
 
-**Buffer tank** is a **water-heater entity** for stored heating water.
-View its target and change it when permitted. This is different from the
-[domestic hot-water tank](../domestic-hot-water/README.md).
+**Water-heater target control · HYDRO**
+
+**Buffer tank** lets you view and adjust the target for heating water stored in a buffer
+tank, not the domestic hot-water tank. Only a probe installation shows a measured tank
+temperature; a thermostat can still provide the target.
+
+![Home Assistant dark-theme Buffer tank entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+Thermostat-only sample: only the target is shown.
+
+## Using the control
+
+Adjust the target with the dial or buttons, using the displayed limits.
+Whole-degree-only controls reject fractional values; M2 decimal controls offer
+0.1-degree buttons. A setting can be read-only if adjustment is not allowed or its
+limits are missing.
+
+> [!NOTE]
+> There is **no independent power or mode control**. On/Off follows
+> [shared stove power](../climate/README.md), including On during standby; it does not
+> mean this water is actively being heated.
+
+## Availability
+
+**Stoves:** HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-Requires a HYDRO model with a recognized buffer target control. On M1, the
-buffer input must be configured for a thermostat or probe. On M2,
-[HYDRO installation configuration](../../entities.md#hydro-installation-configuration)
-5 supports a thermostat and 6 a probe. Only probe installations provide a
-measured buffer temperature.
+Your model must supply this target setting; a separate temperature sensor or hysteresis
+setting does not guarantee it is available. M1 needs the buffer input configured for a
+thermostat or probe. M2 needs
+[HYDRO installation configuration](../../troubleshooting.md#hydro-water-controls-and-probes)
+5 (thermostat) or 6 (probe). Lost installation support or connectivity makes the entity
+unavailable.
 
-Use the model's displayed target range. Whole-degree-only controls reject
-fractions; M2 decimal controls have 0.1-degree adjustment buttons.
-A matched control can be read-only when adjustment is not permitted or its
-limits are unusable.
-
-There is **no buffer power switch**: On/Off follows [shared stove power](../climate/README.md),
-not heat delivery to this tank. Missing temperatures stay unknown; lost
-connectivity or installation support makes the entity unavailable.
-The separate [buffer-temperature sensor](../buffer-tank-temperature/README.md) needs a probe.
+See the separate [buffer tank temperature sensor](../buffer-tank-temperature/README.md).
+Missing readings remain unknown.

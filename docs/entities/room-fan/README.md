@@ -2,22 +2,34 @@
 
 [All entities](../../entities.md#room-fan)
 
-**Room fan** is a **fan entity** for room ventilation on models that provide
-the HYDRO room-fan control. It does not control water circulation or stove power.
-Adjust the fan speed or choose a preset such as **Auto** or **Silent** when
-your model offers it.
+**Fan control · HYDRO models with room ventilation**
+
+**Room fan** controls the fan that warms the room with air. It does not control water
+circulation or shared stove power.
+
+![Home Assistant dark-theme Room fan entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Using the control
+
+Select one of the available speed levels, turn the fan off or choose a preset such as
+**Auto** or **Silent** when offered. Percentages select levels; they are not measured
+airflow.
+
+## Availability
+
+**Stoves:** HYDRO models with room ventilation.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-The model must supply this recognized, enabled room-fan control; being a HYDRO
-stove alone is not enough. Unlike the mode-dependent [AIR fans](../fans/README.md), this
-control does not require a matching climate preset. The stove's Silent setting
-can still make it unavailable.
+Available when the model offers an enabled room-fan setting. Unlike the
+[AIR fan controls](../fans/README.md), it does not depend on matching a climate preset.
+The stove's Silent setting can still make it unavailable.
 
-Speed percentages select the stove's available levels, not measured airflow.
-Use [Pump running](../pump-running/README.md) to see the separate pump indication.
+For water circulation, see [Pump running](../pump-running/README.md).

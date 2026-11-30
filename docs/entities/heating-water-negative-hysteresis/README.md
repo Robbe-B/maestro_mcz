@@ -2,26 +2,36 @@
 
 [All entities](../../entities.md#water-temperature-margins)
 
-**Heating water - negative hysteresis** is a **number control** for the
-temperature margin below the heating-water target. It is not another target
-or an on/off control. Follow your manual or installer when choosing a margin.
+**Temperature-margin number control · HYDRO**
 
-![Home Assistant dark-theme Heating water negative hysteresis dialog with a temperature-margin slider](overview.png)
+**Heating water - negative hysteresis** adjusts the margin below the heating water
+target. It is not a second target or an on/off control.
 
-*Home Assistant dark-theme example with sample data. The range is model-dependent.*
+![Home Assistant dark-theme Heating water - negative hysteresis entity with sample data](overview.png)
+
+*Home Assistant dark-theme example with sample data.*
+
+## Using the control
+
+Use the displayed range. M1 adjustments are in whole degrees; M2 uses 0.1-degree steps.
+
+> [!WARNING]
+> Follow your stove manual or installer when choosing a temperature margin. The image
+> shows sample values, not recommended settings.
+
+## Availability
+
+**Stoves:** HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Cloud support needs the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-HYDRO only, with a recognized setting. M1 has no extra installation-number
-restriction; M2 needs [HYDRO installation configuration](../../entities.md#hydro-installation-configuration)
-1 through 6. This is independent of whether the
-[heating-water target entity](../heating-water/README.md) can be created.
-
-Use the displayed range: M1 adjustments are in whole degrees; M2 uses
-0.1-degree steps. Lost installation support makes the setting unavailable
-and prevents adjustment.
+Available when your model supplies the setting. M1 has no additional
+numbered-installation restriction. M2 needs
+[HYDRO installation configuration](../../troubleshooting.md#hydro-water-controls-and-probes)
+1–6. This setting can exist even if the heating-water target entity is absent. Lost
+installation support makes it unavailable and prevents adjustment.

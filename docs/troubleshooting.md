@@ -12,6 +12,7 @@ Start by checking the official Maestro app. Comparing the same stove and account
 | Login fails or no stoves are found | [Setup or sign-in fails](#setup-or-sign-in-fails) |
 | Controls are unavailable or readings are stale | [Connection and update problems](#entities-are-unavailable-or-values-stop-updating) |
 | A control is missing | [Missing devices or entities](#devices-or-entities-are-missing) |
+| An alarm or alarm code is shown | [Stove alarms and code meanings](#stove-reports-an-alarm) |
 | Current state is not translated | [Untranslated states](#current-state-is-not-translated) |
 | A command appears not to work immediately | [Delayed commands](#a-command-is-delayed-or-a-value-changes-back) |
 | You need to report a bug | [Collect evidence](#collect-logs-and-diagnostics) |
@@ -75,6 +76,83 @@ see [HYDRO installation configuration](entities.md#hydro-installation-configurat
 before treating a missing control or reading as a regression.
 
 If you report an unsupported feature, include the stove model, the app screen showing the feature, and reviewed diagnostics. Do not include credentials, serial numbers, or network details in screenshots.
+
+To find a disabled entity, open **Settings > Devices & services > Entities**,
+filter by **Maestro MCZ**, and include disabled entities. Enable only what you
+need. Most live temperature and status sensors need a reading during setup:
+if the reading first appears later, reload the integration. System information,
+lifetime totals and yesterday's consumption can appear after a later
+successful update without reloading.
+
+### HYDRO water controls and probes
+
+A **thermostat** reports heat demand; a **temperature probe** supplies a
+measured temperature. Tank targets and hysteresis settings can therefore be
+available without a separate tank-temperature sensor.
+
+| M2 installation | Water targets and margins that can be offered | Tank-temperature reading |
+|---|---|---|
+| 1 / 2 | Heating water | No storage-tank reading; 2 is instantaneous hot water |
+| 3 | Heating water and domestic hot water | Domestic tank thermostat: no measured tank temperature |
+| 4 | Heating water and domestic hot water | Domestic tank probe |
+| 5 | Heating water and buffer tank | Buffer thermostat: no measured buffer temperature |
+| 6 | Heating water and buffer tank | Buffer probe |
+
+The model must also provide the particular setting or reading; the installation
+number alone does not guarantee every entity.
+
+For **M1**, heating water does not use this numbered table. Domestic and buffer
+tanks need their respective input configured for a thermostat or probe;
+measured tank temperatures need a probe. An unused or unknown input does not
+establish support.
+
+> [!WARNING]
+> HYDRO installation configuration describes physical equipment. Do not change
+> it to reveal entities in Home Assistant; leave installation changes to your
+> installer.
+
+### Statistics and saved readings
+
+Lifetime statistics refresh at startup and hourly, independently of live
+controls. Yesterday's consumption refreshes at startup, at 00:05 in the stove's
+timezone (or Home Assistant's when none is supplied), and hourly for corrections.
+The old day's value can remain until 00:05. Turning off automatic polling
+stops these scheduled requests too.
+
+Saved readings can remain visible while the stove is offline. A cloud or
+statistics/history request failure makes them unavailable; a statistics failure
+does not interrupt live controls. Missing totals are **not zero**.
+
+After recovery, a saved lifetime total can return if the last statistics
+request succeeded. Consumption also has to represent **yesterday**: delayed
+publication can leave it missing even when other entities work. See the
+[consumption page](entities/yesterdays-consumption/README.md) for what this
+estimate means.
+
+## Stove reports an alarm
+
+1. Compare the stove's panel, [Alarm](entities/alarm/README.md) and
+   [Current state](entities/current-state/README.md) to check the current
+   indication. **Last alarm code** can remain after a fault has cleared.
+2. Record the **exact code, message and stove model**. Use the
+   [known alarm meanings](entities/last-alarm-code/README.md#known-alarm-meanings)
+   as a short reference, then consult your model's manual. Codes can mean
+   different things on different models; do not convert a bare number into
+   an A-code by assumption.
+3. Follow the manual or your installer's guidance to address the cause.
+   A translated description is not a diagnosis or permission to restart.
+   Contact your installer or MCZ service if the cause is unclear.
+4. Reset only after resolving the cause and only as the manual permits.
+   [Alarm reset](entities/alarm-reset/README.md) requests a remote reset where
+   available; some alarms need intervention or a reset on the stove's panel.
+
+> [!WARNING]
+> Do not bypass safety devices or repeatedly reset an unexplained alarm.
+> A code's inclusion in the reference does not mean it is remotely resettable.
+
+**Current state** translates recognized alarm messages into Home Assistant's
+language. **Last alarm code** shows the stove's reported value without decoding
+it, so the two entities need not display the same description.
 
 ## Current state is not translated
 
