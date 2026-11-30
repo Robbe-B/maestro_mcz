@@ -19,7 +19,7 @@ First unlink the stove from your account in the official app. In Home Assistant,
 
 The integration checks the account's current stove list before allowing removal. A linked stove cannot be removed this way, even when it is offline; the error asks you to unlink it in the official app first. If the account needs you to sign in again or its stove list cannot be checked, the error explains that instead and the device stays in Home Assistant.
 
-Removal is manual, not automatic. After removal, the integration reloads that account, briefly interrupting its other stove entities. For accounts replaying saved diagnostic reports, change the saved files and reload the account before removing an old device.
+Removal is manual, not automatic. After removal, the integration reloads that account, briefly interrupting its other stove entities. For accounts using saved diagnostic reports, change the saved files and reload the account before removing an old device.
 
 ## Polling interval
 

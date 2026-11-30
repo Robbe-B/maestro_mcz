@@ -1,13 +1,13 @@
-"""One Maestro account's client, linked stoves, and account-wide operations."""
+"""One Cloud account's client, linked stoves, and account-wide operations."""
 
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from types import MappingProxyType
 
-from .cloud.controller.controller import MaestroConnectionException
-from .cloud.controller.controller_interface import MaestroControllerInterface
-from .stove import MaestroStove, ModelFetchedCallback
+from .controller.controller import MaestroConnectionException
+from .controller.controller_interface import MaestroControllerInterface
+from .stove import CloudStove, ModelFetchedCallback
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -23,34 +23,31 @@ class MaestroAccount:
     def __init__(
         self,
         controller: MaestroControllerInterface,
-        stoves: Iterable[MaestroStove] = (),
+        stoves: Iterable[CloudStove] = (),
         *,
-        replay: bool = False,
+        mocked: bool = False,
         on_model_fetched: ModelFetchedCallback | None = None,
     ) -> None:
         """Bind one client and an optional already-loaded collection to this account."""
         self._controller = controller
         self._stoves = {stove.UniqueCode: stove for stove in stoves}
-        self._replay = replay
-        self._on_model_fetched = on_model_fetched if not replay else None
+        self._mocked = mocked
+        self._on_model_fetched = on_model_fetched if not mocked else None
         self._failed_stoves: set[str] = set()
 
     @property
-    def stoves(self) -> Mapping[str, MaestroStove]:
+    def stoves(self) -> Mapping[str, CloudStove]:
         """Expose the loaded stoves without allowing another owner to replace them."""
         return MappingProxyType(self._stoves)
 
-    async def async_load_stoves(
-        self, on_authentication_failed: Callable[[], None] | None = None
-    ) -> None:
+    async def async_load_stoves(self) -> None:
         """Discover this account's stoves once, before polling starts."""
         stove_infos = await self._controller.retrieve_linked_stove_infos()
         stoves = {}
         for info in stove_infos:
-            stove = MaestroStove(
+            stove = CloudStove(
                 self._controller,
                 info,
-                on_authentication_failed,
                 on_model_fetched=self._on_model_fetched,
             )
             stoves[stove.UniqueCode] = stove
@@ -85,7 +82,7 @@ class MaestroAccount:
 
     async def async_has_linked_stove(self, unique_codes: AbstractSet[str]) -> bool:
         """Verify membership freshly, or use the loaded snapshot for saved reports."""
-        if self._replay:
+        if self._mocked:
             return not unique_codes.isdisjoint(self._stoves)
         stove_infos = await self._controller.retrieve_linked_stove_infos(
             require_unique_codes=True

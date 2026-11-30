@@ -109,7 +109,7 @@ rules:
     comment: >-
       config_flow.py retrieves linked stoves with the entered cloud credentials
       before creating a user entry and reports authentication/connection errors.
-      The import flow only creates local diagnostic replay accounts.
+      The import flow only creates local mocked accounts using saved diagnostics.
       tests/test_config_flow.py covers failed login and successful retry.
   test-before-setup:
     status: done

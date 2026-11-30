@@ -6,6 +6,7 @@ behavior belong to their respective adapters, not this composition root.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from homeassistant.config_entries import (
@@ -32,7 +33,8 @@ from .coordinator import (
     MczCountersCoordinator,
     MczRuntimeData,
 )
-from .maestro.account import MaestroAccount
+from .maestro.cloud.account import MaestroAccount
+from .maestro.cloud.binding_types import StoveGeneration
 from .maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
@@ -40,7 +42,7 @@ from .maestro.cloud.controller.controller import (
 )
 from .maestro.cloud.controller.controller_interface import MaestroControllerInterface
 from .maestro.cloud.controller.mocked_controller import MockedController
-from .maestro.models.models_types import MczStoveModelGeneration
+from .maestro.cloud.model_metadata import SavedModelRequest
 from .model_cache import ModelCache
 
 PLATFORMS: list[Platform] = [
@@ -88,30 +90,28 @@ async def async_setup_entry(
     # 1. Read the optional folder containing saved diagnostics.
     mocked_folder = entry.data.get(MOCKED_FOLDER, None)
 
-    # 2. Use the cloud controller, or replay saved diagnostics when configured.
-    maestroapi: MaestroControllerInterface
+    # 2. Use the live Cloud controller or the mocked controller for saved diagnostics.
+    controller: MaestroControllerInterface
     if mocked_folder is None:
         session = async_get_clientsession(hass)
-        maestroapi = MaestroController(
+        controller = MaestroController(
             session,
             entry.data[CONF_USERNAME],
             entry.data[CONF_PASSWORD],
         )
     else:
-        maestroapi = MockedController(mocked_folder)
+        controller = MockedController(mocked_folder)
 
     # 3. Load one independent account and its linked stoves.
     account = MaestroAccount(
-        maestroapi,
-        replay=mocked_folder is not None,
+        controller,
+        mocked=mocked_folder is not None,
         on_model_fetched=(
             ModelCache(hass).async_save_model if mocked_folder is None else None
         ),
     )
     try:
-        await account.async_load_stoves(
-            on_authentication_failed=lambda: entry.async_start_reauth(hass)
-        )
+        await account.async_load_stoves()
     except MaestroAuthenticationException as exception:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,
@@ -142,19 +142,39 @@ async def async_setup_entry(
 
     # 7. Create per-stove statistics coordinators without fetching their data yet.
     for stove in coordinator.stoves.values():
+        cloud_stove = coordinator.cloud_stove(stove.UniqueCode)
         # 7.1. Create a counters coordinator for both M1 and M2+ stoves.
         coordinator.counters_coordinators[stove.UniqueCode] = MczCountersCoordinator(
-            hass, entry, maestroapi, stove
+            hass, entry, controller, cloud_stove
         )
         # 7.2. Create a consumption coordinator for M2+ only; skip it for M1.
-        if stove.model_generation is MczStoveModelGeneration.M1:
+        if cloud_stove.model_generation is StoveGeneration.M1:
             continue
         coordinator.consumption_coordinators[stove.UniqueCode] = (
-            MczConsumptionCoordinator(hass, entry, maestroapi, stove)
+            MczConsumptionCoordinator(hass, entry, controller, cloud_stove)
         )
 
     # 8. Set up the entity platforms.
     #    Sensor setup starts the statistics coordinators' refreshes in the background.
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+async def async_setup_saved_model_stoves(
+    hass: HomeAssistant, entry: MczConfigEntry, requests: Sequence[SavedModelRequest]
+) -> bool:
+    """Create entities for explicitly associated stoves without starting any transport.
+
+    This composition boundary is available to future BLE setup. It adds no
+    onboarding mode and does not restore Cloud responses or saved observations.
+    """
+    cache = ModelCache(hass)
+    saved_models = [await cache.async_load_model(request) for request in requests]
+    coordinator = MczAccountCoordinator(
+        hass, entry, name=entry.title, account=None, saved_models=saved_models
+    )
+    await coordinator.async_config_entry_first_refresh()
+    entry.runtime_data = MczRuntimeData(account=None, coordinator=coordinator)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -179,8 +199,8 @@ async def async_remove_config_entry_device(
             translation_key="device_removal_cannot_verify",
         )
 
-    replay = entry.data.get(MOCKED_FOLDER) is not None
-    if replay:
+    mocked = entry.data.get(MOCKED_FOLDER) is not None
+    if mocked:
         if entry.state is not ConfigEntryState.LOADED:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -198,6 +218,11 @@ async def async_remove_config_entry_device(
                     entry.data[CONF_PASSWORD],
                 )
             )
+        )
+    if account is None:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="device_removal_cannot_verify",
         )
     try:
         linked = await account.async_has_linked_stove(identifiers)
@@ -218,7 +243,7 @@ async def async_remove_config_entry_device(
             translation_domain=DOMAIN,
             translation_key=(
                 "device_removal_replay_linked"
-                if replay
+                if mocked
                 else "device_removal_still_linked"
             ),
         )

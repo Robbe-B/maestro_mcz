@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -19,6 +20,10 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.maestro_mcz import async_remove_config_entry_device
 from custom_components.maestro_mcz.const import DOMAIN
+from custom_components.maestro_mcz.maestro.ble.controller.mocked_controller import (
+    MockedBleController,
+    parse_mocked_diagnostics,
+)
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
@@ -36,6 +41,45 @@ from custom_components.maestro_mcz.maestro.cloud.responses.status import Status
 from custom_components.maestro_mcz.maestro.cloud.responses.stove_info import (
     StoveInfo,
 )
+from custom_components.maestro_mcz.maestro.stove import MaestroStove
+
+
+async def test_mocked_and_cloud_share_physical_identity_without_ble_features(stove):
+    """Transport identity can match Cloud without attaching any BLE features or live availability."""
+    # 1. Live Cloud and saved register diagnostics describe the same physical stove.
+    payload = {
+        "format": "maestro_ble_registers",
+        "version": 1,
+        "identity": {
+            "unique_code": stove.UniqueCode,
+            "serial_number": stove.identity.serial_number,
+        },
+        "captured_at": "2026-01-02T03:04:05+00:00",
+        "registers": [{"address": 0x1000, "values": [0x1234, 0xABCD]}],
+        "raw_evidence": ["ffff", "0000"],
+    }
+    recording = parse_mocked_diagnostics(payload, identity=stove.identity)
+    controller = MockedBleController(recording)
+    shared_stove = MaestroStove(
+        lambda: controller.identity, lambda: controller.is_connected
+    )
+
+    # 2. Read uninterpreted words through the common BLE transport boundary.
+    await controller.async_start()
+    result = await controller.read_registers(0x1000, 2)
+
+    # 3. Identity and provenance survive without creating BLE readings or changing Cloud.
+    assert shared_stove.identity == stove.identity
+    assert shared_stove.UniqueCode == stove.UniqueCode
+    assert shared_stove.readings == {}
+    assert result.values == (0x1234, 0xABCD)
+    assert stove.is_connected
+    assert not shared_stove.is_connected
+    assert result.origin == "mocked_diagnostics"
+    assert result.captured_at == datetime.fromisoformat(payload["captured_at"])
+    assert recording.raw_evidence == ("ffff", "0000")
+    assert controller.serial == stove.identity.serial_number
+    await controller.async_stop()
 
 
 @pytest.mark.parametrize(
@@ -103,7 +147,9 @@ async def test_live_failure_isolated_to_one_stove_and_recovers(
         return successful_reply
 
     # 2. Repeat a first-stove failure while a changed bedroom temperature keeps arriving.
-    caplog.set_level("INFO", logger="custom_components.maestro_mcz.maestro.account")
+    caplog.set_level(
+        "INFO", logger="custom_components.maestro_mcz.maestro.cloud.account"
+    )
     caplog.clear()
     failing_request.side_effect = fail_living_room
     controller.get_stove_status_for_stove.return_value.temp_amb_install = 24
@@ -344,7 +390,7 @@ async def test_system_info_sensors_discover_once_and_follow_live_availability(
         ]
         assert initial_diagnostics == []
         coordinator = entry.runtime_data.coordinator
-        stove = coordinator.stoves["SERIAL-001"]
+        stove = coordinator.cloud_stove("SERIAL-001")
 
         # 2. Details arrive later; only newer stoves may create a panel sensor.
         controller.get_stove_status_for_stove.return_value = Status(
@@ -405,7 +451,10 @@ async def test_system_info_sensors_discover_once_and_follow_live_availability(
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert hass.states.get(motherboard_entity_id).state == f"{expected_prefix}.0017"
-        assert stove.get_device_info().sw_version == f"{expected_prefix}.0017"
+        assert (
+            coordinator.stoves[stove.UniqueCode].identity.software_version
+            == f"{expected_prefix}.0017"
+        )
         database_entity_id = diagnostics["nome_banca_dati_sel"].entity_id
         assert hass.states.get(database_entity_id).state == "DB-002"
         if panel is not None:
@@ -537,7 +586,7 @@ async def test_device_removal_checks_current_account_and_preserves_other_devices
             [current_info] if membership == "absent" else []
         )
     elif membership == "offline":
-        offline_stove = entry.runtime_data.coordinator.stoves["SERIAL-001"]
+        offline_stove = entry.runtime_data.coordinator.cloud_stove("SERIAL-001")
         offline_stove._cloud_provider._is_stove_connected = False
     elif membership == "connection":
         controller.retrieve_linked_stove_infos.side_effect = MaestroConnectionException(
@@ -613,11 +662,11 @@ async def test_device_removal_checks_current_account_and_preserves_other_devices
 
 @pytest.mark.parametrize("linked", [False, True])
 @pytest.mark.parametrize("removal_account", [True], indirect=True)
-async def test_replay_device_removal_uses_loaded_reports_without_cloud_requests(
+async def test_mocked_device_removal_uses_loaded_reports_without_cloud_requests(
     hass, hass_ws_client, removal_account, controller, linked
 ):
-    """Keep replay removal local and require reloading reports before an old device can disappear."""
-    # 1. A loaded replay account knows only the stoves from its last successful load.
+    """Keep mocked removal local and require reloading reports before an old device can disappear."""
+    # 1. A loaded mocked account knows only the stoves from its last successful load.
     entry = removal_account
     registry = dr.async_get(hass)
     device = registry.async_get_or_create(
@@ -642,7 +691,7 @@ async def test_replay_device_removal_uses_loaded_reports_without_cloud_requests(
         result = await client.receive_json()
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    # 3. Only an old replay device can be removed, without reading files or calling the cloud.
+    # 3. Only an old mocked device can be removed, without reading files or calling the cloud.
     assert result["success"] is not linked
     assert (registry.async_get(device.id) is not None) is linked
     controller.retrieve_linked_stove_infos.assert_not_awaited()
@@ -654,14 +703,14 @@ async def test_replay_device_removal_uses_loaded_reports_without_cloud_requests(
         reload_entry.assert_awaited_once_with(entry.entry_id)
 
 
-@pytest.mark.parametrize("replay", [False, True])
+@pytest.mark.parametrize("mocked", [False, True])
 async def test_unverifiable_device_removal_preserves_registry(
-    hass, removal_account, controller, replay
+    hass, removal_account, controller, mocked
 ):
-    """Refuse removal when a device has no stove identity or its replay account is not loaded."""
+    """Refuse removal when a device has no stove identity or its mocked account is not loaded."""
     # 1. Prepare a device whose current account membership cannot be checked.
     entry = removal_account
-    if replay:
+    if mocked:
         hass.config_entries.async_update_entry(
             entry, data=dict(entry.data) | {"MOCKED_FOLDER": "/synthetic"}
         )
@@ -669,7 +718,7 @@ async def test_unverifiable_device_removal_preserves_registry(
     registry = dr.async_get(hass)
     device = registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN if replay else "other_integration", "unknown")},
+        identifiers={(DOMAIN if mocked else "other_integration", "unknown")},
     )
     controller.reset_mock()
 
@@ -678,7 +727,7 @@ async def test_unverifiable_device_removal_preserves_registry(
         await async_remove_config_entry_device(hass, entry, device)
     assert raised.value.translation_key == "device_removal_cannot_verify"
 
-    # 3. Preserve the device and avoid any cloud or replay-file requests.
+    # 3. Preserve the device and avoid any cloud or mocked-file requests.
     assert registry.async_get(device.id) is not None
     controller.retrieve_linked_stove_infos.assert_not_awaited()
 
@@ -769,7 +818,7 @@ async def test_existing_pellet_registry_entry_keeps_identity_and_truthful_state(
 
         # 4. Live warnings invert only genuine readings; missing readings remain unknown.
         account = entry.runtime_data.coordinator
-        stove = account.stoves["SERIAL-001"]
+        stove = account.cloud_stove("SERIAL-001")
         for reading, expected in [(False, "on"), (True, "off"), (None, "unknown")]:
             stove.Status.sens_liv_pel = reading
             account.async_set_updated_data(None)
@@ -1001,7 +1050,7 @@ async def test_translated_names_preserve_registered_ids_custom_names_and_icons(
     assert registry.async_get(fan_id).translation_key == "main_fan"
     fan_icons = icons["fan"]["main_fan"]
     account = entry.runtime_data.coordinator
-    stove = account.stoves["SERIAL-001"]
+    stove = account.cloud_stove("SERIAL-001")
     for value, silent, expected_state, expected_icon in [
         (3, False, "on", "mdi:fan"),
         (0, False, "off", "mdi:fan"),
@@ -1050,7 +1099,7 @@ async def test_operating_labels_preserve_phase_detail_and_raw_text(
     translations = await async_get_translations(hass, language, "entity", {DOMAIN})
     registry = er.async_get(hass)
     account = entry.runtime_data.coordinator
-    stove = account.stoves["SERIAL-001"]
+    stove = account.cloud_stove("SERIAL-001")
     mode_id = registry.async_get_entity_id("sensor", DOMAIN, "SERIAL-001-mode")
     state_id = registry.async_get_entity_id("sensor", DOMAIN, "SERIAL-001-state")
     mode_entry = registry.async_get(mode_id)
@@ -1335,7 +1384,7 @@ async def test_tone_options_translate_with_lowercase_values_and_unchanged_comman
     translations = await async_get_translations(hass, language, "entity", {DOMAIN})
     prefix = f"component.{DOMAIN}.entity.select.{tone_entry.translation_key}.state"
     account = entry.runtime_data.coordinator
-    stove = account.stoves["SERIAL-001"]
+    stove = account.cloud_stove("SERIAL-001")
 
     # 2. Each lowercase choice has a localized label and sends the same numeric command.
     options = ["silent", "normal", "high"]
@@ -1456,7 +1505,9 @@ async def test_real_platform_setup_services_and_unload(
 
         registry = er.async_get(hass)
         registered = er.async_entries_for_config_entry(registry, entry.entry_id)
-        registered_platforms = {registered_entity.domain for registered_entity in registered}
+        registered_platforms = {
+            registered_entity.domain for registered_entity in registered
+        }
         assert registered_platforms == {
             "binary_sensor",
             "button",
@@ -1468,7 +1519,9 @@ async def test_real_platform_setup_services_and_unload(
             "sensor",
             "switch",
         }
-        climate_entity_id = registry.async_get_entity_id("climate", DOMAIN, "SERIAL-001")
+        climate_entity_id = registry.async_get_entity_id(
+            "climate", DOMAIN, "SERIAL-001"
+        )
         alarm_entity_id = registry.async_get_entity_id(
             "sensor", DOMAIN, "SERIAL-001-last_alarm"
         )
@@ -1550,7 +1603,7 @@ async def test_real_service_failure_reports_error_and_starts_only_needed_reauth(
         )
     await hass.async_block_till_done()
 
-    # 3. The failure reaches the user once, without replay or removal of the account.
+    # 3. The failure reaches the user once, without resending or removing the account.
     assert raised.value.__cause__ is failure
     command.assert_awaited_once()
     refresh.assert_not_awaited()

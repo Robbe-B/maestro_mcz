@@ -8,11 +8,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .maestro.cloud.responses.model import (
-    SensorConfiguration,
-    SensorConfigurationMultipleModes,
-)
-from .maestro.models.models_types import MczConfigItem
+from .entity_description import StoveEntityDescription
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -71,20 +67,8 @@ def _describe_entity_source(entity: Entity) -> str:
     """Describe existing catalogue names and command addresses, never live data."""
     sources = [type(entity).__name__]
     for value in vars(entity).values():
-        if isinstance(value, MczConfigItem):
-            if value.user_friendly_name is not None:
-                sources.append(value.user_friendly_name)
-            if value.sensor_set_config_name is not None:
-                sources.append(f"group={value.sensor_set_config_name}")
-        elif isinstance(value, SensorConfiguration):
-            sources.append(
-                f"command={value.configuration.sensor_name}"
-                f" (configuration={value.configuration_id})"
-            )
-        elif isinstance(value, SensorConfigurationMultipleModes):
-            for mode, configuration in value.mode_configurations.items():
-                sources.append(
-                    f"{mode}: command={configuration.configuration.sensor_name}"
-                    f" (configuration={configuration.configuration_id})"
-                )
+        if isinstance(value, StoveEntityDescription):
+            if value.name is not None:
+                sources.append(value.name)
+            sources.append(f"entity={value.identity_suffix}")
     return ", ".join(sources)

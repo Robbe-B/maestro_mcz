@@ -1,0 +1,394 @@
+"""Swap register-level BLE controllers without interpreting any stove features."""
+
+import json
+from copy import deepcopy
+from dataclasses import replace
+from datetime import datetime
+from unittest.mock import create_autospec
+
+import pytest
+
+from custom_components.maestro_mcz.maestro.ble.controller.controller import (
+    MaestroBleController,
+)
+from custom_components.maestro_mcz.maestro.ble.controller.controller_interface import (
+    BleRegisterValues,
+    MaestroBleControllerInterface,
+)
+from custom_components.maestro_mcz.maestro.ble.controller.mocked_controller import (
+    MockedBleController,
+    MockedBleControllerInactiveError,
+    MockedBleRegistersMissingError,
+    parse_mocked_diagnostics,
+)
+from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
+
+
+@pytest.fixture
+def mocked_identity():
+    """Identify the physical stove independently of the diagnostics recording."""
+    return StoveIdentity("SERIAL-001", "Sample stove", "Synthetic stove")
+
+
+@pytest.fixture
+def mocked_payload():
+    """Represent synthetic decoded register words, not captured BLE packets or feature values."""
+    return {
+        "format": "maestro_ble_registers",
+        "version": 1,
+        "identity": {"unique_code": "SERIAL-001", "serial_number": "RECORDED-001"},
+        "captured_at": "2026-01-02T03:04:05+00:00",
+        "registers": [
+            {"address": 0x1000, "values": [0, 0x1234, 0xFFFF]},
+            {"address": 0x1003, "values": [0xABCD]},
+        ],
+        "raw_evidence": ["ffff", "0000"],
+    }
+
+
+async def test_mocked_lifecycle_never_claims_hardware_connection(
+    mocked_payload, mocked_identity
+):
+    """Starting and restarting an offline controller unlocks saved words without making them fresh."""
+    # 1. An inactive mocked controller cannot answer register requests.
+    recording = parse_mocked_diagnostics(mocked_payload, identity=mocked_identity)
+    controller: MaestroBleControllerInterface = MockedBleController(recording)
+    with pytest.raises(MockedBleControllerInactiveError):
+        await controller.read_registers(0x1000, 4)
+
+    # 2. Read, stop, and restart the exact same recording.
+    await controller.async_start()
+    first = await controller.read_registers(0x1000, 4)
+    await controller.async_stop()
+    with pytest.raises(MockedBleControllerInactiveError):
+        await controller.read_registers(0x1000, 4)
+    await controller.async_start()
+    second = await controller.read_registers(0x1000, 4)
+    await controller.async_stop()
+
+    # 3. Words, physical identity and capture time survive without a hardware claim.
+    assert second == first
+    assert second.address == 0x1000
+    assert second.values == (0, 0x1234, 0xFFFF, 0xABCD)
+    assert second.captured_at == datetime.fromisoformat(mocked_payload["captured_at"])
+    assert second.origin == "mocked_diagnostics"
+    assert controller.identity == mocked_identity
+    assert not controller.is_connected
+
+
+@pytest.mark.parametrize("registers", [[], [{"address": 0x1000, "values": [0]}]])
+async def test_missing_registers_never_turn_into_zeroes(
+    mocked_payload, mocked_identity, registers
+):
+    """Missing words must fail explicitly, even when a neighboring register really contains zero."""
+    # 1. Required words and optional identity/evidence fields are absent.
+    mocked_payload["registers"] = registers
+    mocked_payload.pop("raw_evidence")
+    mocked_payload["identity"].pop("serial_number")
+    recording = parse_mocked_diagnostics(mocked_payload, identity=mocked_identity)
+    controller = MockedBleController(recording)
+    await controller.async_start()
+
+    # 2. The recording cannot answer the complete requested block.
+    with pytest.raises(MockedBleRegistersMissingError, match="absent"):
+        await controller.read_registers(0x1000, 2)
+
+    # 3. No substitute words, hardware connection or serial are invented.
+    assert controller.serial is None
+    assert not controller.is_connected
+    assert recording.raw_evidence == ()
+    await controller.async_stop()
+
+
+async def test_mocked_explicitly_rejects_writes(mocked_payload, mocked_identity):
+    """A register recording cannot quietly accept a command or mutate saved data."""
+    # 1. Saved words are accessible, but there is no hardware or write simulation.
+    recording = parse_mocked_diagnostics(mocked_payload, identity=mocked_identity)
+    controller: MaestroBleControllerInterface = MockedBleController(recording)
+    await controller.async_start()
+    before = await controller.read_registers(0x1000, 1)
+
+    # 2. Attempting to write through the common transport interface fails visibly.
+    with pytest.raises(NotImplementedError, match="do not implement register writes"):
+        await controller.write_register(0x1000, 1)
+
+    # 3. The captured word and provenance are untouched.
+    after = await controller.read_registers(0x1000, 1)
+    assert after == before
+    assert after.values == (0,)
+    assert not controller.is_connected
+    await controller.async_stop()
+
+
+@pytest.mark.parametrize(
+    ("field", "expected_error"),
+    [
+        ("format", ValueError),
+        ("version", ValueError),
+        ("identity", ValueError),
+        ("captured_at", ValueError),
+        ("registers", TypeError),
+    ],
+)
+def test_mocked_rejects_missing_required_diagnostics_fields(
+    mocked_payload, mocked_identity, field, expected_error
+):
+    """Reject incomplete diagnostics before creating a usable mocked controller."""
+    # 1. A required field was lost from the recording.
+    mocked_payload.pop(field)
+    # 2. Parsing must fail against the known physical stove.
+    with pytest.raises(expected_error):
+        parse_mocked_diagnostics(mocked_payload, identity=mocked_identity)
+    # 3. Rejection, rather than fabricated words, is the expected result.
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("format", "cloud"),
+        ("version", 0),
+        ("version", 2),
+        ("version", True),
+        ("version", "1"),
+        ("identity", {}),
+        ("identity", {"unique_code": None}),
+        ("identity", {"unique_code": True}),
+        ("identity", {"unique_code": ""}),
+        ("identity", {"unique_code": " "}),
+        ("identity", {"unique_code": "ANOTHER-STOVE"}),
+        ("identity", {"unique_code": "SERIAL-001", "serial_number": False}),
+        ("identity", {"unique_code": "SERIAL-001", "serial_number": ""}),
+        ("captured_at", None),
+        ("captured_at", True),
+        ("captured_at", "not-a-timestamp"),
+        ("captured_at", "2026-01-02"),
+        ("captured_at", "2026-01-02T03:04:05"),
+        ("registers", [None]),
+        ("registers", [{1: 0}]),
+        ("registers", [{}]),
+        ("registers", [{"address": True, "values": [0]}]),
+        ("registers", [{"address": -1, "values": [0]}]),
+        ("registers", [{"address": 0x10000, "values": [0]}]),
+        ("registers", [{"address": 0xFFFF, "values": [0, 1]}]),
+        ("registers", [{"address": 0, "values": None}]),
+        ("registers", [{"address": 0, "values": []}]),
+        ("registers", [{"address": 0, "values": [0] * 126}]),
+        ("registers", [{"address": 0, "values": [True]}]),
+        ("registers", [{"address": 0, "values": [False]}]),
+        ("registers", [{"address": 0, "values": [1.0]}]),
+        ("registers", [{"address": 0, "values": ["1"]}]),
+        ("registers", [{"address": 0, "values": [-1]}]),
+        ("registers", [{"address": 0, "values": [0x10000]}]),
+        ("raw_evidence", "ffff"),
+        ("raw_evidence", [False]),
+        ("raw_evidence", [""]),
+        ("raw_evidence", ["f"]),
+        ("raw_evidence", ["not-hex"]),
+    ],
+)
+def test_mocked_rejects_invalid_diagnostics_values(
+    mocked_payload, mocked_identity, field, value
+):
+    """Malformed identity, provenance or register words must fail before exposing any saved data."""
+    # 1. One field is corrupt even though the rest looks valid.
+    mocked_payload[field] = value
+    # 2. Load it for the known physical stove without coercing invalid values.
+    with pytest.raises(ValueError):
+        parse_mocked_diagnostics(mocked_payload, identity=mocked_identity)
+    # 3. No controller is created from the invalid recording.
+
+
+@pytest.mark.parametrize("registers", [None, {}])
+def test_mocked_requires_a_register_block_list(
+    mocked_payload, mocked_identity, registers
+):
+    """A missing or wrongly shaped register collection must not silently become an empty recording."""
+    # 1. The register collection has the wrong type.
+    mocked_payload["registers"] = registers
+    # 2. Require an explicit list, including when there are no captured register blocks.
+    with pytest.raises(TypeError, match="list of register blocks"):
+        parse_mocked_diagnostics(mocked_payload, identity=mocked_identity)
+    # 3. No successful controller was created from an invalid collection.
+
+
+@pytest.mark.parametrize("payload", [None, [], "diagnostics", {1: "not-diagnostics"}])
+def test_mocked_requires_a_diagnostics_object(mocked_identity, payload):
+    """Unrelated file shapes are rejected rather than guessed or coerced."""
+    # 1. The supplied content is not a BLE diagnostics object.
+    # 2. Loading it must fail explicitly.
+    with pytest.raises(ValueError):
+        parse_mocked_diagnostics(payload, identity=mocked_identity)
+    # 3. Neither live nor saved data has been invented.
+
+
+def test_mocked_rejects_conflicting_known_serial(mocked_payload):
+    """A matching stove code must not hide a conflicting recorded hardware serial."""
+    # 1. The caller knows the hardware serial independently of the recording.
+    identity = StoveIdentity(
+        "SERIAL-001", "Sample stove", "Synthetic stove", serial_number="DIFFERENT"
+    )
+    # 2. The recording claims the same stove code but a different serial.
+    with pytest.raises(ValueError, match="serial_number does not match"):
+        parse_mocked_diagnostics(mocked_payload, identity=identity)
+    # 3. The conflicting recording is not accepted.
+
+
+@pytest.mark.parametrize("address", [0x1000, 0x1001, 0x1002])
+def test_mocked_rejects_overlapping_register_blocks(
+    mocked_payload, mocked_identity, address
+):
+    """Conflicting saved ranges must not make a register's answer depend on file order."""
+    # 1. A second block overlaps the first, even if its value might match.
+    mocked_payload["registers"][1] = {"address": address, "values": [0]}
+    # 2. Reject ambiguous recordings instead of choosing one block silently.
+    with pytest.raises(ValueError, match="must not overlap"):
+        parse_mocked_diagnostics(mocked_payload, identity=mocked_identity)
+    # 3. No uncertain source has been selected.
+
+
+async def test_mocked_preserves_words_without_packet_or_feature_interpretation(
+    mocked_payload, mocked_identity
+):
+    """Unsigned words and subranges stay exact; raw evidence never supplies missing values."""
+    # 1. Arbitrary unsigned words have no assigned feature, scaling or sentinel convention.
+    original = deepcopy(mocked_payload)
+    recording = parse_mocked_diagnostics(mocked_payload, identity=mocked_identity)
+    controller = MockedBleController(recording)
+    await controller.async_start()
+    # 2. Read a strict subrange and one crossing two adjacent saved blocks.
+    subset = await controller.read_registers(0x1001, 2)
+    adjacent = await controller.read_registers(0x1002, 2)
+    # 3. Zero/max values are not interpreted and opaque raw evidence remains separate.
+    assert subset.address == 0x1001
+    assert subset.values == (0x1234, 0xFFFF)
+    assert adjacent.values == (0xFFFF, 0xABCD)
+    assert recording.raw_evidence == tuple(original["raw_evidence"])
+    await controller.async_stop()
+
+
+@pytest.mark.parametrize(
+    ("address", "count"),
+    [(True, 1), (-1, 1), (0x10000, 1), (0, True), (0, 0), (0, 126), (0xFFFF, 2)],
+)
+async def test_mocked_rejects_invalid_register_requests(
+    mocked_payload, mocked_identity, address, count
+):
+    """The mocked boundary accepts the same bounded register ranges as the protocol client."""
+    # 1. Valid saved data does not make an invalid Modbus range meaningful.
+    controller = MockedBleController(
+        parse_mocked_diagnostics(mocked_payload, identity=mocked_identity)
+    )
+    await controller.async_start()
+    # 2. Reject malformed requests before reading the recording.
+    with pytest.raises(ValueError, match="holding-register range"):
+        await controller.read_registers(address, count)
+    # 3. This validation does not start hardware or invent an answer.
+    assert not controller.is_connected
+    await controller.async_stop()
+
+
+@pytest.mark.parametrize("use_saved_diagnostics", [False, True])
+async def test_register_consumer_accepts_interchangeable_ble_controllers(
+    mocked_payload, mocked_identity, use_saved_diagnostics, tmp_path
+):
+    """Swap controllers through the same register consumer without adding any BLE feature adapter."""
+    # 1. Both implementations expose the same synthetic transport-level words.
+    recording = parse_mocked_diagnostics(mocked_payload, identity=mocked_identity)
+    expected = BleRegisterValues(
+        0x1000,
+        (0, 0x1234, 0xFFFF, 0xABCD),
+        recording.captured_at,
+        "mocked_diagnostics",
+    )
+    controller: MaestroBleControllerInterface
+    if use_saved_diagnostics:
+        diagnostics_file = tmp_path / "ble-diagnostics.json"
+        diagnostics_file.write_text(json.dumps(mocked_payload), encoding="utf-8")
+        controller = await MockedBleController.async_from_diagnostics_file(
+            diagnostics_file, identity=mocked_identity
+        )
+    else:
+        memory_controller = create_autospec(
+            MaestroBleControllerInterface, instance=True, spec_set=True
+        )
+        memory_controller.identity = mocked_identity
+        memory_controller.is_connected = False
+        memory_controller.read_registers.return_value = expected
+        controller = memory_controller
+
+    async def consume_registers(
+        selected: MaestroBleControllerInterface,
+    ) -> BleRegisterValues:
+        await selected.async_start()
+        try:
+            return await selected.read_registers(0x1000, 4)
+        finally:
+            await selected.async_stop()
+
+    # 2. This exact consumer uses only the common interface, not file or feature internals.
+    result = await consume_registers(controller)
+    # 3. Identity and provenance survive substitution without live-availability claims.
+    assert controller.identity == mocked_identity
+    assert result == expected
+    assert result.origin == "mocked_diagnostics"
+    assert not controller.is_connected
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("captured_at", datetime(2026, 1, 2)), ("origin", "unknown")],
+)
+def test_register_results_require_honest_provenance(
+    mocked_payload, mocked_identity, field, value
+):
+    """A controller cannot label words with an ambiguous timestamp or unrecognized source."""
+    # 1. A valid register result came from a saved recording.
+    recording = parse_mocked_diagnostics(mocked_payload, identity=mocked_identity)
+    # 2. Direct controller results must validate provenance too, not just JSON files.
+    with pytest.raises(ValueError):
+        replace(recording.registers[0], **{field: value})
+    # 3. No misleading result was constructed.
+
+
+@pytest.mark.parametrize(
+    ("contents", "expected_error"),
+    [(None, FileNotFoundError), ("{", json.JSONDecodeError), ("{}", ValueError)],
+)
+async def test_mocked_controller_reports_unusable_diagnostics_files(
+    mocked_identity, tmp_path, contents, expected_error
+):
+    """Missing or broken files must fail before a mocked controller can expose data."""
+    # 1. The file is missing, invalid JSON or not the supported BLE format.
+    diagnostics_file = tmp_path / "ble-diagnostics.json"
+    if contents is not None:
+        diagnostics_file.write_text(contents, encoding="utf-8")
+    # 2. Load using the same controller factory as a valid recording.
+    with pytest.raises(expected_error):
+        await MockedBleController.async_from_diagnostics_file(
+            diagnostics_file, identity=mocked_identity
+        )
+    # 3. No successful controller or invented words are returned.
+
+
+@pytest.mark.parametrize(
+    ("operation", "args"),
+    [
+        ("async_start", ()),
+        ("async_stop", ()),
+        ("read_registers", (0, 1)),
+        ("write_register", (0, 1)),
+    ],
+)
+async def test_real_ble_controller_explicitly_rejects_unimplemented_operations(
+    mocked_identity, operation, args
+):
+    """The unwired hardware controller must not claim a connection or pretend to execute a request."""
+    # 1. The structural real controller implements the same transport-only interface.
+    controller: MaestroBleControllerInterface = MaestroBleController(mocked_identity)
+    # 2. Live controller lifecycle and register operations all fail explicitly.
+    with pytest.raises(NotImplementedError, match="Live BLE .* not implemented"):
+        await getattr(controller, operation)(*args)
+    # 3. No successful transport, feature or dummy reading is reported.
+    assert controller.identity == mocked_identity
+    assert controller.serial == mocked_identity.serial_number
+    assert not controller.is_connected

@@ -95,7 +95,7 @@ class State:
         self, json: JsonObject | None, from_mocked_response: bool = False
     ) -> None:
         if from_mocked_response:
-            # Replay bypasses the live controller's response check.
+            # Mocked diagnostics bypass the live controller's response check.
             for k, v in require_json_object(json).items():
                 setattr(self, k, v)
         else:

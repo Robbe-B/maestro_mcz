@@ -1,4 +1,4 @@
-"""Save cloud model definitions without using them for runtime model selection."""
+"""Save confirmed Cloud models and load explicitly associated stove metadata."""
 
 import logging
 from dataclasses import asdict
@@ -11,6 +11,12 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .maestro.cloud.model_metadata import (
+    SavedModelDefinition,
+    SavedModelError,
+    SavedModelRequest,
+    parse_saved_model,
+)
 from .maestro.cloud.response_types import JsonObject
 from .maestro.cloud.responses.model import Model
 
@@ -50,9 +56,26 @@ class ModelCache:
             "fetched_at": dt_util.utcnow().isoformat(),
             "model": asdict(model),
         }
+        try:
+            await self._store(unique_code).async_save(snapshot)
+        except (HomeAssistantError, OSError) as err:
+            _LOGGER.error("Unable to save stove model definition: %s", err)
+
+    async def async_load_model(
+        self, request: SavedModelRequest
+    ) -> SavedModelDefinition:
+        """Require a validated snapshot for the exact requested physical stove."""
+        snapshot = await self._store(request.identity.unique_code).async_load()
+        if snapshot is None:
+            raise SavedModelError(
+                "No readable saved model exists for the requested stove"
+            )
+        return parse_saved_model(snapshot, request)
+
+    def _store(self, unique_code: str) -> Store[ModelSnapshot]:
         # Hash the serial so cloud identifiers cannot become filesystem paths.
         identity = sha256(unique_code.encode()).hexdigest()
-        store = Store[ModelSnapshot](
+        return Store[ModelSnapshot](
             self._hass,
             _STORAGE_VERSION,
             f"{DOMAIN}.model_definition.{identity}",
@@ -60,7 +83,3 @@ class ModelCache:
             atomic_writes=True,
             serialize_in_event_loop=False,
         )
-        try:
-            await store.async_save(snapshot)
-        except (HomeAssistantError, OSError) as err:
-            _LOGGER.error("Unable to save stove model definition: %s", err)

@@ -17,7 +17,8 @@ from custom_components.maestro_mcz.coordinator import (
     MczRuntimeData,
 )
 from custom_components.maestro_mcz.maestro import MaestroStove
-from custom_components.maestro_mcz.maestro.account import MaestroAccount
+from custom_components.maestro_mcz.maestro.cloud.account import MaestroAccount
+from custom_components.maestro_mcz.maestro.cloud.binding_types import ControlValueType
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroController,
 )
@@ -31,7 +32,6 @@ from custom_components.maestro_mcz.maestro.cloud.responses.status import Status
 from custom_components.maestro_mcz.maestro.cloud.responses.stove_info import (
     StoveInfo,
 )
-from custom_components.maestro_mcz.maestro.types.enums import SensorTypeEnum
 
 
 @pytest.fixture
@@ -65,7 +65,7 @@ def stove_info_payload():
 def configuration():
     """Build a sensor description, allowing a test to change specific details."""
 
-    def build(name, kind=SensorTypeEnum.INT.value, **overrides):
+    def build(name, kind=ControlValueType.INT.value, **overrides):
         sensor_description = {
             "SensorName": name,
             "SensorId": f"id-{name}",
@@ -110,9 +110,9 @@ def model_payload(configuration):
         "am_pm",
     ):
         if sensor_name == "am_pm":
-            sensor_type = SensorTypeEnum.BOOLEAN.value
+            sensor_type = ControlValueType.BOOLEAN.value
         else:
-            sensor_type = SensorTypeEnum.INT.value
+            sensor_type = ControlValueType.INT.value
         clock_configurations.append(configuration(sensor_name, sensor_type))
 
     return {
@@ -124,13 +124,13 @@ def model_payload(configuration):
         "ModelConfigurations": [
             group(
                 "Spegnimento",
-                [configuration("com_on_off", SensorTypeEnum.BOOLEAN.value)],
+                [configuration("com_on_off", ControlValueType.BOOLEAN.value)],
             ),
             group(
                 "Set_amb_temp",
                 [
                     configuration(
-                        "set_amb1", SensorTypeEnum.DOUBLE.value, Min="5", Max="35"
+                        "set_amb1", ControlValueType.DOUBLE.value, Min="5", Max="35"
                     ),
                 ],
             ),
@@ -150,7 +150,7 @@ def model_payload(configuration):
             group(
                 "Start&Stop",
                 [
-                    configuration("att_eco", SensorTypeEnum.BOOLEAN.value),
+                    configuration("att_eco", ControlValueType.BOOLEAN.value),
                     configuration("rit_usc_standby", Min="0", Max="120"),
                 ],
             ),
@@ -158,7 +158,7 @@ def model_payload(configuration):
             group(
                 "Reset Allarme",
                 [
-                    configuration("com_reset_allarm", SensorTypeEnum.BOOLEAN.value),
+                    configuration("com_reset_allarm", ControlValueType.BOOLEAN.value),
                 ],
             ),
             group("Orodatario", clock_configurations),
@@ -182,7 +182,9 @@ def controller(stove_info_payload, model_payload):
     mocked_controller.retrieve_linked_stove_infos.return_value = [
         StoveInfo(deepcopy(stove_info_payload))
     ]
-    mocked_controller.get_stove_model_for_stove.return_value = Model(deepcopy(model_payload))
+    mocked_controller.get_stove_model_for_stove.return_value = Model(
+        deepcopy(model_payload)
+    )
     mocked_controller.get_stove_state_for_stove.return_value = State(
         {
             "temp_amb_install": 20.5,
@@ -236,7 +238,6 @@ async def stove(controller, hass, entry):
     living_room_stove = MaestroStove(
         controller,
         stove_info,
-        on_authentication_failed=lambda: entry.async_start_reauth(hass),
     )
     await living_room_stove.async_init()
     await living_room_stove.refresh()
@@ -254,3 +255,66 @@ def coordinator(hass, entry, stove, controller):
         account=account, coordinator=account_coordinator
     )
     return account_coordinator
+
+
+@pytest.fixture
+def ble_device():
+    """Provide an already resolved device, with no scanner or physical adapter."""
+    from bleak.backends.device import BLEDevice
+
+    return BLEDevice(
+        "AA:BB:CC:DD:EE:FF",
+        "MCZ",
+        {"source": "test-adapter", "path": "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF"},
+    )
+
+
+@pytest.fixture
+def ble_gatt():
+    """Stand in for GATT, including the negotiated write-without-response limit."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from bleak_retry_connector import BleakClientWithServiceCache
+
+    gatt = Mock(spec=BleakClientWithServiceCache)
+    gatt.is_connected = True
+    gatt.services.get_characteristic.return_value = SimpleNamespace(
+        max_write_without_response_size=244
+    )
+    return gatt
+
+
+@pytest.fixture
+def ble_connector(monkeypatch, ble_gatt):
+    """Replace only connection establishment; retain the real MCZ exchange code."""
+    from custom_components.maestro_mcz.maestro.ble import ble_client
+
+    connector = AsyncMock(return_value=ble_gatt)
+    monkeypatch.setattr(ble_client, "establish_connection", connector)
+    return connector
+
+
+@pytest.fixture
+async def connected_ble_client(ble_device, ble_connector):
+    """Open one explicit session and close it after each hardware-free scenario."""
+    from custom_components.maestro_mcz.maestro.ble.ble_client import MczBleClient
+
+    client = MczBleClient()
+    await client.connect(ble_device)
+    yield client
+    await client.disconnect()
+
+
+@pytest.fixture
+def ble_reply(ble_gatt):
+    """Deliver one encrypted reply through the actual subscribed notification callback."""
+
+    def reply(client, pdu):
+        async def write(*args, **kwargs):
+            callback = ble_gatt.start_notify.await_args.args[1]
+            callback(None, bytearray(client._build_frame(pdu)))
+
+        ble_gatt.write_gatt_char.side_effect = write
+
+    return reply

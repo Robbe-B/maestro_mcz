@@ -196,7 +196,7 @@ class MaestroController(MaestroControllerInterface):
         """
         token = await self._get_token()
         token_renewed = False
-        # Auth replay and transient recovery share this budget, never nested retries.
+        # Authentication and transient-failure retries share one request budget.
         for attempt in range(MAX_ATTEMPTS):
             try:
                 return await self._request_once(method, url, token, headers, body)
@@ -217,12 +217,12 @@ class MaestroController(MaestroControllerInterface):
                             self._token = None
                     raise
                 if attempt == MAX_ATTEMPTS - 1:
-                    # Do not exceed the operation budget just to replay an expired token.
+                    # Renewing an expired token must not exceed the request budget.
                     raise MaestroConnectionException(
                         "Maestro authentication recovery deferred after three request attempts"
                     ) from err
                 _LOGGER.debug(
-                    "Renewing authentication once before replaying the request"
+                    "Renewing authentication once before retrying the request"
                 )
                 token = await self._get_token(rejected_token=token)
                 token_renewed = True

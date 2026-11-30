@@ -327,7 +327,7 @@ async def test_new_token_rejected_by_service_requires_reauth(
     # 2. Request an update rather than renewing the same rejected token forever.
     with pytest.raises(MaestroAuthenticationException):
         await api.make_request("GET", "https://example.test")
-    # 3. One renewal and one replay are the absolute limit, even with bad fresh tokens.
+    # 3. One renewal and one retry are the absolute limit, even with bad fresh tokens.
     assert not api.is_authenticated
     assert api._session.post.call_count == 2 - int(already_authenticated)
     assert api._session.request.call_count == 2
@@ -506,7 +506,7 @@ async def test_late_rejection_does_not_clear_a_newer_token(api):
     assert api._session.post.call_count == 2
     assert api._session.request.call_count == 4
 
-    # 4. A later update uses the working token without another login or hidden replay.
+    # 4. A later update uses the working token without another login or hidden retry.
     next_result = await api.make_request("GET", "https://example.test/next")
     assert next_result == {"ok": True}
     assert api._session.post.call_count == 2
@@ -517,11 +517,11 @@ async def test_late_rejection_does_not_clear_a_newer_token(api):
 
 @pytest.mark.parametrize("token_state", ["current", "superseded", "cleared"])
 @pytest.mark.parametrize("user_command", [False, True], ids=["polling", "command"])
-async def test_replayed_token_rejection_starts_only_needed_ha_reauth(
+async def test_retried_request_token_rejection_starts_only_needed_ha_reauth(
     api, hass, entry, stove, coordinator, token_state, user_command
 ):
     """Ask for a password only when the rejected token is still current, not replaced."""
-    # 1. Reject a replay while another request may have replaced or invalidated its token.
+    # 1. Reject a retried request after another request may have changed its token.
     integration = await async_get_integration(hass, "maestro_mcz")
     await integration.async_get_platform("config_flow")
     stove._cloud_provider._controller = api
@@ -542,7 +542,10 @@ async def test_replayed_token_rejection_starts_only_needed_ha_reauth(
     ) as request:
         # 2. Let the real stove or polling boundary handle the controller's classification.
         if user_command:
-            with pytest.raises(HomeAssistantError) as raised:
+            with (
+                pytest.raises(HomeAssistantError) as raised,
+                coordinator.command_errors(),
+            ):
                 await stove.activateProgram("power", "config-1", False)
             reported_error = raised.value
         else:
@@ -551,7 +554,7 @@ async def test_replayed_token_rejection_starts_only_needed_ha_reauth(
             assert not coordinator.last_update_success
         await hass.async_block_till_done()
 
-        # 3. No extra replay occurs; only a genuinely rejected current token starts recovery.
+        # 3. No extra retry occurs; only a rejected current token starts recovery.
         assert request.await_count == 2
         api._session.post.assert_called_once()
         pending_flows = hass.config_entries.flow.async_progress()

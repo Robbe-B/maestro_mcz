@@ -8,37 +8,37 @@ coverage diagnostics and logging policy belong to callers outside this reader.
 import re
 from typing import cast
 
-from ..models.model_definitions import SUPPORTED_ALARM_CODES
-from ..models.models_types import (
-    CounterMczConfigItem,
-    InstallationRule,
-    MczConfigItem,
-    MczResponseSource,
-    MczStoveModelGeneration,
-    SensorMczConfigItem,
+from .binding_types import (
+    CloudCounterBinding,
+    CloudFeatureBinding,
+    CloudInstallationRule,
+    CloudResponseSource,
+    CloudSensorReadingBinding,
+    StoveGeneration,
 )
+from .feature_bindings import SUPPORTED_ALARM_CODES
 from .responses.counters import Counters
 from .responses.state import State
 from .responses.status import Status
 
 
 def read_response_value(
-    source: MczResponseSource,
+    source: CloudResponseSource,
     state: State | None,
     status: Status | None,
     sensor_name: str,
 ) -> bool | int | float | str | None:
     """Read one response, preserving None, zero and False."""
-    response = status if source is MczResponseSource.STATUS else state
+    response = status if source is CloudResponseSource.STATUS else state
     # Field names come from the catalogue; getattr loses the response field types.
     return cast(bool | int | float | str | None, getattr(response, sensor_name, None))
 
 
 def get_response_value(
-    config: MczConfigItem,
+    config: CloudFeatureBinding,
     state: State | None,
     status: Status | None,
-    model_generation: MczStoveModelGeneration | None = None,
+    model_generation: StoveGeneration | None = None,
     sensor_get_name: str | None = None,
 ) -> bool | int | float | str | None:
     """Resolve a configured primary or auxiliary reading from one response."""
@@ -50,38 +50,38 @@ def get_response_value(
         source = source[
             model_generation
             if model_generation is not None
-            else MczStoveModelGeneration.M2_PLUS
+            else StoveGeneration.M2_PLUS
         ]
     return read_response_value(source, state, status, name)
 
 
 def is_installation_supported(
-    rule: InstallationRule,
+    rule: CloudInstallationRule,
     model_name: str | None,
-    generation: MczStoveModelGeneration,
+    generation: StoveGeneration,
     state: State | None,
     *,
     measured_temperature: bool = False,
 ) -> bool:
     """Extract the cached installation code and apply its transport-neutral rule."""
-    if state is None:
+    if state is None or generation is not rule.generation:
         return False
     installation: int | None = None
     if rule.installation_sensor_get_name is not None:
         value = read_response_value(
-            MczResponseSource.STATE, state, None, rule.installation_sensor_get_name
+            CloudResponseSource.STATE, state, None, rule.installation_sensor_get_name
         )
         if type(value) is int:
             installation = value
-    return rule.supports(
-        model_name, generation, installation, measured_temperature=measured_temperature
+    return rule.eligibility.supports(
+        model_name, installation, measured_temperature=measured_temperature
     )
 
 
 def is_feature_supported(
-    config: MczConfigItem,
+    config: CloudFeatureBinding,
     model_name: str | None,
-    generation: MczStoveModelGeneration,
+    generation: StoveGeneration,
     state: State | None,
     *,
     measured_temperature: bool | None = None,
@@ -109,7 +109,7 @@ def is_feature_supported(
 
 
 def normalize_sensor_value(
-    config: SensorMczConfigItem,
+    config: CloudSensorReadingBinding,
     value: bool | float | str | None,
 ) -> bool | int | float | str | None:
     """Interpret cached sensor text without changing its original API response."""
@@ -127,9 +127,9 @@ def normalize_sensor_value(
 
 
 def get_counter_value(
-    config: CounterMczConfigItem,
+    config: CloudCounterBinding,
     counters: Counters | None,
-    model_generation: MczStoveModelGeneration,
+    model_generation: StoveGeneration,
 ) -> int | float | None:
     """Read the first available declared field and apply its configured unit divisor."""
     for name, divisor in config.value_sources.items():

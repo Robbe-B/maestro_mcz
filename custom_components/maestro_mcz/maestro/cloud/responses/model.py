@@ -9,7 +9,7 @@ from ..response_types import JsonObject
 class Configuration:
     """Parse one advertised control, including its raw variants and mappings.
 
-    Support live/replay field names without adding entity aliases to the
+    Support live/mocked field names without adding entity aliases to the
     reported metadata; consumers derive their own presentation mappings.
     """
 
@@ -70,7 +70,7 @@ class ModelConfiguration:
 
 @dataclass
 class Model:
-    """Parse advertised model metadata and controls from live or replay fields.
+    """Parse advertised model metadata and controls from live or mocked fields.
 
     Feature matching and entity selection belong to consumers; this object
     retains the service's definitions rather than choosing HA capabilities.

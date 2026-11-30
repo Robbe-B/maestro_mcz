@@ -4,39 +4,59 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
-from contextlib import suppress
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, tzinfo
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_POLLING_INTERVAL, DOMAIN
-from .maestro.account import MaestroAccount
+from .device import get_device_info
+from .maestro.cloud.account import MaestroAccount
 from .maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
 )
 from .maestro.cloud.controller.controller_interface import MaestroControllerInterface
+from .maestro.cloud.model_metadata import SavedModelDefinition, SavedModelError
 from .maestro.cloud.responses.counters import Counters
+from .maestro.cloud.stove import CloudStove
+from .maestro.features.errors import FeatureUnavailable
 from .maestro.stove import MaestroStove
+from .model_entities import SavedModelEntities
 
 _LOGGER = logging.getLogger(__name__)
 CONSUMPTION_UPDATE_INTERVAL = timedelta(hours=1)
 COUNTERS_UPDATE_INTERVAL = timedelta(hours=1)
 
 
+def _create_stove(cloud_stove: CloudStove) -> MaestroStove:
+    """Share identity and connection status without exposing Cloud responses."""
+    return MaestroStove(lambda: cloud_stove.identity, lambda: cloud_stove.is_connected)
+
+
+def _create_saved_model_stove(saved: SavedModelDefinition) -> MaestroStove:
+    """Keep confirmed identity and model name without implying a connection."""
+    identity = replace(saved.request.identity, model_name=saved.model.model_name)
+    return MaestroStove(lambda: identity, lambda: False)
+
+
 @dataclass(frozen=True)
 class MczRuntimeData:
-    """Bundle an entry's account and live coordinator without merging their roles."""
+    """Keep the optional Cloud account separate from the entry's HA lifecycle."""
 
-    account: MaestroAccount
+    account: MaestroAccount | None
     coordinator: MczAccountCoordinator
 
 
@@ -56,7 +76,9 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         hass: HomeAssistant,
         config_entry: MczConfigEntry,
         name: str,
-        account: MaestroAccount,
+        account: MaestroAccount | None,
+        *,
+        saved_models: Sequence[SavedModelDefinition] = (),
     ) -> None:
         """Initialize coordinator."""
         super().__init__(
@@ -64,9 +86,23 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             logger=_LOGGER,
             config_entry=config_entry,
             name=name,
-            update_interval=timedelta(seconds=DEFAULT_POLLING_INTERVAL),
+            update_interval=(
+                timedelta(seconds=DEFAULT_POLLING_INTERVAL)
+                if account is not None
+                else None
+            ),
         )
         self._account = account
+        self._stoves: dict[str, MaestroStove] = {}
+        self._cloud_stoves: dict[str, CloudStove] = {}
+        self.saved_models = {
+            saved.request.identity.unique_code: saved for saved in saved_models
+        }
+        if len(self.saved_models) != len(saved_models):
+            raise SavedModelError("Multiple saved models were supplied for one stove")
+        self._model_entities: dict[str, SavedModelEntities] = {}
+        for code, saved in self.saved_models.items():
+            self._stoves[code] = _create_saved_model_stove(saved)
         self.consumption_coordinators: dict[str, MczConsumptionCoordinator] = {}
         self.counters_coordinators: dict[str, MczCountersCoordinator] = {}
         self._command_refresh_task: asyncio.Task[None] | None = None
@@ -79,6 +115,8 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 translation_domain=DOMAIN,
                 translation_key="account_no_stoves",
             )
+        if self._account is None:
+            return
         try:
             await self._account.async_initialize()
         except MaestroAuthenticationException as err:
@@ -101,6 +139,8 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 translation_domain=DOMAIN,
                 translation_key="account_no_stoves",
             )
+        if self._account is None:
+            return
 
         try:
             await self._account.async_refresh()
@@ -120,11 +160,13 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         assert self.config_entry is not None
         registry = dr.async_get(self.hass)
         for stove in self.stoves.values():
+            if not self.has_cloud_stove(stove.UniqueCode):
+                continue
             device = registry.async_get_device_by_identifier(
                 (DOMAIN, stove.UniqueCode), self.config_entry.entry_id
             )
             if device is not None:
-                device_info = stove.get_device_info()
+                device_info = get_device_info(stove)
                 registry.async_update_device(
                     device.id,
                     serial_number=device_info.serial_number,
@@ -145,6 +187,28 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             )
         # Cancelling one service caller must not cancel another caller's refreshes.
         await asyncio.shield(self._command_refresh_task)
+
+    @contextmanager
+    def command_errors(self) -> Iterator[None]:
+        """Translate domain failures and request reauthentication at the HA boundary."""
+        try:
+            yield
+        except FeatureUnavailable as error:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="feature_unavailable"
+            ) from error
+        except MaestroAuthenticationException as error:
+            assert self.config_entry is not None
+            self.config_entry.async_start_reauth(self.hass)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="command_invalid_auth"
+            ) from error
+        except MaestroConnectionException as error:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_cannot_connect",
+                translation_placeholders={"error": str(error)},
+            ) from error
 
     async def _async_refresh_after_set(self) -> None:
         """Allow the cloud to propagate a change before each of the two reads."""
@@ -168,8 +232,52 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
 
     @property
     def stoves(self) -> Mapping[str, MaestroStove]:
-        """Return the account-owned stoves used by the entity platforms."""
-        return self._account.stoves
+        """Return physical stoves without exposing Cloud sessions to entity classes."""
+        cloud_stoves = self._account.stoves if self._account is not None else {}
+        for code, saved_definition in self.saved_models.items():
+            if code not in cloud_stoves and code in self._cloud_stoves:
+                del self._cloud_stoves[code]
+                self._stoves[code] = _create_saved_model_stove(saved_definition)
+                self._model_entities.pop(code, None)
+        for code, cloud_stove in cloud_stoves.items():
+            if (saved := self.saved_models.get(code)) is not None and (
+                saved.request.model_id != cloud_stove.ModelId
+                or saved.request.sensor_set_type_id != cloud_stove.SensorSetTypeId
+            ):
+                raise SavedModelError(
+                    "Saved model conflicts with the linked Cloud stove"
+                )
+            if self._cloud_stoves.get(code) is not cloud_stove:
+                self._cloud_stoves[code] = cloud_stove
+                self._stoves[code] = _create_stove(cloud_stove)
+                self._model_entities.pop(code, None)
+        return {
+            code: self._stoves[code]
+            for code in dict.fromkeys((*cloud_stoves, *self.saved_models))
+        }
+
+    def has_cloud_stove(self, unique_code: str) -> bool:
+        """Whether this physical stove has a configured Cloud implementation."""
+        return self._account is not None and unique_code in self._account.stoves
+
+    def saved_model_entities(self, unique_code: str) -> SavedModelEntities | None:
+        """Use metadata-only operations only when no Cloud implementation is configured."""
+        if self.has_cloud_stove(unique_code):
+            return None
+        saved = self.saved_models.get(unique_code)
+        if saved is None:
+            return None
+        if unique_code not in self._model_entities:
+            self._model_entities[unique_code] = SavedModelEntities(
+                saved, self.stoves[unique_code]
+            )
+        return self._model_entities[unique_code]
+
+    def cloud_stove(self, unique_code: str) -> CloudStove:
+        """Supply the Cloud assembly boundary, not individual entity implementations."""
+        if self._account is None:
+            raise FeatureUnavailable("No Cloud account is configured for this stove")
+        return self._account.stoves[unique_code]
 
 
 @dataclass(frozen=True)
@@ -192,7 +300,7 @@ class MczCountersCoordinator(DataUpdateCoordinator[CountersData]):
         hass: HomeAssistant,
         config_entry: MczConfigEntry,
         controller: MaestroControllerInterface,
-        stove: MaestroStove,
+        stove: CloudStove,
     ) -> None:
         """Use an hourly schedule separate from live stove updates."""
         super().__init__(
@@ -253,7 +361,7 @@ class MczConsumptionCoordinator(DataUpdateCoordinator[ConsumptionData]):
         hass: HomeAssistant,
         config_entry: MczConfigEntry,
         controller: MaestroControllerInterface,
-        stove: MaestroStove,
+        stove: CloudStove,
     ) -> None:
         """Use the stove's calendar when deciding which day was yesterday."""
         super().__init__(
