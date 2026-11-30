@@ -17,11 +17,29 @@ from .coordinator import (
 from .maestro.cloud.model_value_reader import (
     get_counter_value,
     get_response_value,
+    is_installation_supported,
 )
 from .maestro.models import model_definitions, models_types
 from .maestro.stove import MaestroStove
 
 PARALLEL_UPDATES = 0
+
+
+def _is_supported_sensor(
+    stove: MaestroStove, definition: models_types.SensorMczConfigItem
+) -> bool:
+    """Require measured-temperature support when an installation rule is declared."""
+    if definition.installation_rules is None:
+        return True
+    generation = stove.model_generation
+    rule = definition.installation_rules.get(generation)
+    return rule is not None and is_installation_supported(
+        rule,
+        stove.Model.model_name if stove.Model is not None else None,
+        generation,
+        stove.State,
+        measured_temperature=True,
+    )
 
 
 class MczCounterSensor(CoordinatorEntity[MczCountersCoordinator], SensorEntity):
@@ -201,7 +219,9 @@ class MczSensorEntity(CoordinatorEntity[MczAccountCoordinator], SensorEntity):
         if not super().available:
             return False
         # Check 2: is the stove connected
-        return self._stove.is_connected
+        return self._stove.is_connected and _is_supported_sensor(
+            self._stove, self._supported_sensor
+        )
 
     @property
     def native_value(self) -> bool | int | float | str | None:
@@ -213,7 +233,11 @@ class MczSensorEntity(CoordinatorEntity[MczAccountCoordinator], SensorEntity):
         self.async_write_ha_state()
 
     def _handle_coordinator_update_internal(self) -> None:
-        self._attr_native_value = self._stove.get_sensor_value(self._supported_sensor)
+        self._attr_native_value = (
+            self._stove.get_sensor_value(self._supported_sensor)
+            if _is_supported_sensor(self._stove, self._supported_sensor)
+            else None
+        )
         attribute = self._supported_sensor.raw_text_attribute
         if attribute is not None:
             value = get_response_value(
@@ -358,7 +382,8 @@ def _getStoveSensorEntities(
     entities: list[CoordinatorEntity[MczAccountCoordinator]] = []
     supported_sensors = filter(
         lambda supported_sensor: (
-            get_response_value(
+            _is_supported_sensor(stove, supported_sensor)
+            and get_response_value(
                 supported_sensor, stove.State, stove.Status, stove.model_generation
             )
             is not None

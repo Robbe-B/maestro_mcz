@@ -41,9 +41,9 @@ Allow the state to settle before repeating a command. If the official app also s
 
 ## Operating modes and controls
 
-Use the climate control for power and target temperature, and select a preset only if it is available for your stove. **Auto is a stove preset**; the main heating choices are **Heat** and **Off**.
-
-Fan controls can change with the stove's operating mode. A fan that is unavailable in one mode may be available in another, with different speeds or presets.
+See [general controls](entities.md#general-controls), [AIR controls](entities.md#air-controls),
+and [HYDRO controls](entities.md#hydro-controls) for power, temperatures, presets
+and fans supported by your stove.
 
 The stove's **Timer** switch enables or disables its existing timer function. It is not a schedule editor. Continue using the official app for schedule creation and for settings that are not exposed in Home Assistant.
 

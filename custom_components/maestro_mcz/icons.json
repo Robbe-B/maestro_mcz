@@ -80,6 +80,9 @@
       "water_temperature": {
         "default": "mdi:water-thermometer"
       },
+      "domestic_hot_water_temperature": {
+        "default": "mdi:water-thermometer"
+      },
       "puffer_temperature": {
         "default": "mdi:water-thermometer"
       },

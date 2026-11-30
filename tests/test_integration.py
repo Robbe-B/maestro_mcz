@@ -847,8 +847,8 @@ async def test_translated_names_preserve_registered_ids_custom_names_and_icons(
             "sensor",
             "temp_caldaia",
             "water_temperature",
-            "Water temperature",
-            "Watertemperatuur",
+            "Heating water temperature",
+            "Verwarmingswatertemperatuur",
         ),
         (
             "sensor",
@@ -926,6 +926,7 @@ async def test_translated_names_preserve_registered_ids_custom_names_and_icons(
         suggested_object_id="saved_stove",
     )
     model = controller.get_stove_model_for_stove.return_value
+    model.model_name = "Hydro Stove - 1 Fan"
     manual_fans = next(
         group
         for group in model.model_configurations
@@ -935,6 +936,7 @@ async def test_translated_names_preserve_registered_ids_custom_names_and_icons(
         Configuration(configuration(f"set_vent_v{number}")) for number in (2, 3)
     )
     state = controller.get_stove_state_for_stove.return_value
+    state.conf_imp = 6  # Heating water and a buffer temperature probe.
     state.state = "working"
     state.temp_caldaia = 55
     state.temp_fumi = 120

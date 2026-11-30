@@ -35,6 +35,15 @@
     }
   },
   "exceptions": {
+    "water_heater_unavailable": {
+      "message": "Dieser Wasserkreislauf kann derzeit keine Solltemperatur übernehmen."
+    },
+    "water_heater_invalid_temperature": {
+      "message": "Die Temperatur muss zwischen {minimum} und {maximum} Grad Celsius liegen."
+    },
+    "water_heater_whole_temperature": {
+      "message": "Dieser Wasserkreislauf erfordert eine Solltemperatur in ganzen Grad."
+    },
     "device_removal_still_linked": {
       "message": "Dieser Ofen ist noch mit deinem Maestro-Konto verknüpft. Hebe die Verknüpfung in der offiziellen MCZ-App auf, bevor du versuchst, ihn aus Home Assistant zu entfernen."
     },
@@ -79,6 +88,11 @@
     }
   },
   "entity": {
+    "water_heater": {
+      "heating_water": {"name": "Heizwasser", "state": {"on": "Ein", "off": "Aus"}},
+      "domestic_hot_water": {"name": "Brauchwarmwasser", "state": {"on": "Ein", "off": "Aus"}},
+      "buffer_tank": {"name": "Pufferspeicher", "state": {"on": "Ein", "off": "Aus"}}
+    },
     "binary_sensor": {
       "alarm": {
         "name": "Alarm"
@@ -217,7 +231,10 @@
         "name": "Raumtemperatur"
       },
       "water_temperature": {
-        "name": "Wassertemperatur"
+        "name": "Heizwassertemperatur"
+      },
+      "domestic_hot_water_temperature": {
+        "name": "Brauchwarmwassertemperatur"
       },
       "puffer_temperature": {
         "name": "Pufferspeichertemperatur"

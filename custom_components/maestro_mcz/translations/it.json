@@ -35,6 +35,15 @@
     }
   },
   "exceptions": {
+    "water_heater_unavailable": {
+      "message": "Questo circuito dell'acqua non può attualmente ricevere una temperatura impostata."
+    },
+    "water_heater_invalid_temperature": {
+      "message": "La temperatura deve essere compresa tra {minimum} e {maximum} gradi Celsius."
+    },
+    "water_heater_whole_temperature": {
+      "message": "Questo circuito dell'acqua richiede una temperatura impostata in gradi interi."
+    },
     "device_removal_still_linked": {
       "message": "Questa stufa è ancora collegata al tuo account Maestro. Scollegala nell'app ufficiale MCZ prima di provare a rimuoverla da Home Assistant."
     },
@@ -79,6 +88,11 @@
     }
   },
   "entity": {
+    "water_heater": {
+      "heating_water": {"name": "Acqua di riscaldamento", "state": {"on": "Acceso", "off": "Spento"}},
+      "domestic_hot_water": {"name": "Acqua calda sanitaria", "state": {"on": "Acceso", "off": "Spento"}},
+      "buffer_tank": {"name": "Serbatoio inerziale", "state": {"on": "Acceso", "off": "Spento"}}
+    },
     "binary_sensor": {
       "alarm": {
         "name": "Allarme"
@@ -217,7 +231,10 @@
         "name": "Temperatura ambiente"
       },
       "water_temperature": {
-        "name": "Temperatura acqua"
+        "name": "Temperatura acqua di riscaldamento"
+      },
+      "domestic_hot_water_temperature": {
+        "name": "Temperatura acqua calda sanitaria"
       },
       "puffer_temperature": {
         "name": "Temperatura accumulo inerziale"

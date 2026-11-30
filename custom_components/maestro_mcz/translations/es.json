@@ -35,6 +35,15 @@
     }
   },
   "exceptions": {
+    "water_heater_unavailable": {
+      "message": "Este circuito de agua no puede recibir una temperatura objetivo actualmente."
+    },
+    "water_heater_invalid_temperature": {
+      "message": "La temperatura debe estar entre {minimum} y {maximum} grados Celsius."
+    },
+    "water_heater_whole_temperature": {
+      "message": "Este circuito de agua requiere una temperatura objetivo en grados enteros."
+    },
     "device_removal_still_linked": {
       "message": "Esta estufa sigue vinculada a tu cuenta Maestro. Desvincúlala en la aplicación oficial de MCZ antes de intentar eliminarla de Home Assistant."
     },
@@ -79,6 +88,11 @@
     }
   },
   "entity": {
+    "water_heater": {
+      "heating_water": {"name": "Agua de calefacción", "state": {"on": "Encendido", "off": "Apagado"}},
+      "domestic_hot_water": {"name": "Agua caliente sanitaria", "state": {"on": "Encendido", "off": "Apagado"}},
+      "buffer_tank": {"name": "Depósito de inercia", "state": {"on": "Encendido", "off": "Apagado"}}
+    },
     "binary_sensor": {
       "alarm": {
         "name": "Alarma"
@@ -217,7 +231,10 @@
         "name": "Temperatura ambiente"
       },
       "water_temperature": {
-        "name": "Temperatura del agua"
+        "name": "Temperatura del agua de calefacción"
+      },
+      "domestic_hot_water_temperature": {
+        "name": "Temperatura del agua caliente sanitaria"
       },
       "puffer_temperature": {
         "name": "Temperatura del depósito de inercia"
