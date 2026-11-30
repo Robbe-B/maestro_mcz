@@ -21,6 +21,31 @@ Avoid duplicated instructions, exhaustive internal details, and unnecessary
 sections. Update the relevant guide instead of appending technical notes to
 user-facing pages.
 
+When entity behavior, default names, availability, generation/transport support
+or visible controls change, update `docs/entities/<feature>/README.md` and its
+grouped `docs/entities.md` links. Keep each logical feature's screenshots beside
+its page. Review them whenever names, controls, presets/options or displayed
+behavior changes; replace affected captures when their appearance or meaning
+changes, not for unrelated backend edits. Remove superseded images.
+Keep generation and binding alternatives for the same function on one page,
+not separate pages for internal configurations. Describe only current behavior:
+what users see, can do and need to know about limits. Keep pages short and
+nontechnical; no changelogs, migration narratives or implementation history.
+Use small ✅/❌ support tables with nearby conditions and make clear that BLE is
+not implemented. Capture actual Home Assistant UI in its default dark theme,
+not drawn approximations. Use neutral sample data and truthful supported
+capabilities; include more-info and expanded option menus where useful. Label
+images as Home Assistant dark-theme examples with sample data. Follow the
+recapture instructions in `docs/maintaining-docs.md`; keep capture procedures
+out of user entity pages. Link shared explanations instead of repeating them;
+keep local links and image alt text accurate.
+Do not include register details or internal configuration dumps.
+In `maestro/models/model_definitions.py` only, keep concise
+`# Docs: docs/entities/<feature>/README.md` references beside catalogue
+definitions. Alternatives and repeated instances must point to the same logical
+guide; update references when pages or definitions move. Do not add these
+references to platform or other modules.
+
 Preserve valuable technical background in issue artifacts, not the README or
 user guides. Keep agent instructions in this file rather than technical analyses.
 

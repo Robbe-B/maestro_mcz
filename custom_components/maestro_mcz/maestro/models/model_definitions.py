@@ -112,6 +112,7 @@ SUPPORTED_CURRENT_STATES = (
     | frozenset(f"alarm-{code.lower()}" for code in SUPPORTED_ALARM_CODES)
 )
 
+# Docs: docs/entities/current-state/README.md
 CURRENT_STATE_SENSOR = SensorMczConfigItem(
     "Current state",
     "state",
@@ -126,6 +127,7 @@ CURRENT_STATE_SENSOR = SensorMczConfigItem(
     raw_text_attribute="raw_state",
 )
 
+# Docs: docs/entities/climate/README.md
 supported_power_settings = [
     PowerSettingMczConfigItem(
         user_friendly_name="Power",
@@ -140,6 +142,7 @@ supported_power_settings = [
     ),
 ]
 
+# Docs: docs/entities/climate/README.md
 supported_climate_function_modes = [
     ClimateFunctionModeMczConfigItem(
         user_friendly_name="Mode",
@@ -155,6 +158,7 @@ supported_climate_function_modes = [
     ),
 ]
 
+# Docs: docs/entities/climate/README.md
 legacy_climate_function_modes = [
     ClimateFunctionModeMczConfigItem(
         "Mode",
@@ -167,6 +171,7 @@ legacy_climate_function_modes = [
     ),
 ]
 
+# Docs: docs/entities/climate/README.md
 legacy_climate_recipe_modes = [
     ClimateFunctionModeMczConfigItem(
         "Mode",
@@ -179,6 +184,7 @@ legacy_climate_recipe_modes = [
     ),
 ]
 
+# Docs: docs/entities/climate/README.md
 supported_thermostats = [
     ThermostatMczConfigItem(
         user_friendly_name="Ambient temperature",
@@ -263,6 +269,7 @@ BUFFER_INSTALLATIONS = {
 }
 
 supported_water_heaters = [
+    # Docs: docs/entities/heating-water/README.md
     WaterHeaterMczConfigItem(
         user_friendly_name="Heating water",
         translation_key="heating_water",
@@ -273,6 +280,7 @@ supported_water_heaters = [
         current_temperature_sensor_get_name="temp_caldaia",
         installation_rule=HEATING_WATER_INSTALLATIONS[MczStoveModelGeneration.M1],
     ),
+    # Docs: docs/entities/domestic-hot-water/README.md
     WaterHeaterMczConfigItem(
         user_friendly_name="Domestic hot water",
         translation_key="domestic_hot_water",
@@ -283,6 +291,7 @@ supported_water_heaters = [
         current_temperature_sensor_get_name="temp_bollitore",
         installation_rule=DOMESTIC_WATER_INSTALLATIONS[MczStoveModelGeneration.M1],
     ),
+    # Docs: docs/entities/buffer-tank/README.md
     WaterHeaterMczConfigItem(
         user_friendly_name="Buffer tank",
         translation_key="buffer_tank",
@@ -293,6 +302,7 @@ supported_water_heaters = [
         current_temperature_sensor_get_name="temp_puffer",
         installation_rule=BUFFER_INSTALLATIONS[MczStoveModelGeneration.M1],
     ),
+    # Docs: docs/entities/heating-water/README.md
     WaterHeaterMczConfigItem(
         user_friendly_name="Heating water",
         translation_key="heating_water",
@@ -304,6 +314,7 @@ supported_water_heaters = [
         installation_rule=HEATING_WATER_INSTALLATIONS[MczStoveModelGeneration.M2_PLUS],
         maximum_temperature_sensor_get_name="temp_max_mand",
     ),
+    # Docs: docs/entities/domestic-hot-water/README.md
     WaterHeaterMczConfigItem(
         user_friendly_name="Domestic hot water",
         translation_key="domestic_hot_water",
@@ -314,6 +325,7 @@ supported_water_heaters = [
         current_temperature_sensor_get_name="temp_bollitore",
         installation_rule=DOMESTIC_WATER_INSTALLATIONS[MczStoveModelGeneration.M2_PLUS],
     ),
+    # Docs: docs/entities/buffer-tank/README.md
     WaterHeaterMczConfigItem(
         user_friendly_name="Buffer tank",
         translation_key="buffer_tank",
@@ -326,6 +338,7 @@ supported_water_heaters = [
     ),
 ]
 
+# Docs: docs/entities/manual-power/README.md
 supported_pots = [
     PotMczConfigItem(
         user_friendly_name="Manual power",
@@ -340,6 +353,7 @@ supported_pots = [
 ]
 
 supported_fans = [
+    # Docs: docs/entities/fans/README.md
     FanMczConfigItem(
         user_friendly_name="Fan 1",
         translation_key="main_fan",
@@ -368,6 +382,7 @@ supported_fans = [
         sensor_set_name_m1="m1_set_vent_v1",
         sensor_set_name_m2="set_vent_v1",
     ),
+    # Docs: docs/entities/fans/README.md
     FanMczConfigItem(
         user_friendly_name="Fan 2",
         translation_key="main_fan",
@@ -396,6 +411,7 @@ supported_fans = [
         sensor_set_name_m1="m1_set_vent_v2",
         sensor_set_name_m2="set_vent_v2",
     ),
+    # Docs: docs/entities/fans/README.md
     FanMczConfigItem(
         user_friendly_name="Fan 3",
         translation_key="main_fan",
@@ -424,6 +440,7 @@ supported_fans = [
         sensor_set_name_m1="m1_set_vent_v3",
         sensor_set_name_m2="set_vent_v3",
     ),
+    # Docs: docs/entities/room-fan/README.md
     FanMczConfigItem(
         user_friendly_name="Room fan",
         translation_key="room_fan",
@@ -441,6 +458,7 @@ supported_fans = [
 ]
 
 supported_switches = [
+    # Docs: docs/entities/start-stop/README.md
     SwitchMczConfigItem(
         user_friendly_name="Start / stop",
         sensor_get_name="att_eco",
@@ -452,6 +470,7 @@ supported_switches = [
         sensor_set_name_m1="m1_att_eco",
         sensor_set_name_m2="att_eco",
     ),
+    # Docs: docs/entities/timer/README.md
     SwitchMczConfigItem(
         user_friendly_name="Timer",
         sensor_get_name="crono_enabled",
@@ -467,6 +486,7 @@ supported_switches = [
 
 supported_numbers = [
     # start/stop
+    # Docs: docs/entities/ignition-delay/README.md
     NumberMczConfigItem(
         user_friendly_name="Start / stop - delay in ignition",
         sensor_get_name="rit_usc_standby",
@@ -481,6 +501,7 @@ supported_numbers = [
         sensor_set_name_m1="m1_rit_usc_standby",
         sensor_set_name_m2="rit_usc_standby",
     ),
+    # Docs: docs/entities/shutdown-delay/README.md
     NumberMczConfigItem(
         user_friendly_name="Start / stop - delay in shutdown",
         sensor_get_name="rit_ing_standby",
@@ -495,6 +516,7 @@ supported_numbers = [
         sensor_set_name_m1="m1_rit_ing_standby",
         sensor_set_name_m2="rit_ing_standby",
     ),
+    # Docs: docs/entities/start-stop-negative-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Start / stop - negative hysteresis",
         sensor_get_name="ist_eco_neg_amb",
@@ -509,6 +531,7 @@ supported_numbers = [
         sensor_set_name_m1="m1_ist_eco_neg_amb",
         sensor_set_name_m2="ist_eco_neg_amb",
     ),
+    # Docs: docs/entities/start-stop-positive-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Start / stop - positive hysteresis",
         sensor_get_name="ist_eco_pos_amb",
@@ -524,6 +547,7 @@ supported_numbers = [
         sensor_set_name_m2="ist_eco_pos_amb",
     ),
     # ambient
+    # Docs: docs/entities/ambient-negative-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Ambient - negative hysteresis",
         sensor_get_name="ist_neg_amb",
@@ -538,6 +562,7 @@ supported_numbers = [
         sensor_set_name_m1="m1_ist_neg_amb",
         sensor_set_name_m2="ist_neg_amb",
     ),
+    # Docs: docs/entities/ambient-positive-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Ambient - positive hysteresis",
         sensor_get_name="ist_pos_amb",
@@ -553,6 +578,7 @@ supported_numbers = [
         sensor_set_name_m2="ist_pos_amb",
     ),
     # HYDRO - M1 heating-water margins
+    # Docs: docs/entities/heating-water-negative-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Heating water - negative hysteresis",
         sensor_get_name="ist_neg_cald",
@@ -567,6 +593,7 @@ supported_numbers = [
         enabled_by_default=True,
         stove_model_generation=MczStoveModelGeneration.M1,
     ),
+    # Docs: docs/entities/heating-water-positive-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Heating water - positive hysteresis",
         sensor_get_name="ist_pos_cald",
@@ -582,6 +609,7 @@ supported_numbers = [
         stove_model_generation=MczStoveModelGeneration.M1,
     ),
     # HYDRO - M2 heating-water margins
+    # Docs: docs/entities/heating-water-negative-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Heating water - negative hysteresis",
         sensor_get_name="ist_neg_cald",
@@ -597,6 +625,7 @@ supported_numbers = [
         enabled_by_default=True,
         stove_model_generation=MczStoveModelGeneration.M2_PLUS,
     ),
+    # Docs: docs/entities/heating-water-positive-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Heating water - positive hysteresis",
         sensor_get_name="ist_pos_cald",
@@ -613,6 +642,7 @@ supported_numbers = [
         stove_model_generation=MczStoveModelGeneration.M2_PLUS,
     ),
     # HYDRO - M1 domestic hot-water margins
+    # Docs: docs/entities/domestic-hot-water-negative-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Domestic hot water - negative hysteresis",
         sensor_get_name="ist_neg_boiler",
@@ -627,6 +657,7 @@ supported_numbers = [
         enabled_by_default=True,
         stove_model_generation=MczStoveModelGeneration.M1,
     ),
+    # Docs: docs/entities/domestic-hot-water-positive-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Domestic hot water - positive hysteresis",
         sensor_get_name="ist_pos_boiler",
@@ -642,6 +673,7 @@ supported_numbers = [
         stove_model_generation=MczStoveModelGeneration.M1,
     ),
     # HYDRO - M2 domestic hot-water margins
+    # Docs: docs/entities/domestic-hot-water-negative-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Domestic hot water - negative hysteresis",
         sensor_get_name="ist_neg_boiler",
@@ -657,6 +689,7 @@ supported_numbers = [
         enabled_by_default=True,
         stove_model_generation=MczStoveModelGeneration.M2_PLUS,
     ),
+    # Docs: docs/entities/domestic-hot-water-positive-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Domestic hot water - positive hysteresis",
         sensor_get_name="ist_pos_boiler",
@@ -672,6 +705,7 @@ supported_numbers = [
         enabled_by_default=True,
         stove_model_generation=MczStoveModelGeneration.M2_PLUS,
     ),
+    # Docs: docs/entities/buffer-negative-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Buffer tank - negative hysteresis",
         sensor_get_name="ist_neg_puffer",
@@ -686,6 +720,7 @@ supported_numbers = [
         enabled_by_default=True,
         stove_model_generation=MczStoveModelGeneration.M1,
     ),
+    # Docs: docs/entities/buffer-positive-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Buffer tank - positive hysteresis",
         sensor_get_name="ist_pos_puffer",
@@ -700,6 +735,7 @@ supported_numbers = [
         enabled_by_default=True,
         stove_model_generation=MczStoveModelGeneration.M1,
     ),
+    # Docs: docs/entities/buffer-negative-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Buffer tank - negative hysteresis",
         sensor_get_name="ist_neg_puffer",
@@ -715,6 +751,7 @@ supported_numbers = [
         enabled_by_default=True,
         stove_model_generation=MczStoveModelGeneration.M2_PLUS,
     ),
+    # Docs: docs/entities/buffer-positive-hysteresis/README.md
     NumberMczConfigItem(
         user_friendly_name="Buffer tank - positive hysteresis",
         sensor_get_name="ist_pos_puffer",
@@ -731,6 +768,7 @@ supported_numbers = [
         stove_model_generation=MczStoveModelGeneration.M2_PLUS,
     ),
     # HYDRO - circulation pump
+    # Docs: docs/entities/pump-minimum-temperature/README.md
     NumberMczConfigItem(
         user_friendly_name="Circulation pump - on - minimum temperature",
         sensor_get_name="temp_min_circ_on",
@@ -748,6 +786,7 @@ supported_numbers = [
     ),
 ]
 
+# Docs: docs/entities/tones/README.md
 supported_selectors = [
     SelectMczConfigItem(
         user_friendly_name="Tones",
@@ -763,6 +802,7 @@ supported_selectors = [
     ),
 ]
 
+# Docs: docs/entities/date-time/README.md
 supported_date_times = [
     DateTimeMczConfigItem(
         "Date & time",
@@ -818,6 +858,7 @@ supported_date_times = [
     ),
 ]
 
+# Docs: docs/entities/alarm-reset/README.md
 supported_buttons = [
     ButtonMczConfigItem(
         user_friendly_name="Alarm reset",
@@ -831,6 +872,7 @@ supported_buttons = [
     ),
 ]
 
+# Docs: docs/entities/set-system-date-time/README.md
 supported_time_sync_buttons = [
     TimeSyncButtonMczConfigItem(
         "Set system date & time",
@@ -889,6 +931,7 @@ supported_time_sync_buttons = [
 supported_binary_sensors = [
     # Pump indication applies to every HYDRO installation configuration,
     # independently of the tank probes and temperature-control eligibility.
+    # Docs: docs/entities/pump-running/README.md
     BinarySensorMczConfigItem(
         user_friendly_name="Pump running",
         sensor_get_name="pompa",
@@ -903,6 +946,7 @@ supported_binary_sensors = [
             for generation in MczStoveModelGeneration
         },
     ),
+    # Docs: docs/entities/alarm/README.md
     BinarySensorMczConfigItem(
         "Alarm",
         "is_in_error",
@@ -913,6 +957,7 @@ supported_binary_sensors = [
     ),
     # 'sens_liv_pel' is the live reading of the pellet level probe:
     # True = enough pellets, False = pellet reserve warning (stove beeps).
+    # Docs: docs/entities/pellet-level-low/README.md
     BinarySensorMczConfigItem(
         user_friendly_name="Pellet level low",
         sensor_get_name="sens_liv_pel",
@@ -930,6 +975,7 @@ supported_binary_sensors = [
 ]
 
 supported_system_info_sensors = [
+    # Docs: docs/entities/motherboard-firmware/README.md
     SensorMczConfigItem(
         user_friendly_name="Motherboard firmware",
         sensor_get_name="sm_vs_app",
@@ -942,6 +988,7 @@ supported_system_info_sensors = [
         enabled_by_default=True,
         value_response_source=MczResponseSource.STATUS,
     ),
+    # Docs: docs/entities/active-database/README.md
     SensorMczConfigItem(
         user_friendly_name="Active database",
         sensor_get_name="nome_banca_dati_sel",
@@ -954,6 +1001,7 @@ supported_system_info_sensors = [
         enabled_by_default=True,
         value_response_source=MczResponseSource.STATUS,
     ),
+    # Docs: docs/entities/panel-firmware/README.md
     SensorMczConfigItem(
         user_friendly_name="Panel firmware",
         sensor_get_name="mc_vs_app",
@@ -969,6 +1017,7 @@ supported_system_info_sensors = [
 ]
 
 supported_sensors = [
+    # Docs: docs/entities/last-alarm-code/README.md
     SensorMczConfigItem(
         "Last alarm code",
         "last_alarm",
@@ -982,6 +1031,7 @@ supported_sensors = [
         value_response_source=MczResponseSource.STATE,
     ),
     CURRENT_STATE_SENSOR,
+    # Docs: docs/entities/ambient-temperature/README.md
     SensorMczConfigItem(
         "Ambient temperature",
         "temp_amb_install",
@@ -997,6 +1047,7 @@ supported_sensors = [
             MczStoveModelGeneration.M2_PLUS: MczResponseSource.STATE,
         },
     ),
+    # Docs: docs/entities/heating-water-temperature/README.md
     SensorMczConfigItem(
         "Heating water temperature",
         "temp_caldaia",
@@ -1014,6 +1065,7 @@ supported_sensors = [
         installation_rule=HEATING_WATER_INSTALLATIONS,
         requires_temperature_probe=True,
     ),
+    # Docs: docs/entities/domestic-hot-water-temperature/README.md
     SensorMczConfigItem(
         "Domestic hot water temperature",
         "temp_bollitore",
@@ -1028,6 +1080,7 @@ supported_sensors = [
         installation_rule=DOMESTIC_WATER_INSTALLATIONS,
         requires_temperature_probe=True,
     ),
+    # Docs: docs/entities/buffer-tank-temperature/README.md
     SensorMczConfigItem(
         "Buffer tank temperature",
         "temp_puffer",
@@ -1042,6 +1095,7 @@ supported_sensors = [
         installation_rule=BUFFER_INSTALLATIONS,
         requires_temperature_probe=True,
     ),
+    # Docs: docs/entities/wifi-probe-temperature/README.md
     SensorMczConfigItem(
         "Wi-Fi probe temperature",
         "sondaWifi",
@@ -1054,6 +1108,7 @@ supported_sensors = [
         True,
         value_response_source=MczResponseSource.STATUS,
     ),
+    # Docs: docs/entities/current-mode/README.md
     SensorMczConfigItem(
         "Current mode",
         "mode",
@@ -1066,6 +1121,7 @@ supported_sensors = [
         True,
         {"dynamic": "auto", "power": "turbo"},
     ),  # renames are needed for first generation M1+ (for consistency in the different modes compaired to other models)
+    # Docs: docs/entities/exhaust-temperature/README.md
     SensorMczConfigItem(
         "Exhaust temperature",
         "temp_fumi",
@@ -1077,6 +1133,7 @@ supported_sensors = [
         SensorStateClass.MEASUREMENT,
         True,
     ),
+    # Docs: docs/entities/board-temperature/README.md
     SensorMczConfigItem(
         "Board temperature",
         "temp_scheda",
@@ -1088,6 +1145,7 @@ supported_sensors = [
         SensorStateClass.MEASUREMENT,
         True,
     ),
+    # Docs: docs/entities/exhaust-fan-speed/README.md
     SensorMczConfigItem(
         "Exhaust fan speed",
         "vel_real_ventola_fumi",
@@ -1099,6 +1157,7 @@ supported_sensors = [
         SensorStateClass.MEASUREMENT,
         True,
     ),
+    # Docs: docs/entities/auger-screw-speed/README.md
     SensorMczConfigItem(
         "Auger screw speed",
         "vel_real_coclea",
@@ -1110,6 +1169,7 @@ supported_sensors = [
         SensorStateClass.MEASUREMENT,
         True,
     ),
+    # Docs: docs/entities/next-maintenance/README.md
     SensorMczConfigItem(
         "Next maintenance",
         "ore_prox_manut",
@@ -1125,6 +1185,7 @@ supported_sensors = [
 ]
 
 supported_counters = [
+    # Docs: docs/entities/ignition-count/README.md
     CounterMczConfigItem(
         user_friendly_name="Ignition count",
         sensor_get_name="num_acc",
@@ -1134,6 +1195,7 @@ supported_counters = [
         category=EntityCategory.DIAGNOSTIC,
         state_class=SensorStateClass.TOTAL_INCREASING,
     ),
+    # Docs: docs/entities/total-operating-time/README.md
     CounterMczConfigItem(
         user_friendly_name="Total operating time",
         sensor_get_name="total_operating_hours",
@@ -1145,6 +1207,7 @@ supported_counters = [
         device_class=SensorDeviceClass.DURATION,
         state_class=SensorStateClass.TOTAL_INCREASING,
     ),
+    # Docs: docs/entities/operating-time-at-power/README.md
     *(
         CounterMczConfigItem(
             user_friendly_name=f"Operating time at power {power}",
