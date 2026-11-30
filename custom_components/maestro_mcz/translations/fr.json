@@ -97,6 +97,9 @@
       "buffer_tank": {"name": "Ballon tampon", "state": {"on": "Allumé", "off": "Éteint"}}
     },
     "binary_sensor": {
+      "pump_running": {
+        "name": "Pompe en marche"
+      },
       "alarm": {
         "name": "Alarme"
       },

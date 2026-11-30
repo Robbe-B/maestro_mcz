@@ -887,6 +887,22 @@ supported_time_sync_buttons = [
 ]
 
 supported_binary_sensors = [
+    # Pump indication applies to every HYDRO installation configuration,
+    # independently of the tank probes and temperature-control eligibility.
+    BinarySensorMczConfigItem(
+        user_friendly_name="Pump running",
+        sensor_get_name="pompa",
+        translation_key="pump_running",
+        category=None,
+        device_class=BinarySensorDeviceClass.RUNNING,
+        enabled_by_default=True,
+        value_response_source=MczResponseSource.STATE,
+        on_when_positive=True,
+        installation_rule={
+            generation: InstallationRule(model_keyword="hydro", generation=generation)
+            for generation in MczStoveModelGeneration
+        },
+    ),
     BinarySensorMczConfigItem(
         "Alarm",
         "is_in_error",
