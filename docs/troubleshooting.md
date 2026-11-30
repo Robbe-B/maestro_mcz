@@ -62,9 +62,17 @@ After correcting a connection problem, try reloading the account entry from **Se
 
 Confirm that the device is linked to the account used in Home Assistant. Reload the integration if you added a stove to the account after setup.
 
-For an individual entity, check whether it is disabled in the entity registry and whether the feature applies to your model and operating mode. **Date & time** is intentionally disabled by default.
+For an individual entity, check whether it is disabled in the entity registry
+and whether the feature applies to your model and operating mode.
+[Date & time](entities/date-time/README.md) is intentionally disabled by default.
+The [entity index](entities.md) links to a support table and model or equipment
+conditions for each feature. BLE is not implemented.
 
-The integration does not expose every app feature. In particular, the **Timer** switch does not provide schedule editing. See the [entity reference](entities.md) before treating a missing control as a regression.
+The integration does not expose every app feature. In particular, the
+[Timer switch](entities/timer/README.md) does not provide schedule editing.
+For HYDRO, a tank thermostat can support a target without a measured temperature;
+see [HYDRO installation configuration](entities.md#hydro-installation-configuration)
+before treating a missing control or reading as a regression.
 
 If you report an unsupported feature, include the stove model, the app screen showing the feature, and reviewed diagnostics. Do not include credentials, serial numbers, or network details in screenshots.
 

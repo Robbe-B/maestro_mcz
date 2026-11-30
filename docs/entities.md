@@ -2,202 +2,199 @@
 
 [Documentation home](README.md) | [Configuration](configuration.md) | [Troubleshooting](troubleshooting.md)
 
-**Not every stove supports every feature.** The names below are in English;
-Home Assistant translates default names while keeping your custom names.
-Use your actual entity IDs in dashboards and automations, not the display names.
+Choose a feature below to see what it does, how it appears in Home Assistant,
+and which stove generations and connections support it. Each page covers the
+same function across models; different models do not need different guides.
 
-**AIR** stoves warm rooms with heated air and fans. **HYDRO** stoves heat water
-for the installed heating system and may also have a room fan.
+**AIR** stoves heat rooms with air and fans. **HYDRO** stoves heat water and may
+also have a room fan. **M1** and **M2** describe the stove generation, not how it
+heats; M2 here includes the newer generation handled by the integration.
 
-AIR/HYDRO describes how the stove heats; **M1/M2** describes its generation.
-Controls depend on your model and installed equipment.
+## Reading the support tables
 
-Find [general controls](#general-controls), [AIR controls](#air-controls),
-[HYDRO controls](#hydro-controls), or [readings](#measurements-and-status) below.
+Every feature page has an M1/M2 table for **Cloud** and **BLE** (Bluetooth).
+✅ means implemented **when the model, equipment and reading conditions on
+that page are met**, not guaranteed on every stove. ❌ means unavailable:
+for Cloud, that generation is excluded; for BLE, support is **not implemented**,
+not a statement about the stove's Bluetooth hardware.
+All current features need the Maestro cloud.
+
+A listed control is not a promise for every stove: the stove must supply a
+matching control recognized by the integration. Its available choices and
+temperature limits can differ from another model. The official app having a
+feature does not guarantee a corresponding Home Assistant entity.
+
+Names below are English defaults; Home Assistant translates them and keeps
+your custom names. Use your actual entity IDs in automations. Images show real
+Home Assistant controls in the default dark theme with sample data, not a
+connected stove. Controls and layout can vary by model and Home Assistant version.
 
 ## General controls
 
 ### Climate
 
-Use the main climate control to turn the stove on with **Heat** or off with **Off**.
-Its temperature target is for the room, where supported. On HYDRO stoves, water
-targets have [separate controls](#water-temperatures); whether room temperature
-controls heat demand depends on the installation.
-
-Possible presets include **Manual**, **Auto**, **Overnight**, **Comfort**, and **Turbo**. Your stove determines the available presets and temperature range.
-
-**Auto** is a stove preset, not an alternative to the **Heat** or **Off** power choices.
-
-Some older stoves may show extra presets they do not support. Use **Manual** or **Auto** if another preset does not work.
-
-**Heat** means heating is enabled, not that the stove is burning; it may be
-starting up, shutting down or on standby. HYDRO water-temperature controls use
-this same power control: their **On**/**Off** states describe stove
-power, not individual tank heating. Standby still shows **On**; these controls
-have no separate power switches.
+[Stove climate control](entities/climate/README.md) combines shared stove power,
+the room-temperature target and supported presets in **one climate entity**.
+There are no separate entities for each preset or each room-temperature setting.
 
 ### Other settings
 
-| Entity or group | Purpose |
+| Feature | Home Assistant entity |
 |---|---|
-| **Manual power** | Adjust the stove's power level, not fan speed |
-| **Start / stop** | Enable or disable the stove's eco start / stop function; this is not the main power control |
-| **Timer** | Enable or disable the existing timer, not edit its schedule |
-| **Start / stop - delay in ignition / shutdown** | Adjust the exposed delays, in seconds |
-| **Start / stop - negative / positive hysteresis** | Adjust the exposed start / stop temperature thresholds |
-| **Ambient - negative / positive hysteresis** | Adjust exposed ambient-temperature hysteresis |
-| **Tones** | Choose a supported sound level |
-
-These numeric settings use the stove's allowed limits and whole-unit adjustments.
-Consult your stove's manual before changing advanced settings.
+| [Manual power](entities/manual-power/README.md) | Dropdown for stove power, not fan speed |
+| [Start / stop](entities/start-stop/README.md) | Switch for eco start / stop, not main power |
+| [Timer](entities/timer/README.md) | Switch for the existing schedule, not a schedule editor |
+| [Ignition delay](entities/ignition-delay/README.md) / [Shutdown delay](entities/shutdown-delay/README.md) | Two separate number controls |
+| Start / stop hysteresis: [negative](entities/start-stop-negative-hysteresis/README.md) / [positive](entities/start-stop-positive-hysteresis/README.md) | Two temperature-margin controls |
+| Ambient hysteresis: [negative](entities/ambient-negative-hysteresis/README.md) / [positive](entities/ambient-positive-hysteresis/README.md) | Two temperature-margin controls |
+| [Tones](entities/tones/README.md) | Sound-level dropdown |
 
 ## AIR controls
 
-Up to three fans can be controlled. Available speeds and presets depend
-on your stove and its operating mode. A fan unavailable in one mode may be
-available in another.
-
-HYDRO stoves can also have a [room fan](#room-fan).
+[Fan 1, Fan 2 and Fan 3](entities/fans/README.md) control the room-air fans your model
+provides. Each installed fan is a separate fan entity; supported speeds and
+presets can change with the stove's operating mode.
 
 ## HYDRO controls
 
 ### Water temperatures
 
-Supported HYDRO stoves show **Heating water**, **Domestic hot water** (storage
-tank), and **Buffer tank**, depending on the HYDRO installation configuration.
-Each shows its temperature and target where supported.
+| Water being heated | Target control | Separate measured-temperature sensor |
+|---|---|---|
+| Water in the stove's heating system | [Heating water](entities/heating-water/README.md) | [Heating water temperature](entities/heating-water-temperature/README.md) |
+| Stored domestic hot water | [Domestic hot water](entities/domestic-hot-water/README.md) | [Domestic hot water temperature](entities/domestic-hot-water-temperature/README.md) |
+| Stored heating water in a buffer | [Buffer tank](entities/buffer-tank/README.md) | [Buffer tank temperature](entities/buffer-tank-temperature/README.md) |
 
-Targets stay within the stove's allowed range. Some controls are read-only or
-accept only whole degrees. M2 decimal controls adjust in tenths of a degree.
-Missing data shows as unknown; unavailable controls cannot be adjusted.
-
-**Circulation pump - on - minimum temperature** adjusts the pump-on temperature
-threshold on supported HYDRO models.
-
-**Heating water**, **Domestic hot water**, and **Buffer tank** each have negative
-and positive hysteresis controls for the temperature margins below and above their
-target, where supported.
-These controls follow the HYDRO installation configuration.
-Tank settings remain available with an external thermostat.
-On M2 stoves, enter these margins in steps of 0.1 °C.
+Targets are water-heater entities, not independent boilers you can switch on.
+Their **On**/**Off** state describes shared stove power, not heat delivery to a
+particular tank. Standby still shows **On**. Use the [climate control](entities/climate/README.md)
+for stove power.
 
 ### HYDRO installation configuration
 
-For **M2 stoves**, the HYDRO installation configuration determines the available
-controls:
+These are physical installation settings, not options to change to reveal
+entities. Leave changes to your installer. A supported installation still
+needs the relevant model control or temperature reading.
 
-| Configuration | Water-temperature controls | Tank temperature reading |
+| M2 configuration | Eligible temperature targets and hysteresis settings | Eligible tank-temperature measurement |
 |---|---|---|
-| 1 / 2 | Heating water; 2 also supports instantaneous hot water, not a storage tank | No tank |
-| 3 / 4 | Heating water + Domestic hot water storage | 3: thermostat only; 4: temperature probe |
-| 5 / 6 | Heating water + Buffer tank | 5: thermostat only; 6: temperature probe |
+| 1 / 2 | Heating water; 2 provides instantaneous hot water, not a storage tank | No storage-tank measurement |
+| 3 | Heating water and domestic hot water | Thermostat only: no measured domestic tank temperature |
+| 4 | Heating water and domestic hot water | Domestic hot-water tank probe |
+| 5 | Heating water and buffer tank | Thermostat only: no measured buffer temperature |
+| 6 | Heating water and buffer tank | Buffer tank probe |
 
-For **M1 stoves**, buffer and domestic hot-water tanks depend on their configured
-probe or thermostat inputs, not the M2 table above. Probes provide measured
-temperatures; thermostat-only tanks do not.
+For **M1**, heating-water eligibility does not use this numbered table.
+Domestic and buffer tanks need their respective input configured for a
+thermostat or probe; measured tank temperatures need a probe. An unused or
+unrecognized input does not establish support.
 
-These settings describe the physical installation. Do not change them to make
-entities appear; leave installation-setting changes to your installer.
+### Water-temperature margins
+
+Negative and positive hysteresis are the temperature margins below and above
+a target. They are separate number entities, not extra water heaters.
+Use your stove manual or installer to decide appropriate values.
+
+| Water setting | Negative margin | Positive margin |
+|---|---|---|
+| Heating water | [Negative hysteresis](entities/heating-water-negative-hysteresis/README.md) | [Positive hysteresis](entities/heating-water-positive-hysteresis/README.md) |
+| Domestic hot water | [Negative hysteresis](entities/domestic-hot-water-negative-hysteresis/README.md) | [Positive hysteresis](entities/domestic-hot-water-positive-hysteresis/README.md) |
+| Buffer tank | [Negative hysteresis](entities/buffer-negative-hysteresis/README.md) | [Positive hysteresis](entities/buffer-positive-hysteresis/README.md) |
 
 ### Room fan
 
-On supported HYDRO stoves, **Room fan** controls room ventilation without needing
-a climate preset. **Auto** and **Silent** are fan settings where supported.
-
-## Measurements and status
-
-| Group | Implemented sensor names |
-|---|---|
-| Room and heating temperatures | Ambient temperature, Heating water temperature, Domestic hot water temperature, Buffer tank temperature, Wi-Fi probe temperature |
-| Internal temperatures | Exhaust temperature, Board temperature |
-| Operating information | Current state, Current mode, Last alarm code |
-| Mechanical information | Exhaust fan speed, Auger screw speed |
-| Maintenance | Next maintenance |
-
-Operating modes and recognized status labels follow your Home Assistant language. Unrecognized statuses are shown as reported by the stove. The **Current state** sensor also provides the original stove-reported text in its attributes.
-
-### System information
-
-**Motherboard firmware** combines the board type and software version shown on the device page. **Active database** shows the name of the stove's active settings database. M2 stoves can also show **Panel firmware** when reported; M1 stoves do not have this sensor.
-
-These read-only sensors appear after the stove supplies usable details and are
-enabled by default for history. They follow live updates and become unavailable
-when the stove or cloud connection is lost. Missing readings show as unknown.
-
-### Lifetime statistics
-
-**Ignition count**, **Total operating time**, and **Operating time at power 1**
-through **5** show lifetime totals. They appear under diagnostic entities once
-the cloud supplies a reading. Times display in whole hours, with finer detail
-kept for history; missing readings are not zero.
-
-Statistics refresh at startup and hourly, separately from live readings.
-Disabling polling also stops scheduled statistics updates. A statistics failure
-does not interrupt heating controls. Saved readings can remain visible while
-the stove is offline, but become unavailable during a detected cloud connection
-failure. They return after recovery if the last statistics request succeeded.
-
-**Next maintenance** shows the stove-reported hours until servicing and follows live stove updates, not the hourly statistics schedule.
-
-### Consumption history
-
-**Yesterday's consumption** shows the cloud's estimate in kWh, not electricity
-drawn by the stove. It is unavailable on M1 stoves and appears only after a
-reading for yesterday is returned, including a genuine zero.
-
-It refreshes at startup, at 00:05, and hourly to include later corrections.
-The stove's timezone is used, or Home Assistant's if none is supplied.
-Attributes show the consumption date and last successful retrieval time.
-
-The reading can remain visible while the stove is offline. It becomes unavailable
-if the cloud connection or history request fails, or yesterday's reading is
-missing. After recovery, a saved reading returns if the last request succeeded.
-The old value may remain until 00:05; publication delays can leave the next
-reading missing. Missing data does not mean zero consumption or lack of support.
-
-This is not a live meter and does not provide Energy dashboard integration or
-historical imports.
+[Room fan](entities/room-fan/README.md) provides the ventilation control offered by
+some HYDRO models. It is not a circulation-pump control.
 
 ### Pump status
 
-**Pump running** shows the circulation-pump indication reported by HYDRO stoves:
-on means an active pump output, off means stopped. It applies to every HYDRO
-installation configuration and does not depend on tank temperature probes.
-Missing readings stay unknown; a disconnected stove makes it unavailable.
-This is not a water-flow measurement or a pump control.
+[Pump running](entities/pump-running/README.md) is a read-only indication.
+[Circulation pump - on - minimum temperature](entities/pump-minimum-temperature/README.md)
+is a different feature: a temperature threshold, not an on/off switch.
+
+## Measurements and status
+
+| Group | Read-only entity pages |
+|---|---|
+| Room temperatures | [Ambient temperature](entities/ambient-temperature/README.md), [Wi-Fi probe temperature](entities/wifi-probe-temperature/README.md) |
+| Water temperatures | [Heating water temperature](entities/heating-water-temperature/README.md), [Domestic hot water temperature](entities/domestic-hot-water-temperature/README.md), [Buffer tank temperature](entities/buffer-tank-temperature/README.md) |
+| Internal temperatures | [Exhaust temperature](entities/exhaust-temperature/README.md), [Board temperature](entities/board-temperature/README.md) |
+| Operating information | [Current state](entities/current-state/README.md), [Current mode](entities/current-mode/README.md) |
+| Mechanical information | [Exhaust fan speed](entities/exhaust-fan-speed/README.md), [Auger screw speed](entities/auger-screw-speed/README.md) |
+| Maintenance | [Next maintenance](entities/next-maintenance/README.md) |
+
+### System information
+
+[Motherboard firmware](entities/motherboard-firmware/README.md),
+[Active database](entities/active-database/README.md) and
+[Panel firmware](entities/panel-firmware/README.md) are diagnostic sensors, not
+update or configuration controls.
+
+### Lifetime statistics
+
+[Ignition count](entities/ignition-count/README.md),
+[Total operating time](entities/total-operating-time/README.md) and
+[Operating time at power 1 through 5](entities/operating-time-at-power/README.md)
+are lifetime totals. These are separate from live readings and refresh hourly.
+
+#### Statistics refresh behavior
+
+Statistics refresh at startup and hourly. Turning off automatic polling also
+stops scheduled statistics requests. A statistics failure does not interrupt
+live heating controls.
+
+Saved totals can remain visible while the stove is offline. They become
+unavailable during a detected cloud-connection failure or when the latest
+statistics request fails or omits that total. Recovery can reuse a saved total
+if the last statistics request succeeded. Missing values are never treated
+as zero.
+
+### Consumption history
+
+[Yesterday's consumption](entities/yesterdays-consumption/README.md) is a dated cloud
+estimate, not a live meter or electricity measurement.
 
 ## Connectivity and alarms
 
-**Cloud connection status** and **Device connection status** help distinguish the integration-to-cloud connection from the stove-to-cloud connection. See [how to interpret them](configuration.md#connectivity-and-limitations).
-
-The **Alarm** binary sensor indicates an error state. **Last alarm code** provides the last reported code. Use the stove's manual or MCZ support to interpret a code; this integration is not a fault-diagnosis or safety system.
-
-**Pellet level low** follows the hopper probe: on means low, off means enough
-pellets. It appears only for an enabled probe with a reading. Disabling the probe,
-or an unknown enabled status, clears the reading rather than reporting low
-pellets. Other warnings may update at different times; low pellets alone do not
-mean the stove has an alarm.
-
-The **Alarm reset** button sends a remote reset request when the model exposes one; it cannot clear every alarm. Some alarms require physical intervention and a reset on the stove's own panel. The button cannot bypass that restriction.
-
-For example, MCZ manual guidance lists **A01, A02, A03, A05, and A21** as alarms that can only be reset from the stove's panel. The applicable codes may differ for your model. Resolve the cause and follow your stove's manual before attempting a reset or restart.
+| Entity | Purpose |
+|---|---|
+| [Cloud connection status](entities/cloud-connection-status/README.md) | Integration-to-cloud connection |
+| [Device connection status](entities/device-connection-status/README.md) | Stove-to-cloud connection |
+| [Alarm](entities/alarm/README.md) | Current error indication |
+| [Last alarm code](entities/last-alarm-code/README.md) | Last reported alarm code |
+| [Pellet level low](entities/pellet-level-low/README.md) | Hopper-probe warning |
+| [Alarm reset](entities/alarm-reset/README.md) | Remote reset request, where permitted |
 
 ## Stove clock
 
-**Set system date & time** requests synchronization with Home Assistant's system time. **Date & time** provides a separate editable stove-clock entity, but is **disabled by default**.
-
-After changing the clock, check it on the stove, especially if you rely on its timer.
+[Set system date & time](entities/set-system-date-time/README.md) is a synchronization
+button. [Date & time](entities/date-time/README.md) is a separate editable clock entity,
+disabled by default. Neither edits the stove's timer schedule.
 
 ## Why entities differ between stoves
 
-Model, installed software, operating mode and accessories determine availability.
-An entity may be absent, disabled by default, or unavailable in a particular mode;
-these are different situations.
+An entity can be **absent**, **disabled**, **unknown**, or **unavailable**:
 
-To inspect disabled entities, open **Settings > Devices & services > Entities**, filter by **Maestro MCZ**, and include disabled entities. Enable an entity only if you need it and it applies to your stove.
+| What you see | Meaning |
+|---|---|
+| Absent | The model, installation or required first reading did not qualify for discovery |
+| Disabled | The entity exists, but Home Assistant is not loading it |
+| Unknown | The entity exists but has no usable reading |
+| Unavailable | Its required connection, update or supported configuration is currently missing |
 
-If a supported feature is missing, follow [the reporting guidance](troubleshooting.md#devices-or-entities-are-missing).
+Most live temperature and status sensors need a reading during setup. If a
+reading first becomes available later, reload the integration to discover it.
+System information, lifetime totals and yesterday's consumption can appear
+after a later successful update without reloading.
 
----
+To find disabled entities, open **Settings > Devices & services > Entities**,
+filter by **Maestro MCZ**, and include disabled entities. Enable an entity only
+if you need it and it applies to your stove.
 
-**Need help?** [Troubleshoot a missing or unavailable entity](troubleshooting.md)
+Live controls and readings normally become unavailable when the stove or cloud
+connection is lost. Connection indicators and saved history have different
+rules, explained on their pages. Allow time for cloud updates after changing
+a setting; see [response time](configuration.md#updates-and-response-time).
+
+For an unexpected missing feature, follow the
+[reporting guidance](troubleshooting.md#devices-or-entities-are-missing).

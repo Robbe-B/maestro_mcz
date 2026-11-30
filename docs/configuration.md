@@ -25,7 +25,10 @@ Removal is manual, not automatic. After removal, the integration reloads that ac
 
 Home Assistant normally requests updated stove data from the cloud every 10 seconds. This interval is the same for every account. There is no polling setting in the integration's options, and intervals saved in older versions no longer apply.
 
-The [lifetime statistics](entities.md#lifetime-statistics) and [consumption history](entities.md#consumption-history) refresh hourly on separate schedules. Consumption history also refreshes at 00:05 in the stove's timezone.
+The [lifetime statistics](entities.md#lifetime-statistics) and
+[Yesterday's consumption](entities/yesterdays-consumption/README.md) refresh hourly
+on separate schedules. Consumption history also refreshes at 00:05 in the
+stove's timezone.
 
 For a different schedule, follow Home Assistant's [custom polling instructions](https://www.home-assistant.io/common-tasks/general/#defining-a-custom-polling-interval). Turning off **Enable polling for changes** in the account's **System options** also stops automatic statistics and consumption requests; include those sensors in your automation if you still want them to refresh.
 
@@ -41,11 +44,14 @@ Allow the state to settle before repeating a command. If the official app also s
 
 ## Operating modes and controls
 
-See [general controls](entities.md#general-controls), [AIR controls](entities.md#air-controls),
-and [HYDRO controls](entities.md#hydro-controls) for power, temperatures, presets
-and fans supported by your stove.
+Use the [climate control](entities/climate/README.md) for shared stove power, room
+temperature and presets. See [fan controls](entities/fans/README.md) and
+[HYDRO water controls](entities.md#hydro-controls) for the other functions.
+Each feature page includes its generation and connection support.
 
-The stove's **Timer** switch enables or disables its existing timer function. It is not a schedule editor. Continue using the official app for schedule creation and for settings that are not exposed in Home Assistant.
+The [Timer switch](entities/timer/README.md) enables or disables the existing timer.
+Continue using the official app for schedule editing and settings that are
+not exposed in Home Assistant.
 
 ## Connectivity and limitations
 
