@@ -14,12 +14,16 @@ from .coordinator import (
     MczConsumptionCoordinator,
     MczCountersCoordinator,
 )
+from .device import get_device_info
 from .entity import prevent_duplicate_unique_ids
-from .maestro.cloud.model_value_reader import (
-    get_counter_value,
-    get_response_value,
+from .entity_description import StoveEntityDescription
+from .entity_setup import (
+    connection_status,
+    counter_features,
+    sensor_features,
+    system_info_features,
 )
-from .maestro.models import model_definitions, models_types
+from .maestro.features.types import FeatureValue, Reading, SensorReading
 from .maestro.stove import MaestroStove
 
 PARALLEL_UPDATES = 0
@@ -37,28 +41,28 @@ class MczCounterSensor(CoordinatorEntity[MczCountersCoordinator], SensorEntity):
     def __init__(
         self,
         coordinator: MczCountersCoordinator,
-        supported_counter: models_types.CounterMczConfigItem,
+        feature: Reading[float],
+        description: StoveEntityDescription,
         account_coordinator: MczAccountCoordinator,
     ) -> None:
         """Associate each supported counter with its existing stove device."""
         super().__init__(coordinator)
         self._account_coordinator = account_coordinator
-        self._supported_counter = supported_counter
-        self._attr_translation_key = supported_counter.translation_key
-        if supported_counter.translation_key is None:
-            self._attr_name = supported_counter.user_friendly_name
-        self._attr_native_unit_of_measurement = supported_counter.unit
-        self._attr_suggested_display_precision = supported_counter.display_precision
-        self._attr_device_class = supported_counter.device_class
-        self._attr_state_class = supported_counter.state_class
-        self._attr_entity_category = supported_counter.category
-        self._attr_entity_registry_enabled_default = (
-            supported_counter.enabled_by_default
-        )
+        self._feature = feature
+        self._description = description
+        self._attr_translation_key = description.translation_key
+        if description.translation_key is None:
+            self._attr_name = description.name
+        self._attr_native_unit_of_measurement = description.unit
+        self._attr_suggested_display_precision = description.display_precision
+        self._attr_device_class = description.sensor_device_class
+        self._attr_state_class = description.state_class
+        self._attr_entity_category = description.category
+        self._attr_entity_registry_enabled_default = description.enabled_by_default
         self._attr_unique_id = (
-            f"{coordinator.stove.UniqueCode}-{supported_counter.sensor_get_name}"
+            f"{coordinator.stove.UniqueCode}-{description.identity_suffix}"
         )
-        self._attr_device_info = coordinator.stove.get_device_info()
+        self._attr_device_info = get_device_info(coordinator.stove)
 
     async def async_added_to_hass(self) -> None:
         """Track cloud availability without requesting the hourly counters again."""
@@ -72,26 +76,15 @@ class MczCounterSensor(CoordinatorEntity[MczCountersCoordinator], SensorEntity):
     @property
     def native_value(self) -> int | float | None:
         """Read the counter using its definition, just like live model readings."""
-        data = self.coordinator.data
-        if data is None or not self.coordinator.stove.is_feature_supported(
-            self._supported_counter
-        ):
-            return None
-        return get_counter_value(
-            self._supported_counter,
-            data.values,
-            self.coordinator.stove.model_generation,
-        )
+        return self._feature.value
 
     @property
     def available(self) -> bool:
-        """Require cloud access and a successful, nonmissing counter reading."""
+        """Counter availability does not require the physical stove to be online."""
         return (
             self._account_coordinator.last_update_success
-            and self.coordinator.stove.is_integration_connected_to_cloud
             and super().available
-            # Counter definitions share support rules, not live-reading connectivity.
-            and self.coordinator.stove.is_feature_supported(self._supported_counter)
+            and self._feature.available
             and self.native_value is not None
         )
 
@@ -120,7 +113,7 @@ class MczYesterdayConsumptionSensor(
         super().__init__(coordinator)
         self._account_coordinator = account_coordinator
         self._attr_unique_id = f"{coordinator.stove.UniqueCode}-consumption_yesterday"
-        self._attr_device_info = coordinator.stove.get_device_info()
+        self._attr_device_info = get_device_info(coordinator.stove)
 
     async def async_added_to_hass(self) -> None:
         """Track cloud availability without requesting dated history again."""
@@ -137,7 +130,11 @@ class MczYesterdayConsumptionSensor(
         data = self.coordinator.data
         return (
             self._account_coordinator.last_update_success
-            and self.coordinator.stove.is_integration_connected_to_cloud
+            and connection_status(
+                self._account_coordinator,
+                self.coordinator.stove.UniqueCode,
+                "is_integration_connected_to_cloud",
+            )
             and super().available
             and data is not None
             and data.date == self.coordinator.yesterday
@@ -165,53 +162,42 @@ class MczYesterdayConsumptionSensor(
 
 
 class MczSensorEntity(CoordinatorEntity[MczAccountCoordinator], SensorEntity):
-    """Expose a declared cached reading and its configured metadata/attributes.
-
-    Delegate cached value interpretation to the stove and refresh scheduling
-    to the coordinator; do not parse alarms or check translation coverage here.
-    """
+    """Present normalized readings while leaving raw decoding to their implementation."""
 
     _attr_has_entity_name = True
-    _attr_native_value: bool | int | float | str | None = None
+    _attr_native_value: FeatureValue | None = None
 
     def __init__(
         self,
         coordinator: MczAccountCoordinator,
         stove_unique_code: str,
-        supported_sensor: models_types.SensorMczConfigItem,
+        feature: SensorReading,
+        description: StoveEntityDescription,
     ) -> None:
-        """Initialize the sensor entity."""
         super().__init__(coordinator)
-        self.coordinator: MczAccountCoordinator = coordinator
-        self._stove: MaestroStove = coordinator.stoves[stove_unique_code]
-        if supported_sensor.translation_key is None:
-            self._attr_name = supported_sensor.user_friendly_name
-        self._attr_native_unit_of_measurement = supported_sensor.unit
-        self._attr_suggested_display_precision = supported_sensor.display_precision
-        self._attr_device_class = supported_sensor.device_class
-        self._attr_state_class = supported_sensor.state_class
-        self._attr_unique_id = f"{stove_unique_code}-{supported_sensor.sensor_get_name}"
-        self._attr_translation_key = supported_sensor.translation_key
-        self._attr_device_info = self._stove.get_device_info()
-        self._prop = supported_sensor.sensor_get_name
-        self._supported_sensor = supported_sensor
-        self.entity_registry_enabled_default = supported_sensor.enabled_by_default
-        self.entity_category = supported_sensor.category
-        self._handle_coordinator_update_internal()  # getting the initial update directly without delay
+        self._stove = coordinator.stoves[stove_unique_code]
+        self._feature = feature
+        self._description = description
+        self._prop = description.identity_suffix
+        self._attr_unique_id = f"{stove_unique_code}-{description.identity_suffix}"
+        self._attr_translation_key = description.translation_key
+        if description.translation_key is None:
+            self._attr_name = description.name
+        self._attr_native_unit_of_measurement = description.unit
+        self._attr_suggested_display_precision = description.display_precision
+        self._attr_device_class = description.sensor_device_class
+        self._attr_state_class = description.state_class
+        self._attr_device_info = get_device_info(self._stove)
+        self._attr_entity_registry_enabled_default = description.enabled_by_default
+        self._attr_entity_category = description.category
+        self._handle_coordinator_update_internal()
 
     @property
     def available(self) -> bool:
-        """Check availability based on coordinator and stove connection."""
-        # Check 1: coordinator is available
-        if not super().available:
-            return False
-        # A changed HYDRO installation configuration may no longer include a probe.
-        return self._stove.is_connected and self._stove.is_feature_supported(
-            self._supported_sensor
-        )
+        return super().available and self._feature.available
 
     @property
-    def native_value(self) -> bool | int | float | str | None:
+    def native_value(self) -> FeatureValue | None:
         return self._attr_native_value
 
     @callback
@@ -220,32 +206,17 @@ class MczSensorEntity(CoordinatorEntity[MczAccountCoordinator], SensorEntity):
         self.async_write_ha_state()
 
     def _handle_coordinator_update_internal(self) -> None:
-        self._attr_native_value = (
-            self._stove.get_sensor_value(self._supported_sensor)
-            if self._stove.is_feature_supported(self._supported_sensor)
-            else None
-        )
-        attribute = self._supported_sensor.raw_text_attribute
+        self._attr_native_value = self._feature.value
+        attribute = self._description.raw_text_attribute
         if attribute is not None:
-            value = get_response_value(
-                self._supported_sensor,
-                self._stove.State,
-                self._stove.Status,
-                self._stove.model_generation,
-            )
+            value = self._feature.raw_text
             self._attr_extra_state_attributes = (
-                {attribute: value} if isinstance(value, str) else {}
+                {attribute: value} if value is not None else {}
             )
 
 
 class MczSystemInfoSensor(MczSensorEntity):
-    """Expose prepared device metadata through the generic live sensor lifecycle."""
-
-    def _handle_coordinator_update_internal(self) -> None:
-        assert self._prop is not None
-        self._attr_native_value = self._stove.device_metadata.get_sensor_value(
-            self._prop
-        )
+    """Present prepared identity diagnostics through the ordinary reading lifecycle."""
 
 
 async def async_setup_entry(
@@ -262,7 +233,7 @@ async def async_setup_entry(
     discovered_system_info: set[tuple[str, str]] = set()
     entities = []
     for stove in coordinator.stoves.values():
-        entities.extend(_getStoveSensorEntities(coordinator, stove))
+        entities.extend(_create_stove_entities(coordinator, stove))
     entities.extend(_get_new_system_info_entities(coordinator, discovered_system_info))
     async_add_entities(entities)
 
@@ -313,25 +284,14 @@ async def async_setup_entry(
         for unique_code, counters in coordinator.counters_coordinators.items():
             if not counters.last_update_success or counters.data is None:
                 continue
-            for definition in model_definitions.supported_counters:
-                if not counters.stove.is_feature_supported(definition):
+            for feature, description in counter_features(counters):
+                identity = (unique_code, description.identity_suffix)
+                if identity in discovered_counters or feature.value is None:
                     continue
-                assert definition.sensor_get_name is not None
-                identity = (unique_code, definition.sensor_get_name)
-                if identity in discovered_counters:
-                    continue
-                if (
-                    get_counter_value(
-                        definition,
-                        counters.data.values,
-                        counters.stove.model_generation,
-                    )
-                    is not None
-                ):
-                    discovered_counters.add(identity)
-                    new_entities.append(
-                        MczCounterSensor(counters, definition, coordinator)
-                    )
+                discovered_counters.add(identity)
+                new_entities.append(
+                    MczCounterSensor(counters, feature, description, coordinator)
+                )
         if new_entities:
             async_add_entities(new_entities)
 
@@ -351,45 +311,25 @@ def _get_new_system_info_entities(
     """Discover text diagnostics without duplicating existing stove entities."""
     entities = []
     for stove in coordinator.stoves.values():
-        for definition in model_definitions.supported_system_info_sensors:
-            if not stove.is_feature_supported(definition):
-                continue
-            assert definition.sensor_get_name is not None
-            identity = (stove.UniqueCode, definition.sensor_get_name)
+        for feature, description in system_info_features(coordinator, stove):
+            identity = (stove.UniqueCode, description.identity_suffix)
             if identity in discovered:
                 continue
-            if (
-                stove.device_metadata.get_sensor_value(definition.sensor_get_name)
-                is not None
-            ):
-                discovered.add(identity)
-                entities.append(
-                    MczSystemInfoSensor(coordinator, stove.UniqueCode, definition)
-                )
+            discovered.add(identity)
+            entities.append(
+                MczSystemInfoSensor(coordinator, stove.UniqueCode, feature, description)
+            )
     return entities
 
 
-def _getStoveSensorEntities(
+def _create_stove_entities(
     coordinator: MczAccountCoordinator,
     stove: MaestroStove,
 ) -> list[CoordinatorEntity[MczAccountCoordinator]]:
     """Get the sensor entities to create for this stove."""
     entities: list[CoordinatorEntity[MczAccountCoordinator]] = []
-    supported_sensors = filter(
-        lambda supported_sensor: (
-            # Catalogue probe requirements differ from thermostat-capable targets.
-            stove.is_feature_supported(supported_sensor)
-            and get_response_value(
-                supported_sensor, stove.State, stove.Status, stove.model_generation
-            )
-            is not None
-        ),
-        iter(model_definitions.supported_sensors),
-    )
-
     entities.extend(
-        MczSensorEntity(coordinator, stove.UniqueCode, supported_sensor)
-        for supported_sensor in supported_sensors
-        if supported_sensor is not None
+        MczSensorEntity(coordinator, stove.UniqueCode, feature, description)
+        for feature, description in sensor_features(coordinator, stove)
     )
     return entities

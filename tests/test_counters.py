@@ -23,6 +23,16 @@ from pytest_homeassistant.common import async_fire_time_changed
 from custom_components.maestro_mcz.const import DOMAIN
 from custom_components.maestro_mcz.coordinator import MczCountersCoordinator
 from custom_components.maestro_mcz.diagnostics import async_get_config_entry_diagnostics
+from custom_components.maestro_mcz.entity_description import StoveEntityDescription
+from custom_components.maestro_mcz.entity_descriptions import ENTITY_DESCRIPTIONS
+from custom_components.maestro_mcz.entity_setup import counter_features
+from custom_components.maestro_mcz.maestro.cloud import (
+    feature_bindings,
+)
+from custom_components.maestro_mcz.maestro.cloud.binding_types import (
+    CloudCounterBinding,
+    StoveGeneration,
+)
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
@@ -40,10 +50,9 @@ from custom_components.maestro_mcz.maestro.cloud.responses.model import (
 from custom_components.maestro_mcz.maestro.cloud.responses.stove_info import (
     StoveInfo,
 )
-from custom_components.maestro_mcz.maestro.models import model_definitions
-from custom_components.maestro_mcz.maestro.models.models_types import (
-    CounterMczConfigItem,
-    MczStoveModelGeneration,
+from custom_components.maestro_mcz.maestro.features.types import (
+    FeatureDefinition,
+    ValueKind,
 )
 from custom_components.maestro_mcz.sensor import MczCounterSensor
 
@@ -99,11 +108,11 @@ def test_totals_preserve_units_zero_and_missing_values(total, expected):
     counters = Counters(payload)
     total_definition = next(
         definition
-        for definition in model_definitions.supported_counters
+        for definition in feature_bindings.supported_counters
         if definition.sensor_get_name == "total_operating_hours"
     )
     operating_hours = get_counter_value(
-        total_definition, counters, MczStoveModelGeneration.M2_PLUS
+        total_definition, counters, StoveGeneration.M2_PLUS
     )
 
     # 3. Missing values stay missing, and seconds are converted only for the seconds total.
@@ -141,8 +150,8 @@ def test_invalid_counters_fail_explicitly(payload):
 @pytest.mark.parametrize(
     ("generation", "raw_power", "expected"),
     [
-        (MczStoveModelGeneration.M1, 5400, 1.5),
-        (MczStoveModelGeneration.M2_PLUS, 3, 3),
+        (StoveGeneration.M1, 5400, 1.5),
+        (StoveGeneration.M2_PLUS, 3, 3),
     ],
 )
 async def test_power_units_follow_controller_family(
@@ -155,8 +164,10 @@ async def test_power_units_follow_controller_family(
         {"cont_tot_t_lav1": raw_power, "num_acc": 0}
     )
     stove.Status.is_connected = False
+    available_counters = list(counter_features(counters))
+    power_feature, power_description = available_counters[2]
     power_sensor = MczCounterSensor(
-        counters, model_definitions.supported_counters[2], coordinator
+        counters, power_feature, power_description, coordinator
     )
     assert power_sensor.native_value is None
     assert not power_sensor.available
@@ -171,8 +182,9 @@ async def test_power_units_follow_controller_family(
         # 3. Cloud statistics remain readable with correctly normalized units.
         assert power_sensor.native_value == expected
         assert power_sensor.available is (expected is not None)
+        ignition_feature, ignition_description = available_counters[0]
         ignition_sensor = MczCounterSensor(
-            counters, model_definitions.supported_counters[0], coordinator
+            counters, ignition_feature, ignition_description, coordinator
         )
         assert ignition_sensor.native_value == 0
         assert ignition_sensor.available
@@ -256,16 +268,25 @@ async def test_new_counter_definition_drives_discovery_and_presentation(
 ):
     """Support another counter through its definition without changing sensor code."""
     # 1. Describe a different counter that displays a saved seconds field in minutes.
-    custom_counter = CounterMczConfigItem(
-        user_friendly_name="Custom operating time",
+    custom_counter = CloudCounterBinding(
+        feature=FeatureDefinition("custom_operating_time", ValueKind.NUMBER, "minutes"),
+        binding_id="custom_operating_time",
         sensor_get_name="custom_operating_time",
         value_sources={"cont_tot_t_lav3": 60},
-        unit=UnitOfTime.MINUTES,
-        display_precision=1,
-        device_class=SensorDeviceClass.DURATION,
-        state_class=SensorStateClass.TOTAL,
         installation_rule=(
-            model_definitions.HEATING_WATER_INSTALLATIONS if restricted else None
+            feature_bindings.HEATING_WATER_INSTALLATIONS if restricted else None
+        ),
+    )
+    monkeypatch.setitem(
+        ENTITY_DESCRIPTIONS,
+        custom_counter.binding_id,
+        StoveEntityDescription(
+            name="Custom operating time",
+            identity_suffix="custom_operating_time",
+            unit=UnitOfTime.MINUTES,
+            display_precision=1,
+            sensor_device_class=SensorDeviceClass.DURATION,
+            state_class=SensorStateClass.TOTAL,
         ),
     )
     controller.get_stove_model_for_stove.return_value.model_name = (
@@ -273,7 +294,7 @@ async def test_new_counter_definition_drives_discovery_and_presentation(
     )
     state_response = controller.get_stove_state_for_stove.return_value
     state_response.conf_imp = 1
-    monkeypatch.setattr(model_definitions, "supported_counters", [custom_counter])
+    monkeypatch.setattr(feature_bindings, "supported_counters", [custom_counter])
     controller.get_counters_for_stove.return_value = Counters(
         {"cont_tot_t_lav3": 5400, "num_acc": 123}
     )
@@ -437,7 +458,7 @@ async def test_discovery_recovery_polling_and_unload(
     await hass.async_block_till_done()
 
     # 3. All seven counters share the stove, with translated names and lifetime statistics.
-    for definition in model_definitions.supported_counters:
+    for definition in feature_bindings.supported_counters:
         unique_id = f"SERIAL-001-{definition.sensor_get_name}"
         entity_id = registry.async_get_entity_id("sensor", DOMAIN, unique_id)
         state = hass.states.get(entity_id)
@@ -654,7 +675,7 @@ async def test_one_stoves_failure_does_not_break_anothers_statistics(
 
 
 @pytest.mark.parametrize("snapshot", ["unqueried", "recorded", "failed"])
-async def test_diagnostics_and_replay_preserve_counters(
+async def test_diagnostics_and_mocked_preserve_counters(
     hass,
     entry,
     coordinator,
@@ -677,7 +698,7 @@ async def test_diagnostics_and_replay_preserve_counters(
         )
         await counters.async_refresh()
 
-    # 2. Save the normal diagnostic download and replay it without cloud access.
+    # 2. Save the normal diagnostics download and read it with the mocked controller.
     report = await async_get_config_entry_diagnostics(hass, entry)
     statistics = report["devices"]["Living Room"]["counters"]
     assert "SERIAL-001" not in json.dumps(report)
@@ -685,9 +706,9 @@ async def test_diagnostics_and_replay_preserve_counters(
     (tmp_path / "report.json").write_text(
         json.dumps({"data": report}), encoding="utf-8"
     )
-    replay = MockedController(str(tmp_path))
-    await replay.retrieve_linked_stove_infos()
-    restored = await replay.get_counters_for_stove("device-1", "Living Room")
+    mocked = MockedController(str(tmp_path))
+    await mocked.retrieve_linked_stove_infos()
+    restored = await mocked.get_counters_for_stove("device-1", "Living Room")
 
     # 3. Known values retain original units; unqueried snapshots and unknown stoves stay empty.
     if snapshot == "unqueried":
@@ -700,22 +721,22 @@ async def test_diagnostics_and_replay_preserve_counters(
             statistics["last_successful_update"]
             == counters.data.last_updated.isoformat()
         )
-    assert await replay.get_counters_for_stove("missing", "unknown") == Counters({})
+    assert await mocked.get_counters_for_stove("missing", "unknown") == Counters({})
 
 
 @pytest.mark.parametrize(
     "saved", [None, [], {"values": []}, {"values": {"num_acc": "bad"}}]
 )
-async def test_replay_handles_old_reports_and_rejects_malformed_counters(saved):
-    """Replay older reports without invented statistics and expose invalid saved data clearly."""
+async def test_mocked_handles_old_reports_and_rejects_malformed_counters(saved):
+    """Read older diagnostics without inventing statistics and reject invalid saved data."""
     # 1. Describe an older or malformed saved statistics section for one stove.
-    replay = MockedController(None)
-    replay._mocked_stoves[("device-1", "Living Room")] = Mock(counters=saved)
+    mocked = MockedController(None)
+    mocked._mocked_stoves[("device-1", "Living Room")] = Mock(counters=saved)
 
     # 2. Old reports stay empty; malformed reports must fail rather than hide corrupt readings.
     if saved is None:
-        restored = await replay.get_counters_for_stove("device-1", "Living Room")
+        restored = await mocked.get_counters_for_stove("device-1", "Living Room")
         assert restored == Counters({})
     else:
         with pytest.raises((TypeError, ValueError)):
-            await replay.get_counters_for_stove("device-1", "Living Room")
+            await mocked.get_counters_for_stove("device-1", "Living Room")

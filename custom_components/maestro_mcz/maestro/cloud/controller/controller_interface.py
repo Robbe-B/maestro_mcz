@@ -14,7 +14,7 @@ from ..responses.stove_info import StoveInfo
 
 
 class MaestroControllerInterface(Protocol):
-    """Define the account/device operations shared by live and replay clients.
+    """Define the account/device operations shared by live and mocked clients.
 
     Implementations supply parsed responses and command dispatch; callers own
     stove caches, Home Assistant entity state and polling schedules.

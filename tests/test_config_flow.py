@@ -103,8 +103,8 @@ async def test_user_error_and_recovery(hass, controller, exception, error):
 
 
 async def test_mock_import_and_duplicate(hass):
-    """Allow a replay account once, so troubleshooting does not create duplicate devices."""
-    # 1. Supply the account details used for an offline replay.
+    """Allow a mocked account once, so troubleshooting does not create duplicate devices."""
+    # 1. Supply the account details used for mocked diagnostics.
     data = {
         "host": "MockedHost",
         "MOCKED_FOLDER": "/synthetic",
@@ -298,8 +298,8 @@ async def test_reauth_rejects_mismatched_account_identity(hass, entry, controlle
     ],
 )
 async def test_reauth_skips_saved_diagnostic_accounts(hass, source, extra_data):
-    """Do not ask for a cloud password when an account only replays saved reports."""
-    # 1. Register an imported or replay-backed account with dummy credentials.
+    """Do not ask for a cloud password when an account only reads saved reports."""
+    # 1. Register an imported or mocked account with dummy credentials.
     entry = MockConfigEntry(
         domain=DOMAIN,
         source=source,

@@ -1,0 +1,673 @@
+"""Explicit BLE sessions, bounded exchanges and cleanup without real hardware."""
+
+import asyncio
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from bleak import BleakError
+from bleak.backends.device import BLEDevice
+
+from custom_components.maestro_mcz.maestro.ble import ble_client as client_module
+from custom_components.maestro_mcz.maestro.ble.ble_client import (
+    MczBleClient,
+    MczBleConnectionError,
+    MczBleProtocolError,
+)
+
+READ_REQUEST = bytes.fromhex("010300000001")
+READ_REPLY = bytes.fromhex("010302abcd")
+WRITE_REQUEST = bytes.fromhex("010600001234")
+
+
+async def test_explicit_connection_uses_retry_connector_and_subscription(
+    ble_device, ble_gatt, ble_connector
+):
+    """Delegate connection recovery to the supported connector without scanning or automatic reconnects."""
+    # 1. The owner has already resolved a connectable device.
+    client = MczBleClient()
+    assert not client.is_connected
+    # 2. Open one explicitly requested session.
+    await client.connect(ble_device)
+    args = ble_connector.await_args
+    # 3. Bound connection attempts, use adequate timeouts and register session-scoped callbacks.
+    assert args.args == (client_module._OwnedBleakClient, ble_device, "MCZ")
+    assert args.kwargs["max_attempts"] == 3
+    assert args.kwargs["timeout"] >= 10
+    assert "ble_device_callback" not in args.kwargs
+    assert callable(args.kwargs["disconnected_callback"])
+    assert ble_gatt.start_notify.await_args.args[0] == client_module._CHAR_NOTIFY
+    assert client.is_connected
+    await client.disconnect()
+    assert not client.is_connected
+    ble_gatt.stop_notify.assert_awaited_once()
+    ble_gatt.disconnect.assert_awaited_once()
+
+
+@pytest.mark.parametrize("device", ["AA:BB:CC:DD:EE:FF", None])
+async def test_raw_address_cannot_trigger_implicit_discovery(ble_connector, device):
+    """Only HA-resolved devices are accepted; a raw address must never start a private scan."""
+    # 1. No discovery/adapters are owned by this protocol client.
+    client = MczBleClient()
+    # 2. Reject a raw address or absent device before calling the connector.
+    with pytest.raises(TypeError, match="resolved BLEDevice"):
+        await client.connect(device)
+    # 3. No connection or implicit scanning was attempted.
+    ble_connector.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [BleakError("failed"), RuntimeError("unexpected"), asyncio.CancelledError()],
+)
+async def test_partial_subscription_failure_releases_client(
+    ble_device, ble_gatt, ble_connector, error
+):
+    """Any incomplete subscription, including cancellation, must release its connection."""
+    # 1. Establishing GATT works, but notification setup cannot finish.
+    ble_gatt.start_notify.side_effect = error
+    client = MczBleClient()
+    # 2. The original failure is preserved for the caller.
+    with pytest.raises(type(error)):
+        await client.connect(ble_device)
+    # 3. Explicit cleanup ran and nothing claims a live exchange-ready session.
+    assert not client.is_connected
+    ble_gatt.disconnect.assert_awaited_once()
+
+
+async def test_cleanup_failure_does_not_mask_setup_error_or_allow_another_connection(
+    ble_device, ble_gatt, ble_connector, caplog
+):
+    """Preserve the original failure while keeping failed cleanup visible and blocking another session."""
+    # 1. Subscription fails and the first disconnect attempt also fails.
+    client = MczBleClient()
+    ble_gatt.start_notify.side_effect = RuntimeError("subscription failed")
+    ble_gatt.disconnect.side_effect = BleakError("cleanup failed")
+    # 2. Report the original error; a new connect must not hide an unreleased old client.
+    with pytest.raises(RuntimeError, match="subscription failed"):
+        await client.connect(ble_device)
+    with pytest.raises(MczBleConnectionError, match="previous"):
+        await client.connect(ble_device)
+    # 3. Cleanup can be retried explicitly, never by repeating an exchange.
+    assert "cleanup failed" in caplog.text
+    ble_gatt.disconnect.side_effect = None
+    await client.disconnect()
+    assert client._closing_client is None
+    assert not client.is_connected
+
+
+async def test_disconnect_during_subscription_is_not_success(
+    ble_device, ble_gatt, ble_connector
+):
+    """A lost connection during setup must not leave the client reporting that it is ready."""
+
+    # 1. The backend reports a disconnect while its subscription is being installed.
+    def disconnected(*args):
+        ble_connector.await_args.kwargs["disconnected_callback"](ble_gatt)
+
+    ble_gatt.start_notify.side_effect = disconnected
+    client = MczBleClient()
+    # 2. The connection attempt cannot report success.
+    with pytest.raises(MczBleConnectionError, match="notification setup"):
+        await client.connect(ble_device)
+    # 3. No ready session or automatic reconnect remains.
+    assert not client.is_connected
+    ble_connector.assert_awaited_once()
+    ble_gatt.disconnect.assert_awaited_once()
+
+
+@pytest.mark.parametrize("recover", [False, True])
+async def test_real_retry_connector_has_bounded_connection_retries(
+    ble_device, ble_gatt, monkeypatch, recover
+):
+    """Retain the real connector's retry behavior without allowing it to retry device commands."""
+    import bleak_retry_connector
+
+    # 1. Only the underlying GATT connect method fails transiently; use the real retry loop.
+    clients = []
+
+    def remember(client):
+        clients.append(client)
+
+    monkeypatch.setattr(
+        bleak_retry_connector, "get_connected_devices", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(
+        bleak_retry_connector,
+        "_has_valid_services_in_cache",
+        AsyncMock(return_value=False),
+    )
+    monkeypatch.setattr(bleak_retry_connector, "wait_for_disconnect", AsyncMock())
+    connect = AsyncMock(
+        side_effect=(
+            [TimeoutError(), BleakError("connect failed"), None]
+            if recover
+            else BleakError("connect failed")
+        )
+    )
+    disconnect = AsyncMock()
+    monkeypatch.setattr(client_module._OwnedBleakClient, "connect", connect)
+    monkeypatch.setattr(client_module._OwnedBleakClient, "disconnect", disconnect)
+    # 2. Exercise the supported dependency, not a local replacement for its retry policy.
+    if recover:
+        result = await client_module.establish_connection(
+            client_module._OwnedBleakClient,
+            ble_device,
+            "MCZ",
+            max_attempts=3,
+            timeout=20.0,
+            on_created=remember,
+        )
+        assert result is clients[0]
+        await result.disconnect()
+    else:
+        with pytest.raises(BleakError, match="Failed to connect"):
+            await client_module.establish_connection(
+                client_module._OwnedBleakClient,
+                ble_device,
+                "MCZ",
+                max_attempts=3,
+                timeout=20.0,
+                on_created=remember,
+            )
+    # 3. Exactly three bounded establishment attempts occurred, with no register exchange.
+    assert connect.await_count == 3
+    assert connect.await_args.kwargs["timeout"] >= 10
+
+
+async def test_connection_uses_new_gatt_client_and_newly_resolved_device_each_time(
+    ble_device, monkeypatch, ble_gatt
+):
+    """Each explicit reconnection must accept the owner's current adapter-specific device."""
+    # 1. Substitute GATT itself, but keep the tracked-client factory and actual connector.
+    import bleak_retry_connector
+
+    created = []
+    devices = []
+
+    async def connected(client, **kwargs):
+        client._test_connected = True
+        created.append(client)
+
+    async def disconnected(client):
+        client._test_connected = False
+
+    original_init = client_module._OwnedBleakClient.__init__
+
+    def initialize(client, device, **kwargs):
+        devices.append(device)
+        original_init(client, device, **kwargs)
+
+    monkeypatch.setattr(
+        bleak_retry_connector, "get_connected_devices", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(client_module._OwnedBleakClient, "__init__", initialize)
+    monkeypatch.setattr(client_module._OwnedBleakClient, "connect", connected)
+    monkeypatch.setattr(client_module._OwnedBleakClient, "disconnect", disconnected)
+    monkeypatch.setattr(
+        client_module._OwnedBleakClient,
+        "is_connected",
+        property(lambda client: client._test_connected),
+    )
+    monkeypatch.setattr(client_module._OwnedBleakClient, "start_notify", AsyncMock())
+    monkeypatch.setattr(client_module._OwnedBleakClient, "stop_notify", AsyncMock())
+    monkeypatch.setattr(
+        bleak_retry_connector,
+        "_has_valid_services_in_cache",
+        AsyncMock(return_value=False),
+    )
+    client = MczBleClient()
+    # 2. Connect, disconnect, then use a fresh device resolved through a different adapter.
+    await client.connect(ble_device)
+    with pytest.raises(MczBleConnectionError):
+        await client.connect(ble_device)
+    await client.disconnect()
+    replacement = BLEDevice(
+        ble_device.address,
+        None,
+        {"source": "other-proxy", "path": "/org/bluez/hci1/dev_AA_BB_CC_DD_EE_FF"},
+    )
+    await client.connect(replacement)
+    await client.disconnect()
+    # 3. Both connections used fresh Bleak clients; no stale device object was cached.
+    assert len(created) == 2
+    assert created[0] is not created[1]
+    assert devices == [ble_device, replacement]
+
+
+@pytest.mark.parametrize("stage", ["connect", "subscribe"])
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_hung_setup_is_bounded_and_cancelled_setup_is_cleaned_up(
+    ble_device, ble_gatt, monkeypatch, stage, cancel
+):
+    """Timeouts and cancellation release even a client created before the connector returned."""
+    # 1. Retain the created client, then block either establishment or subscription.
+    started = asyncio.Event()
+
+    async def hang(*args, **kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    async def establish(*args, **kwargs):
+        kwargs["on_created"](ble_gatt)
+        if stage == "connect":
+            await hang()
+        return ble_gatt
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client_module, "_CONNECT_TIMEOUT", 0.02 if not cancel else 60)
+    monkeypatch.setattr(client_module, "_SUBSCRIBE_TIMEOUT", 0.01 if not cancel else 10)
+    if stage == "subscribe":
+        ble_gatt.start_notify.side_effect = hang
+    client = MczBleClient()
+    # 2. Stop a hung operation by deadline or caller cancellation.
+    task = asyncio.create_task(client.connect(ble_device))
+    await started.wait()
+    if cancel:
+        task.cancel()
+    with pytest.raises(asyncio.CancelledError if cancel else TimeoutError):
+        await task
+    # 3. The known partial client was still disconnected, not abandoned inside the connector.
+    assert not client.is_connected
+    assert client._connect_task is None
+    assert client._cleanup_task is None
+    ble_gatt.disconnect.assert_awaited_once()
+
+
+async def test_explicit_stop_cancels_connection_in_progress(
+    ble_device, ble_gatt, ble_connector
+):
+    """Unload-compatible stop must not wait for a long connection attempt or leave a client behind."""
+    # 1. GATT connected but notification setup is still pending.
+    started = asyncio.Event()
+
+    async def subscribe(*args):
+        started.set()
+        await asyncio.Event().wait()
+
+    ble_gatt.start_notify.side_effect = subscribe
+    client = MczBleClient()
+    opening = asyncio.create_task(client.connect(ble_device))
+    await started.wait()
+    # 2. Explicitly stop before setup is ready.
+    await client.disconnect()
+    with pytest.raises(asyncio.CancelledError):
+        await opening
+    # 3. Cleanup completed once and no automatic attempt was scheduled.
+    assert not client.is_connected
+    ble_gatt.disconnect.assert_awaited_once()
+    ble_connector.assert_awaited_once()
+
+
+async def test_intentional_disconnect_ignores_backend_callback_and_is_idempotent(
+    ble_device, ble_gatt, ble_connector
+):
+    """Intentional shutdown cannot be mistaken for a request to reconnect."""
+    # 1. A callback records unexpected disconnects only.
+    callback = Mock()
+    client = MczBleClient(callback)
+    await client.connect(ble_device)
+    ble_gatt.disconnect.side_effect = lambda: ble_connector.await_args.kwargs[
+        "disconnected_callback"
+    ](ble_gatt)
+    # 2. Stop twice, including a backend callback during the first disconnect.
+    await client.disconnect()
+    await client.disconnect()
+    # 3. No owner callback or duplicate GATT shutdown happened.
+    callback.assert_not_called()
+    ble_gatt.disconnect.assert_awaited_once()
+
+
+async def test_unexpected_disconnect_notifies_once_and_ignores_stale_sessions(
+    ble_device, ble_gatt, ble_connector
+):
+    """Old backend callbacks cannot disconnect a newer session, even with the same backend object."""
+    # 1. The owner is notified once when the first physical session is lost.
+    owner = Mock()
+    client = MczBleClient(owner)
+    await client.connect(ble_device)
+    old_callback = ble_connector.await_args.kwargs["disconnected_callback"]
+    old_callback(Mock())
+    assert client.is_connected
+    old_callback(ble_gatt)
+    old_callback(ble_gatt)
+    owner.assert_called_once_with(client)
+    assert not client.is_connected
+    # 2. Explicitly open another session, then deliver that old callback again.
+    await client.connect(ble_device)
+    old_callback(ble_gatt)
+    # 3. The current session survives and no reconnection was triggered implicitly.
+    assert client.is_connected
+    owner.assert_called_once()
+    assert ble_connector.await_count == 2
+    await client.disconnect()
+
+
+@pytest.mark.parametrize("intentional", [False, True])
+async def test_disconnect_wakes_pending_request_immediately(
+    connected_ble_client, ble_gatt, ble_connector, intentional
+):
+    """A waiting operation must fail on disconnect instead of waiting for its reply timeout."""
+    # 1. A request has been submitted and is waiting for its response.
+    client = connected_ble_client
+    sent = asyncio.Event()
+    ble_gatt.write_gatt_char.side_effect = lambda *args, **kwargs: sent.set()
+    task = asyncio.create_task(client._request(READ_REQUEST))
+    await sent.wait()
+    # 2. Lose the session deliberately or through the backend.
+    if intentional:
+        await client.disconnect()
+    else:
+        ble_connector.await_args.kwargs["disconnected_callback"](ble_gatt)
+    with pytest.raises(MczBleConnectionError, match="disconnected during request"):
+        await task
+    # 3. No pending slot or connection survives the lost session.
+    assert client._pending is None
+    assert not client.is_connected
+    ble_gatt.write_gatt_char.assert_awaited_once()
+
+
+async def test_backend_disconnect_interrupts_a_hung_gatt_submission(
+    connected_ble_client, ble_gatt, ble_connector
+):
+    """A disconnected backend must release the request even when its GATT write never returns."""
+    # 1. GATT is blocked inside write submission, before the normal response wait.
+    client = connected_ble_client
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def hang(*args, **kwargs):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    ble_gatt.write_gatt_char.side_effect = hang
+    request = asyncio.create_task(client.write_register(0, 1))
+    await started.wait()
+    # 2. Lose the physical session; no request timeout needs to elapse.
+    ble_connector.await_args.kwargs["disconnected_callback"](ble_gatt)
+    with pytest.raises(MczBleConnectionError, match="disconnected during request"):
+        await asyncio.wait_for(request, timeout=1)
+    # 3. The hung submission was cancelled and drained, not left as a background task.
+    assert cancelled.is_set()
+    assert client._pending is None
+    assert not client.is_connected
+
+
+async def test_cancelled_queued_request_does_not_abort_active_request(
+    connected_ble_client, ble_gatt
+):
+    """Cancelling a caller that has not sent anything must not invalidate another caller's exchange."""
+    # 1. The first request owns the response slot; a second request waits for the lock.
+    client = connected_ble_client
+    sent = asyncio.Event()
+    ble_gatt.write_gatt_char.side_effect = lambda *args, **kwargs: sent.set()
+    first = asyncio.create_task(client.read_registers(0, 1))
+    await sent.wait()
+    second = asyncio.create_task(client.write_register(0, 1))
+    await asyncio.sleep(0)
+    # 2. Cancel only the queued caller, then answer the first request.
+    second.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await second
+    callback = ble_gatt.start_notify.await_args.args[1]
+    callback(None, bytearray(client._build_frame(READ_REPLY)))
+    # 3. The unsent command did not disconnect the active session or send a write.
+    assert await first == [0xABCD]
+    assert client.is_connected
+    ble_gatt.write_gatt_char.assert_awaited_once()
+
+
+async def test_request_without_an_explicit_connection_is_rejected():
+    """A register operation must not implicitly connect, discover or return dummy values."""
+    # 1. Merely constructing the client does not allocate Bluetooth resources.
+    client = MczBleClient()
+    # 2. Requests without an explicit connection fail with a typed connection error.
+    with pytest.raises(MczBleConnectionError, match="disconnected"):
+        await client.read_registers(0, 1)
+    # 3. Stopping an unused client is safe and leaves no pending work.
+    await client.disconnect()
+    assert not client.is_connected
+    assert client._pending is None
+
+
+@pytest.mark.parametrize("write", [False, True])
+@pytest.mark.parametrize("cancel", [False, True])
+@pytest.mark.parametrize("hang_in_gatt", [False, True])
+async def test_ambiguous_exchange_discards_session_and_late_notifications(
+    connected_ble_client,
+    ble_device,
+    ble_gatt,
+    ble_connector,
+    ble_reply,
+    write,
+    cancel,
+    hang_in_gatt,
+):
+    """A timeout/cancelled write or read requires a fresh session; late old replies cannot complete it."""
+    # 1. Submit once, optionally hang in GATT itself, and retain the old subscription callback.
+    client = connected_ble_client
+    old_callback = ble_gatt.start_notify.await_args.args[1]
+    sent = asyncio.Event()
+
+    async def waiting(*args, **kwargs):
+        old_callback(None, bytearray(b"##\x02\x01partial"))
+        sent.set()
+        if hang_in_gatt:
+            await asyncio.Event().wait()
+
+    ble_gatt.write_gatt_char.side_effect = waiting
+    pdu = WRITE_REQUEST if write else READ_REQUEST
+    first = asyncio.create_task(client._request(pdu, timeout=0.01 if not cancel else 8))
+    await sent.wait()
+    if cancel:
+        first.cancel()
+    with pytest.raises(asyncio.CancelledError if cancel else TimeoutError):
+        await first
+    assert not client.is_connected
+    assert client._pending is None
+    assert client._fragments == []
+    assert ble_gatt.write_gatt_char.await_count == 1
+    with pytest.raises(MczBleConnectionError):
+        await client.read_registers(0, 1)
+
+    # 2. Only explicit reconnection allows another request, using a new notification session.
+    await client.connect(ble_device)
+    current_callback = ble_gatt.start_notify.await_args.args[1]
+    sent.clear()
+    ble_gatt.write_gatt_char.side_effect = lambda *args, **kwargs: sent.set()
+    second = asyncio.create_task(client.read_registers(0, 1))
+    await sent.wait()
+    old_callback(None, bytearray(client._build_frame(READ_REPLY)))
+    assert not second.done()
+    assert client._pending is not None
+    assert not client._pending.done()
+    current_callback(None, bytearray(client._build_frame(READ_REPLY)))
+    # 3. The fresh response alone completes the request, with no automatic resubmission.
+    assert await second == [0xABCD]
+    assert ble_gatt.write_gatt_char.await_count == 2
+    assert ble_connector.await_count == 2
+
+
+async def test_queued_requests_cannot_cross_a_reconnection(
+    connected_ble_client, ble_device, ble_gatt, ble_reply
+):
+    """Calls queued under an old session cannot silently run against a new connection."""
+    # 1. Hold the request lock, then queue an exchange in the old session.
+    client = connected_ble_client
+    await client._request_lock.acquire()
+    queued = asyncio.create_task(client.read_registers(0, 1))
+    await asyncio.sleep(0)
+    # 2. Explicit stop detaches the old session; reconnection must wait for old work.
+    await client.disconnect()
+    with pytest.raises(MczBleConnectionError):
+        await client.connect(ble_device)
+    client._request_lock.release()
+    with pytest.raises(MczBleConnectionError):
+        await queued
+    # 3. A separately submitted operation can use a fresh session afterward.
+    await client.connect(ble_device)
+    ble_reply(client, READ_REPLY)
+    assert await client.read_registers(0, 1) == [0xABCD]
+    ble_gatt.write_gatt_char.assert_awaited_once()
+
+
+async def test_requests_are_serialized_without_repeating_writes(
+    connected_ble_client, ble_gatt
+):
+    """The single notification response slot must never serve two simultaneous commands."""
+    # 1. Two write requests are submitted before the first one has a response.
+    client = connected_ble_client
+    sent = asyncio.Event()
+    ble_gatt.write_gatt_char.side_effect = lambda *args, **kwargs: sent.set()
+    first = asyncio.create_task(client.write_register(0, 0x1234))
+    await sent.wait()
+    second = asyncio.create_task(client.write_register(0, 0x5678))
+    await asyncio.sleep(0)
+    assert ble_gatt.write_gatt_char.await_count == 1
+    notify = ble_gatt.start_notify.await_args.args[1]
+    # 2. Answer the first request before permitting the second GATT write.
+    sent.clear()
+    notify(None, bytearray(client._build_frame(WRITE_REQUEST)))
+    await first
+    await sent.wait()
+    notify(None, bytearray(client._build_frame(bytes.fromhex("010600005678"))))
+    await second
+    # 3. There were exactly two serialized writes, with no retries.
+    assert ble_gatt.write_gatt_char.await_count == 2
+
+
+@pytest.mark.parametrize("limit", [20, 31, 32])
+async def test_negotiated_write_limit_never_causes_invented_outbound_fragmentation(
+    connected_ble_client, ble_gatt, ble_reply, limit
+):
+    """A minimum-size adapter cannot send a complete MCZ envelope; fail honestly rather than split it."""
+    # 1. A read request produces one 32-byte encrypted MCZ frame.
+    client = connected_ble_client
+    ble_gatt.services.get_characteristic.return_value.max_write_without_response_size = limit
+    ble_reply(client, READ_REPLY)
+    # 2. Reject insufficient GATT capacity before any write, or send one intact frame.
+    if limit < 32:
+        with pytest.raises(MczBleProtocolError, match="Outbound fragmentation"):
+            await client.read_registers(0, 1)
+        ble_gatt.write_gatt_char.assert_not_awaited()
+        assert not client.is_connected
+    else:
+        assert await client.read_registers(0, 1) == [0xABCD]
+        ble_gatt.write_gatt_char.assert_awaited_once()
+        assert len(ble_gatt.write_gatt_char.await_args.args[1]) == 32
+    # 3. No frame has been broken into unverified chunks or retried.
+
+
+async def test_missing_write_characteristic_is_explicit(connected_ble_client, ble_gatt):
+    """A wrong or incomplete GATT service cannot turn into a successful register operation."""
+    # 1. The connected service list contains no MCZ write characteristic.
+    ble_gatt.services.get_characteristic.return_value = None
+    # 2. Attempt a low-level write.
+    with pytest.raises(MczBleProtocolError, match="characteristic is missing"):
+        await connected_ble_client.write_register(0, 1)
+    # 3. Nothing was sent and the unusable session was closed.
+    ble_gatt.write_gatt_char.assert_not_awaited()
+    assert not connected_ble_client.is_connected
+
+
+@pytest.mark.parametrize("failure", ["write", "disconnect-and-write"])
+async def test_gatt_failure_never_repeats_a_possibly_executed_write(
+    connected_ble_client, ble_gatt, ble_connector, failure
+):
+    """A backend error may occur after execution; fail once without retrying or leaking a future."""
+    # 1. GATT raises, possibly just after its disconnect callback failed the response slot.
+    client = connected_ble_client
+
+    def failed(*args, **kwargs):
+        if failure == "disconnect-and-write":
+            ble_connector.await_args.kwargs["disconnected_callback"](ble_gatt)
+        raise BleakError("write failed")
+
+    ble_gatt.write_gatt_char.side_effect = failed
+    # 2. A write failure must remain visible to the caller.
+    with pytest.raises(BleakError, match="write failed"):
+        await client.write_register(0, 1)
+    # 3. No pending exception, connection or retry remains.
+    assert client._pending is None
+    assert not client.is_connected
+    ble_gatt.write_gatt_char.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [BleakError("unsubscribe failed"), RuntimeError("unexpected unsubscribe error")],
+)
+async def test_unsubscribe_failure_still_disconnects(
+    connected_ble_client, ble_gatt, error
+):
+    """Even an unexpected subscription-cleanup failure must not skip physical disconnect."""
+    # 1. The subscription cannot be stopped normally.
+    ble_gatt.stop_notify.side_effect = error
+    # 2. Explicit shutdown still executes physical disconnect in its finally path.
+    if isinstance(error, BleakError):
+        await connected_ble_client.disconnect()
+    else:
+        with pytest.raises(RuntimeError, match="unsubscribe"):
+            await connected_ble_client.disconnect()
+    # 3. Nothing reports a ready session; retrying cleanup remains possible when required.
+    assert not connected_ble_client.is_connected
+    ble_gatt.disconnect.assert_awaited_once()
+    ble_gatt.stop_notify.side_effect = None
+
+
+async def test_cancelled_disconnect_finishes_bounded_cleanup(
+    connected_ble_client, ble_gatt
+):
+    """Caller cancellation must not abandon an already-started physical disconnect."""
+    # 1. Hold physical disconnect long enough for the shutdown caller to be cancelled.
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def disconnect():
+        started.set()
+        await release.wait()
+
+    ble_gatt.disconnect.side_effect = disconnect
+    # 2. Cancel the outer caller, then allow its shielded cleanup to finish.
+    stopping = asyncio.create_task(connected_ble_client.disconnect())
+    await started.wait()
+    stopping.cancel()
+    await asyncio.sleep(0)
+    assert not stopping.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await stopping
+    # 3. Cancellation propagated only after the actual backend was closed.
+    assert connected_ble_client._cleanup_task is None
+    assert connected_ble_client._closing_client is None
+    assert not connected_ble_client.is_connected
+
+
+@pytest.mark.parametrize("stage", ["unsubscribe", "disconnect"])
+async def test_hung_shutdown_is_bounded_and_can_be_retried(
+    connected_ble_client, ble_gatt, monkeypatch, stage
+):
+    """Explicit stop must finish or fail on a deadline, not hang indefinitely during unload."""
+
+    # 1. One backend cleanup operation hangs.
+    async def hang(*args):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(client_module, "_DISCONNECT_TIMEOUT", 0.01)
+    method = ble_gatt.stop_notify if stage == "unsubscribe" else ble_gatt.disconnect
+    method.side_effect = hang
+    # 2. An unsubscribe timeout proceeds to disconnect; a disconnect timeout is explicit.
+    if stage == "unsubscribe":
+        await connected_ble_client.disconnect()
+        assert connected_ble_client._closing_client is None
+    else:
+        with pytest.raises(TimeoutError):
+            await connected_ble_client.disconnect()
+        assert connected_ble_client._closing_client is ble_gatt
+        method.side_effect = None
+        await connected_ble_client.disconnect()
+    # 3. Neither case leaves the protocol session available or starts automatic reconnection.
+    assert not connected_ble_client.is_connected
+    assert connected_ble_client._cleanup_task is None

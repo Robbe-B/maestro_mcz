@@ -5,7 +5,7 @@ import json
 import logging
 from collections import Counter
 from copy import copy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timezone
 from pathlib import Path
 from string import Formatter
@@ -34,10 +34,20 @@ from custom_components.maestro_mcz.button import (
 )
 from custom_components.maestro_mcz.climate import MczClimateEntity
 from custom_components.maestro_mcz.entity import prevent_duplicate_unique_ids
-from custom_components.maestro_mcz.fan import (
-    MczFanEntity,
-    get_supported_fan_configurations,
+from custom_components.maestro_mcz.entity_description import StoveEntityDescription
+from custom_components.maestro_mcz.entity_descriptions import ENTITY_DESCRIPTIONS
+from custom_components.maestro_mcz.entity_setup import (
+    action_features,
+    get_entity_description,
 )
+from custom_components.maestro_mcz.maestro.cloud import (
+    binding_types,
+    feature_bindings,
+)
+from custom_components.maestro_mcz.maestro.cloud.actions import CloudAction
+from custom_components.maestro_mcz.maestro.cloud.binding_types import ControlValueType
+from custom_components.maestro_mcz.maestro.cloud.climate import CloudClimateFeature
+from custom_components.maestro_mcz.maestro.cloud.clock import CloudClock
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
@@ -47,6 +57,7 @@ from custom_components.maestro_mcz.maestro.cloud.model_value_reader import (
     normalize_sensor_value,
     read_response_value,
 )
+from custom_components.maestro_mcz.maestro.cloud.readings import CloudReading
 from custom_components.maestro_mcz.maestro.cloud.responses.model import (
     Configuration,
     ModelConfiguration,
@@ -54,9 +65,20 @@ from custom_components.maestro_mcz.maestro.cloud.responses.model import (
 )
 from custom_components.maestro_mcz.maestro.cloud.responses.state import State
 from custom_components.maestro_mcz.maestro.cloud.responses.status import Status
-from custom_components.maestro_mcz.maestro.models import model_definitions, models_types
-from custom_components.maestro_mcz.maestro.types.enums import SensorTypeEnum
+from custom_components.maestro_mcz.maestro.features.definitions import FEATURES
+from custom_components.maestro_mcz.maestro.features.errors import FeatureUnavailable
 from custom_components.maestro_mcz.sensor import MczSensorEntity
+
+CLIMATE_PRESENTATION = StoveEntityDescription(
+    identity_suffix="climate", name=None, translation_key="main_climate"
+)
+
+
+def matched_fan_control(stove, group="Manuale", name="set_vent_v1"):
+    """Find advertised fan metadata without reaching through an HA entity."""
+    configuration = stove.find_control(group, name)
+    assert configuration is not None
+    return configuration.configuration
 
 
 @pytest.mark.parametrize("uppercase", [False, True])
@@ -75,7 +97,7 @@ async def test_both_advertised_button_bindings_preserve_ids_and_commands(
                 "Configurations": [
                     configuration(
                         name,
-                        SensorTypeEnum.BOOLEAN.value,
+                        ControlValueType.BOOLEAN.value,
                         SensorName=name.upper() if uppercase else name,
                     )
                     for name in ["m1_com_reset_allarm", "com_reset_allarm"]
@@ -83,7 +105,7 @@ async def test_both_advertised_button_bindings_preserve_ids_and_commands(
             }
         )
     ]
-    assert stove.model_generation is models_types.MczStoveModelGeneration.M2_PLUS
+    assert stove.model_generation is binding_types.StoveGeneration.M2_PLUS
 
     # 2. Discover buttons from the one shared definition, then press each one.
     module = importlib.import_module("custom_components.maestro_mcz.button")
@@ -134,24 +156,19 @@ async def test_shared_climate_definition_uses_matched_command_names(
 ):
     """Use each stove's display names without rewriting settings shared with other stoves."""
     # 1. Both generations share names unless the older control explicitly overrides them.
-    power = stove.get_first_supported_sensor_configuration(
-        model_definitions.supported_power_settings
-    )
-    definition = models_types.ClimateFunctionModeMczConfigItem(
-        "Mode",
-        "mod_lav_att",
-        None,
-        "set_mod",
-        True,
+    power = stove.match_first_supported(feature_bindings.supported_power_settings)
+    definition = binding_types.CloudClimateModeBinding(
+        sensor_get_name="mod_lav_att",
+        sensor_set_config_name="set_mod",
         api_mappings_key_rename={"dynamic": "auto"},
         sensor_set_name_m1="older",
         sensor_set_name_m2="newer",
         api_mappings_key_rename_m1=older_names,
+        feature=FEATURES["operating_mode"],
+        binding_id=feature_bindings.supported_climate_modes[0].binding_id,
     )
     original_definition = asdict(definition)
-    monkeypatch.setattr(
-        model_definitions, "supported_climate_function_modes", [definition]
-    )
+    monkeypatch.setattr(feature_bindings, "supported_climate_modes", [definition])
     stove.Model.model_configurations = [
         ModelConfiguration(
             {
@@ -172,7 +189,10 @@ async def test_shared_climate_definition_uses_matched_command_names(
     stove.Status.mod_lav_att = "dynamic"
 
     # 2. Create the heating control and select the mode shown to this stove's user.
-    climate = MczClimateEntity(coordinator, stove.UniqueCode, *power)
+    feature = CloudClimateFeature(stove, *power)
+    climate = MczClimateEntity(
+        coordinator, stove.UniqueCode, feature, CLIMATE_PRESENTATION
+    )
     await climate.async_set_preset_mode(expected)
     command = last_sent_command(controller)
 
@@ -200,16 +220,16 @@ async def entities(hass, entry, coordinator):
 @pytest.mark.parametrize(
     "platform,factory",
     [
-        ("binary_sensor", "_getStoveBinarySensorEntities"),
-        ("button", "_getStoveButtonEntities"),
-        ("climate", "_getStoveClimateEntities"),
-        ("datetime", "_getStoveDateTimeEntities"),
-        ("fan", "_getStoveFanEntities"),
-        ("number", "_getStoveNumberEntities"),
-        ("select", "_getStoveSelectEntities"),
-        ("sensor", "_getStoveSensorEntities"),
-        ("switch", "_getStoveSwitchEntities"),
-        ("water_heater", "_getStoveWaterHeaterEntities"),
+        ("binary_sensor", "_create_stove_entities"),
+        ("button", "_create_stove_entities"),
+        ("climate", "_create_stove_entities"),
+        ("datetime", "_create_stove_entities"),
+        ("fan", "_create_stove_entities"),
+        ("number", "_create_stove_entities"),
+        ("select", "_create_stove_entities"),
+        ("sensor", "_create_stove_entities"),
+        ("switch", "_create_stove_entities"),
+        ("water_heater", "_create_stove_entities"),
     ],
 )
 async def test_each_platform_keeps_the_first_entity_for_a_unique_id(
@@ -297,13 +317,19 @@ async def test_later_sensor_discovery_cannot_duplicate_an_existing_reading(
     diagnostic = copy(
         next(
             definition
-            for definition in model_definitions.supported_sensors
+            for definition in feature_bindings.supported_sensor_readings
             if definition.sensor_get_name == "temp_amb_install"
         )
     )
-    diagnostic.user_friendly_name = "Late diagnostic"
+    original_description = get_entity_description(diagnostic)
+    diagnostic.binding_id = "late-diagnostic"
+    monkeypatch.setitem(
+        ENTITY_DESCRIPTIONS,
+        diagnostic.binding_id,
+        replace(original_description, name="Late diagnostic"),
+    )
     monkeypatch.setattr(
-        model_definitions, "supported_system_info_sensors", [diagnostic]
+        feature_bindings, "supported_device_info_readings", [diagnostic]
     )
     module = importlib.import_module("custom_components.maestro_mcz.sensor")
     added = Mock()
@@ -339,6 +365,39 @@ def entity(entities, platform, cls=None):
         if cls is None or isinstance(candidate, cls):
             return candidate
     raise AssertionError(f"No matching entity found on the {platform} platform")
+
+
+async def test_resolved_features_work_without_entity_command_dispatch(
+    entities, coordinator, stove, controller
+):
+    """Expose stable feature operations so another transport need not reproduce HA or Cloud lookups."""
+    # 1. Normal discovery has registered the physical stove's semantic operations.
+    shared_stove = coordinator.stoves[stove.UniqueCode]
+    feature_groups = (
+        shared_stove.readings,
+        shared_stove.binary_readings,
+        shared_stove.numeric_settings,
+        shared_stove.boolean_settings,
+        shared_stove.choice_settings,
+        shared_stove.clocks,
+    )
+    for features in feature_groups:
+        assert features
+        for key, feature in features.items():
+            assert feature.definition.key == key
+
+    # 2. Read and change a setting directly, without calling an HA entity.
+    stove.Status.rit_usc_standby = 7
+    delay = shared_stove.numeric_settings["ignition_delay"]
+    assert delay.value == 7
+    await delay.set_value(8.9)
+
+    # 3. Only Cloud encoding is applied; HA refresh scheduling remains outside it.
+    command = last_sent_command(controller)
+    assert command.SensorId == "id-rit_usc_standby"
+    assert command.Value == 8
+    assert type(command.Value) is int
+    coordinator.update_data_after_set.assert_not_awaited()
 
 
 def last_sent_command(controller):
@@ -414,8 +473,8 @@ def m1_mode_stove(stove, configuration):
 
 @pytest.fixture(
     params=[
-        models_types.MczStoveModelGeneration.M1,
-        models_types.MczStoveModelGeneration.M2_PLUS,
+        binding_types.StoveGeneration.M1,
+        binding_types.StoveGeneration.M2_PLUS,
     ],
     ids=["older", "newer"],
 )
@@ -426,7 +485,7 @@ def hydro_stove(stove, configuration, request):
     Auto and Silent. Distinct command IDs reveal which group receives changes.
     """
     fan_sensor_name = "set_vent_v1"
-    if request.param is models_types.MczStoveModelGeneration.M1:
+    if request.param is binding_types.StoveGeneration.M1:
         fan_sensor_name = "m1_set_vent_v1"
     stove.Model.model_name = "Synthetic Hydro Stove - 1 Fan"
     stove.State.mode = None
@@ -541,33 +600,33 @@ def test_all_platforms_discover_supported_entities_and_keep_legacy_ids(entities)
         ),
         (
             "number",
-            "supported_numbers",
+            "supported_numeric_settings",
             "rit_usc_standby",
             [("async_set_native_value", {"value": 20})],
         ),
         (
             "select",
-            "supported_pots",
+            "supported_power_levels",
             "set_pot_man",
             [("async_select_option", {"option": "2"})],
         ),
         (
             "select",
-            "supported_selectors",
+            "supported_choice_settings",
             "toni_buzz",
             [("async_select_option", {"option": "2"})],
         ),
         (
             "switch",
-            "supported_switches",
+            "supported_boolean_settings",
             "att_eco",
             [("async_turn_on", {}), ("async_turn_off", {})],
         ),
-        ("button", "supported_buttons", None, [("async_press", {})]),
-        ("button", "supported_time_sync_buttons", "giorno", [("async_press", {})]),
+        ("button", "supported_actions", None, [("async_press", {})]),
+        ("button", "supported_clock_sync", "giorno", [("async_press", {})]),
         (
             "datetime",
-            "supported_date_times",
+            "supported_clocks",
             "giorno",
             [
                 (
@@ -576,9 +635,9 @@ def test_all_platforms_discover_supported_entities_and_keep_legacy_ids(entities)
                 )
             ],
         ),
-        ("binary_sensor", "supported_binary_sensors", "is_in_error", []),
-        ("sensor", "supported_sensors", "temp_amb_install", []),
-        ("sensor", "supported_system_info_sensors", "sm_vs_app", []),
+        ("binary_sensor", "supported_binary_readings", "is_in_error", []),
+        ("sensor", "supported_sensor_readings", "temp_amb_install", []),
+        ("sensor", "supported_device_info_readings", "sm_vs_app", []),
     ],
 )
 async def test_catalogue_support_is_consistent_across_platforms(
@@ -599,18 +658,18 @@ async def test_catalogue_support_is_consistent_across_platforms(
     definition = copy(
         next(
             item
-            for item in getattr(model_definitions, catalogue)
+            for item in getattr(feature_bindings, catalogue)
             if item.sensor_get_name == sensor_name
         )
     )
     has_rule = support_kind != "none"
     if support_kind == "single":
-        definition.installation_rule = model_definitions.HEATING_WATER_INSTALLATIONS[
-            models_types.MczStoveModelGeneration.M2_PLUS
+        definition.installation_rule = feature_bindings.HEATING_WATER_INSTALLATIONS[
+            binding_types.StoveGeneration.M2_PLUS
         ]
     elif support_kind == "by-generation":
-        definition.installation_rule = model_definitions.HEATING_WATER_INSTALLATIONS
-    monkeypatch.setattr(model_definitions, catalogue, [definition])
+        definition.installation_rule = feature_bindings.HEATING_WATER_INSTALLATIONS
+    monkeypatch.setattr(feature_bindings, catalogue, [definition])
     stove.Model.model_name = "Synthetic Hydro Stove"
     if platform == "fan":
         manual_group = next(
@@ -622,7 +681,9 @@ async def test_catalogue_support_is_consistent_across_platforms(
     module = importlib.import_module(f"custom_components.maestro_mcz.{platform}")
     added = Mock()
     expected_translation_key = (
-        "main_climate" if platform == "climate" else definition.translation_key
+        "main_climate"
+        if platform == "climate"
+        else get_entity_description(definition).translation_key
     )
 
     # 2. Unsupported definitions stay absent; unrestricted ones still appear.
@@ -681,8 +742,8 @@ async def test_catalogue_support_is_consistent_across_platforms(
 @pytest.mark.parametrize(
     "catalogue,feature",
     [
-        ("supported_thermostats", ClimateEntityFeature.TARGET_TEMPERATURE),
-        ("supported_climate_function_modes", ClimateEntityFeature.PRESET_MODE),
+        ("supported_room_thermostats", ClimateEntityFeature.TARGET_TEMPERATURE),
+        ("supported_climate_modes", ClimateEntityFeature.PRESET_MODE),
     ],
 )
 async def test_climate_optional_controls_follow_their_own_support(
@@ -690,9 +751,9 @@ async def test_climate_optional_controls_follow_their_own_support(
 ):
     """Omit unsupported climate capabilities without hiding unrestricted stove power."""
     # 1. Restrict only one optional control, leaving the shared power control unchanged.
-    definition = copy(getattr(model_definitions, catalogue)[0])
-    definition.installation_rule = model_definitions.HEATING_WATER_INSTALLATIONS
-    monkeypatch.setattr(model_definitions, catalogue, [definition])
+    definition = copy(getattr(feature_bindings, catalogue)[0])
+    definition.installation_rule = feature_bindings.HEATING_WATER_INSTALLATIONS
+    monkeypatch.setattr(feature_bindings, catalogue, [definition])
     stove.Model.model_name = "Synthetic Hydro Stove"
     stove.State.conf_imp = 255
     module = importlib.import_module("custom_components.maestro_mcz.climate")
@@ -719,10 +780,10 @@ async def test_fixed_fan_follows_shared_installation_support(
 ):
     """Keep directly addressed fans as safe as fans whose commands depend on mode."""
     # 1. Bind a fan directly to an advertised command and a supported configuration.
-    definition = copy(model_definitions.supported_fans[0])
+    definition = copy(feature_bindings.supported_fans[0])
     definition.sensor_set_config_name = "Manuale"
-    definition.installation_rule = model_definitions.HEATING_WATER_INSTALLATIONS
-    monkeypatch.setattr(model_definitions, "supported_fans", [definition])
+    definition.installation_rule = feature_bindings.HEATING_WATER_INSTALLATIONS
+    monkeypatch.setattr(feature_bindings, "supported_fans", [definition])
     stove.Model.model_name = "Synthetic Hydro Stove"
     stove.State.conf_imp = 1
     module = importlib.import_module("custom_components.maestro_mcz.fan")
@@ -730,7 +791,14 @@ async def test_fixed_fan_follows_shared_installation_support(
     await module.async_setup_entry(hass, entry, added)
     control = added.call_args.args[0][0]
     assert control.available
-    assert control._fixed_fan_configuration is not None
+    stove.Status.mod_lav_att = "unknown"
+    control._handle_coordinator_update_internal()
+    assert control.speed_count == 5
+    await control.async_set_percentage(40)
+    activation = controller.activate_program_with_commands_for_stove.await_args
+    assert activation.args[2] == "config-Manuale"
+    assert last_sent_command(controller).Value == 2
+    controller.activate_program_with_commands_for_stove.reset_mock()
 
     # 2. A changed installation immediately invalidates the previously matched command.
     stove.State.conf_imp = 255
@@ -747,24 +815,25 @@ def test_shared_support_requires_a_declared_generation(hydro_hysteresis_stove):
     # 1. Declare support only for the other generation, despite valid installation data.
     stove = hydro_hysteresis_stove
     other_generation = (
-        models_types.MczStoveModelGeneration.M2_PLUS
-        if stove.model_generation is models_types.MczStoveModelGeneration.M1
-        else models_types.MczStoveModelGeneration.M1
+        binding_types.StoveGeneration.M2_PLUS
+        if stove.model_generation is binding_types.StoveGeneration.M1
+        else binding_types.StoveGeneration.M1
     )
-    definition = models_types.MczConfigItem(
-        "Setting",
-        None,
+    definition = binding_types.CloudFeatureBinding(
+        stove_model_generation=None,
         installation_rule={
-            other_generation: model_definitions.HEATING_WATER_INSTALLATIONS[
+            other_generation: feature_bindings.HEATING_WATER_INSTALLATIONS[
                 other_generation
             ]
         },
+        feature=FEATURES["room_setpoint_1"],
+        binding_id="synthetic-control",
     )
     stove.State.conf_imp = 1
 
     # 2. Both availability checks and direct commands reject the unsupported family.
     assert not stove.is_feature_supported(definition)
-    with pytest.raises(ServiceValidationError):
+    with pytest.raises(FeatureUnavailable):
         stove.require_feature_support(definition)
 
 
@@ -834,38 +903,38 @@ def test_catalogue_names_and_icons_cover_every_entity(language):
         ).read_text(encoding="utf-8")
     )["entity"]
     catalogues = {
-        "binary_sensor": model_definitions.supported_binary_sensors,
+        "binary_sensor": feature_bindings.supported_binary_readings,
         "button": [
-            *model_definitions.supported_buttons,
-            *model_definitions.supported_time_sync_buttons,
+            *feature_bindings.supported_actions,
+            *feature_bindings.supported_clock_sync,
         ],
-        "datetime": model_definitions.supported_date_times,
-        "fan": model_definitions.supported_fans,
-        "number": model_definitions.supported_numbers,
+        "datetime": feature_bindings.supported_clocks,
+        "fan": feature_bindings.supported_fans,
+        "number": feature_bindings.supported_numeric_settings,
         "select": [
-            *model_definitions.supported_selectors,
-            *model_definitions.supported_pots,
+            *feature_bindings.supported_choice_settings,
+            *feature_bindings.supported_power_levels,
         ],
         "sensor": [
-            *model_definitions.supported_sensors,
-            *model_definitions.supported_system_info_sensors,
-            *model_definitions.supported_counters,
+            *feature_bindings.supported_sensor_readings,
+            *feature_bindings.supported_device_info_readings,
+            *feature_bindings.supported_counters,
         ],
-        "switch": model_definitions.supported_switches,
+        "switch": feature_bindings.supported_boolean_settings,
     }
     source_states = source["sensor"]["current_state"]["state"]
     translated_states = translations["sensor"]["current_state"]["state"]
-    assert set(source_states) == model_definitions.SUPPORTED_CURRENT_STATES
-    assert set(translated_states) == model_definitions.SUPPORTED_CURRENT_STATES
+    assert set(source_states) == feature_bindings.SUPPORTED_CURRENT_STATES
+    assert set(translated_states) == feature_bindings.SUPPORTED_CURRENT_STATES
     current_state = next(
         definition
-        for definition in model_definitions.supported_sensors
-        if definition.translation_key == "current_state"
+        for definition in feature_bindings.supported_sensor_readings
+        if definition.feature.key == "current_state"
     )
     assert current_state.api_value_renames is not None
     assert (
         set(current_state.api_value_renames.values())
-        <= model_definitions.SUPPORTED_CURRENT_STATES
+        <= feature_bindings.SUPPORTED_CURRENT_STATES
     )
     for alias in current_state.api_value_renames:
         assert alias == alias.casefold()
@@ -884,25 +953,26 @@ def test_catalogue_names_and_icons_cover_every_entity(language):
     # 2. Names cover every variant, including numbered fans and distinct temperatures.
     for domain, definitions in catalogues.items():
         for definition in definitions:
-            key = definition.translation_key
+            description = get_entity_description(definition)
+            key = description.translation_key
             assert key is not None
-            placeholders = getattr(definition, "translation_placeholders", None) or {}
+            placeholders = description.translation_placeholders or {}
             source_name = source[domain][key]["name"].format(**placeholders)
             translated_name = translations[domain][key]["name"].format(**placeholders)
-            assert source_name == definition.user_friendly_name
+            assert source_name == description.name
             assert translated_name
             if language == "en":
                 assert translated_name == source_name
             if key not in icons[domain]:
                 assert domain == "sensor"
-                assert definition.device_class == "temperature"
+                assert description.sensor_device_class == "temperature"
             else:
                 assert icons[domain][key]["default"]
             assert not hasattr(definition, "icon")
             assert not hasattr(definition, "unavailable_icon")
 
     # 3. Shared fan/climate icons retain their presets without backend icon fields.
-    for definition in model_definitions.supported_fans:
+    for definition in feature_bindings.supported_fans:
         assert not hasattr(definition, "icon")
         assert not hasattr(definition, "unavailable_icon")
     climate_presets = icons["climate"]["main_climate"]["state_attributes"][
@@ -954,9 +1024,7 @@ async def test_alarm_reset_is_a_configuration_button(
     )
     reset_group.configurations = [Configuration(configuration(command_name, "boolean"))]
     if command_name == "m1_com_reset_allarm":
-        ping_group = stove.get_model_configuration_by_model_configuration_name(
-            "cod_for_spe_mqtt"
-        )
+        ping_group = stove.find_group("cod_for_spe_mqtt")
         ping_group.configuration_name = "PING STOVE"
         ping_sensor = ping_group.configurations[0]
         ping_sensor.sensor_name = "m1_cod_for_spe_mqtt"
@@ -1109,7 +1177,9 @@ def test_declared_response_and_missing_values(
     primary = "_state" if platform == "sensor" else "_status"
     secondary = "_status" if platform == "sensor" else "_state"
     setattr(stove._cloud_provider, primary, SimpleNamespace(**{prop: value}))
-    setattr(stove._cloud_provider, secondary, SimpleNamespace(**{prop: "other response"}))
+    setattr(
+        stove._cloud_provider, secondary, SimpleNamespace(**{prop: "other response"})
+    )
     item._handle_coordinator_update_internal()
     assert getattr(item, value_property) == value
     # 2. A missing preferred reading must not substitute an unrelated response.
@@ -1125,13 +1195,13 @@ def test_declared_response_and_missing_values(
 @pytest.mark.parametrize(
     "source,state_value,status_value,expected",
     [
-        (models_types.MczResponseSource.STATUS, 12, 0, 0),
-        (models_types.MczResponseSource.STATE, 0, 12, 0),
-        (models_types.MczResponseSource.STATUS, True, False, False),
-        (models_types.MczResponseSource.STATE, False, True, False),
-        (models_types.MczResponseSource.STATUS, None, None, None),
-        (models_types.MczResponseSource.STATUS, 12, None, None),
-        (models_types.MczResponseSource.STATE, None, 12, None),
+        (binding_types.CloudResponseSource.STATUS, 12, 0, 0),
+        (binding_types.CloudResponseSource.STATE, 0, 12, 0),
+        (binding_types.CloudResponseSource.STATUS, True, False, False),
+        (binding_types.CloudResponseSource.STATE, False, True, False),
+        (binding_types.CloudResponseSource.STATUS, None, None, None),
+        (binding_types.CloudResponseSource.STATUS, 12, None, None),
+        (binding_types.CloudResponseSource.STATE, None, 12, None),
     ],
 )
 def test_response_source_preserves_values_without_fallback(
@@ -1151,7 +1221,7 @@ def test_response_source_preserves_values_without_fallback(
     assert type(reading) is type(expected)
 
 
-@pytest.mark.parametrize("source", list(models_types.MczResponseSource))
+@pytest.mark.parametrize("source", list(binding_types.CloudResponseSource))
 def test_response_policy_handles_absent_endpoint_caches(source):
     """An absent response must not produce a made-up setting or a stale reading."""
     # 1. Neither endpoint has supplied a response.
@@ -1180,14 +1250,12 @@ def test_older_tones_do_not_stringify_null_or_use_another_response(
         status.toni_buzz = status_value
     tones = next(
         item
-        for item in model_definitions.supported_selectors
+        for item in feature_bindings.supported_choice_settings
         if item.sensor_get_name == "toni_buzz"
     )
 
     # 2. Resolve the control's single declared response.
-    reading = get_response_value(
-        tones, state, status, models_types.MczStoveModelGeneration.M1
-    )
+    reading = get_response_value(tones, state, status, binding_types.StoveGeneration.M1)
 
     # 3. Keep False as a reading, while absent and null values stay unknown.
     assert reading == expected
@@ -1206,8 +1274,10 @@ def test_older_tones_do_not_stringify_null_or_use_another_response(
 def test_sensor_interpretation_preserves_the_cloud_response(raw, expected):
     """Interpret stove readings independently of entity names while retaining the original reply."""
     # 1. A cached stove reply is paired with an unrelated presentation label.
-    definition = copy(model_definitions.CURRENT_STATE_SENSOR)
-    definition.translation_key = "another_display_name"
+    definition = copy(feature_bindings.CURRENT_STATE_SENSOR)
+    description = replace(
+        get_entity_description(definition), translation_key="another_display_name"
+    )
     cloud_state = State({"state": raw})
 
     # 2. Read and interpret the value without a platform or a running coordinator.
@@ -1218,13 +1288,16 @@ def test_sensor_interpretation_preserves_the_cloud_response(raw, expected):
     assert interpreted == expected
     assert original == raw
     assert cloud_state.state == raw
+    assert description.translation_key == "another_display_name"
 
 
 def test_unconfigured_response_name_is_not_guessed():
     """Reject an incomplete control definition instead of displaying another setting."""
     # 1. A definition has no response property to identify its reading.
-    control = models_types.MczConfigItem(
-        "Incomplete control", models_types.MczStoveModelGeneration.M1
+    control = binding_types.CloudFeatureBinding(
+        stove_model_generation=binding_types.StoveGeneration.M1,
+        feature=FEATURES["room_setpoint_1"],
+        binding_id="synthetic-control",
     )
     state = State({"set_amb1": 18})
     status = Status({"set_amb1": 22})
@@ -1264,7 +1337,7 @@ async def test_current_control_and_information_temperatures_have_distinct_source
 
     # 3. Heating uses Status; the older information view does too, unlike the newer one.
     expected_information = 17
-    if hydro_stove.model_generation is models_types.MczStoveModelGeneration.M1:
+    if hydro_stove.model_generation is binding_types.StoveGeneration.M1:
         expected_information = value
     assert ambient.native_value == expected_information
     assert heating.native_current_temperature == value
@@ -1272,26 +1345,28 @@ async def test_current_control_and_information_temperatures_have_distinct_source
 
 
 @pytest.mark.parametrize("mode_field", ["mod_lav_att", "configured_mode"])
-def test_fan_uses_status_mode_without_rewriting_information_or_original_helper(
+def test_fan_uses_status_mode_without_rewriting_information(
     entities, stove, monkeypatch, mode_field
 ):
     """Use the fan's configured mode field without mutating the separate information reply."""
     # 1. Only the configured field reports Manual; other replies are unfamiliar.
     fan = entity(entities, "fan")
-    monkeypatch.setattr(fan._supported_fan, "mode_sensor_get_name", mode_field)
+    monkeypatch.setattr(
+        feature_bindings.supported_fans[0], "mode_sensor_get_name", mode_field
+    )
     stove.State.mode = "unrecognized"
     stove.Status.mod_lav_att = "unrecognized"
     setattr(stove.Status, mode_field, "manual")
 
-    # 2. Refresh through the audited caller, retaining the original helper unchanged.
+    # 2. Refresh through the semantic fan while keeping the information reply intact.
     with patch.object(fan, "async_write_ha_state"):
         fan._handle_coordinator_update()
 
-    # 3. Use Manual's settings without rewriting State or changing the helper's result.
+    # 3. Use Manual's settings without rewriting the separate information reply.
     assert fan.available
     assert fan.speed_count == 5
     assert stove.State.mode == "unrecognized"
-    assert fan._get_configuration_for_current_stove_mode() is None
+    assert fan.supported_features & FanEntityFeature.SET_SPEED
 
     # 4. Missing current mode does not substitute the information response.
     setattr(stove.Status, mode_field, None)
@@ -1299,7 +1374,9 @@ def test_fan_uses_status_mode_without_rewriting_information_or_original_helper(
     with patch.object(fan, "async_write_ha_state"):
         fan._handle_coordinator_update()
     assert not fan.available
-    assert fan._get_configuration_for_current_stove_mode() is not None
+    assert fan.speed_count == 0
+    assert not fan.supported_features & FanEntityFeature.SET_SPEED
+    assert stove.State.mode == "manual"
 
 
 def test_fan_missing_reading_and_silent_flag_do_not_use_information_fallback(
@@ -1325,7 +1402,7 @@ def test_fan_missing_reading_and_silent_flag_do_not_use_information_fallback(
     assert fan.preset_mode is None
 
 
-@pytest.mark.parametrize("generation", list(models_types.MczStoveModelGeneration))
+@pytest.mark.parametrize("generation", list(binding_types.StoveGeneration))
 def test_probe_and_maintenance_do_not_substitute_another_response(generation):
     """Keep missing selected readings unknown instead of using another response's values."""
     # 1. Only the other response supplies these synthetic information readings.
@@ -1333,12 +1410,12 @@ def test_probe_and_maintenance_do_not_substitute_another_response(generation):
     status = SimpleNamespace(sondaWifi=None, ore_prox_manut=None)
     probe = next(
         item
-        for item in model_definitions.supported_sensors
+        for item in feature_bindings.supported_sensor_readings
         if item.sensor_get_name == "sondaWifi"
     )
     maintenance = next(
         item
-        for item in model_definitions.supported_sensors
+        for item in feature_bindings.supported_sensor_readings
         if item.sensor_get_name == "ore_prox_manut"
     )
 
@@ -1360,7 +1437,7 @@ def test_probe_and_maintenance_do_not_substitute_another_response(generation):
     "generation,status_values,state_values,expected_readings",
     [
         (
-            models_types.MczStoveModelGeneration.M1,
+            binding_types.StoveGeneration.M1,
             {
                 "mod_lav_att": "manual",
                 "set_amb1": 22,
@@ -1384,7 +1461,7 @@ def test_probe_and_maintenance_do_not_substitute_another_response(generation):
             },
         ),
         (
-            models_types.MczStoveModelGeneration.M2_PLUS,
+            binding_types.StoveGeneration.M2_PLUS,
             {
                 "mod_lav_att": None,
                 "set_amb1": 25,
@@ -1429,19 +1506,19 @@ def test_diagnostic_readings_use_their_declared_response(
     for sensor_name, expected in expected_readings.items():
         sensor = next(
             item
-            for item in model_definitions.supported_sensors
+            for item in feature_bindings.supported_sensor_readings
             if item.sensor_get_name == sensor_name
         )
         reading = get_response_value(sensor, state, status, generation)
         assert reading == expected
     tones = next(
         item
-        for item in model_definitions.supported_selectors
+        for item in feature_bindings.supported_choice_settings
         if item.sensor_get_name == "toni_buzz"
     )
     pump = next(
         item
-        for item in model_definitions.supported_numbers
+        for item in feature_bindings.supported_numeric_settings
         if item.sensor_get_name == "temp_min_circ_on"
     )
 
@@ -1461,8 +1538,8 @@ def test_diagnostic_readings_use_their_declared_response(
 @pytest.mark.parametrize(
     "generation",
     [
-        models_types.MczStoveModelGeneration.M1,
-        models_types.MczStoveModelGeneration.M2_PLUS,
+        binding_types.StoveGeneration.M1,
+        binding_types.StoveGeneration.M2_PLUS,
     ],
 )
 @pytest.mark.parametrize("sensor_name", ["set_amb2", "set_amb3"])
@@ -1475,7 +1552,7 @@ def test_additional_thermostat_targets_do_not_use_saved_information_values(
     state = State({sensor_name: 28}, True)
     thermostat = next(
         item
-        for item in model_definitions.supported_thermostats
+        for item in feature_bindings.supported_room_thermostats
         if item.sensor_get_name == sensor_name
     )
 
@@ -1505,14 +1582,15 @@ async def test_three_fan_capture_targets_do_not_advertise_extra_thermostats(
     climates = add_entities.call_args.args[0]
     extra_targets = [
         item
-        for item in model_definitions.supported_thermostats
+        for item in feature_bindings.supported_room_thermostats
         if item.sensor_get_name in {"set_amb2", "set_amb3"}
     ]
-    matching_extra_targets = stove.get_supported_sensor_configurations(extra_targets)
+    matching_extra_targets = stove.match_supported(extra_targets)
 
     # 3. The configured thermostat remains target 1; reported values are not capabilities.
     assert len(climates) == 1
-    assert climates[0]._supported_thermostat.sensor_get_name == "set_amb1"
+    assert climates[0].native_target_temperature == stove.Status.set_amb1
+    assert climates[0].native_target_temperature != stove.Status.set_amb2
     assert matching_extra_targets is None
 
 
@@ -1566,14 +1644,13 @@ async def test_original_m1_hydro_boiler_descriptor_routes_room_fan(
     add_entities = Mock()
     await module.async_setup_entry(hass, entry, add_entities)
     fans = add_entities.call_args.args[0]
-    assert stove.model_generation is models_types.MczStoveModelGeneration.M2_PLUS
+    assert stove.model_generation is binding_types.StoveGeneration.M2_PLUS
     assert len(fans) == 1
     room_fan = fans[0]
 
     # 3. Preserve advertised bounds/presets, and respect the separate whole-stove silent flag.
-    assert (
-        room_fan._fixed_fan_configuration.configuration.sensor_name == "m1_set_vent_v1"
-    )
+    advertised_control = matched_fan_control(stove, "BOILER", "m1_set_vent_v1")
+    assert advertised_control.sensor_name == "m1_set_vent_v1"
     assert room_fan.translation_key == "room_fan"
     assert room_fan.speed_count == 5
     assert room_fan.preset_modes == ["auto", "silent"]
@@ -1586,9 +1663,7 @@ async def test_original_m1_hydro_boiler_descriptor_routes_room_fan(
         activation = controller.activate_program_with_commands_for_stove.await_args
         assert command.SensorId == "id-m1_set_vent_v1"
         assert command.Value == "silent"
-        assert (
-            room_fan._current_fan_configuration.configuration.mappings["silent"] == -1
-        )
+        assert advertised_control.mappings["silent"] == -1
         assert activation.args[2] == "captured-boiler-test"
 
 
@@ -1598,11 +1673,16 @@ async def test_missing_current_states_do_not_warn(coordinator, stove, caplog, ra
     # 1. A previously reported stove phase is replaced by an absent reading.
     definition = next(
         sensor
-        for sensor in model_definitions.supported_sensors
-        if sensor.translation_key == "current_state"
+        for sensor in feature_bindings.supported_sensor_readings
+        if sensor.feature.key == "current_state"
     )
     stove.State.state = "on"
-    item = MczSensorEntity(coordinator, stove.UniqueCode, definition)
+    item = MczSensorEntity(
+        coordinator,
+        stove.UniqueCode,
+        CloudReading(stove, definition.feature, definition),
+        get_entity_description(definition),
+    )
     stove.State.state = raw
     caplog.clear()
 
@@ -1645,10 +1725,15 @@ async def test_unrecognized_or_malformed_states_stay_visible(
     # 1. The stove reports an unsupported phase/code or an incomplete alarm message.
     definition = next(
         sensor
-        for sensor in model_definitions.supported_sensors
-        if sensor.translation_key == "current_state"
+        for sensor in feature_bindings.supported_sensor_readings
+        if sensor.feature.key == "current_state"
     )
-    item = MczSensorEntity(coordinator, stove.UniqueCode, definition)
+    item = MczSensorEntity(
+        coordinator,
+        stove.UniqueCode,
+        CloudReading(stove, definition.feature, definition),
+        get_entity_description(definition),
+    )
     stove.State.state = raw
     caplog.clear()
 
@@ -1750,7 +1835,7 @@ async def test_hydro_hysteresis_uses_advertised_number_controls(
     """Keep supported HYDRO temperature margins within the model's limits."""
     # 1. The HYDRO installation configuration supports this temperature setting.
     stove = hydro_hysteresis_stove
-    is_m1 = stove.model_generation is models_types.MczStoveModelGeneration.M1
+    is_m1 = stove.model_generation is binding_types.StoveGeneration.M1
     prefix = "m1_" if is_m1 else ""
     group = "temp_avanzate" if is_m1 else m2_group
     if prefix:
@@ -1903,7 +1988,7 @@ async def test_hydro_hysteresis_discovery_follows_installation_configuration(
     """Use the HYDRO installation configuration, not advertised commands alone."""
     # 1. Advertise all water-temperature margins, regardless of the installation.
     stove = hydro_hysteresis_stove
-    is_m1 = stove.model_generation is models_types.MczStoveModelGeneration.M1
+    is_m1 = stove.model_generation is binding_types.StoveGeneration.M1
     prefix = "m1_" if is_m1 else ""
     groups = {
         "cald": "temp_avanzate" if is_m1 else "Set isteresi caldaia",
@@ -2004,7 +2089,7 @@ async def test_number_double_command_and_bounds(entities, controller):
     """Preserve fractional settings and show the model's allowed adjustment range."""
     # 1. Describe this number control as accepting fractional values.
     item = entity(entities, "number")
-    item._number_configuration.configuration.type = "double"
+    item._feature._command.configuration.type = "double"
     assert item.native_min_value == 0
     assert item.native_max_value == 120
     assert item.native_step == 1
@@ -2056,9 +2141,9 @@ async def test_pump_activation_temperature_readback(
 ):
     """Read each generation's pump setting from Status and never substitute information data."""
     # 1. The stove exposes its pump threshold as an adjustable number.
-    expected_generation = models_types.MczStoveModelGeneration.M2_PLUS
+    expected_generation = binding_types.StoveGeneration.M2_PLUS
     if sensor_name == "m1_temp_min_circ_on":
-        expected_generation = models_types.MczStoveModelGeneration.M1
+        expected_generation = binding_types.StoveGeneration.M1
         ping = next(
             group
             for group in stove.Model.model_configurations
@@ -2120,7 +2205,9 @@ async def test_switch_commands_are_boolean(entities, controller, coordinator, en
 async def test_select_options_round_trip(entities, controller, coordinator, stove):
     """Keep tone values language-independent while sending the correct sound level to the stove."""
     # 1. The tone dropdown starts on its normal setting.
-    item = next(selector for selector in entities["select"] if selector._prop == "toni_buzz")
+    item = next(
+        selector for selector in entities["select"] if selector._prop == "toni_buzz"
+    )
     assert item.options == ["normal", "high"]
     assert item.current_option == "normal"
     # 2. Choosing the high setting sends value 2 and requests an updated reading.
@@ -2138,7 +2225,9 @@ async def test_select_options_round_trip(entities, controller, coordinator, stov
 async def test_manual_power_selector_is_numeric(entities, controller):
     """Keep recognizable power choices and send the selected power level as a number."""
     # 1. The stove supports five power levels and currently reports level three.
-    item = next(selector for selector in entities["select"] if selector._prop == "set_pot_man")
+    item = next(
+        selector for selector in entities["select"] if selector._prop == "set_pot_man"
+    )
     assert item.options == ["1", "2", "3", "4", "5"]
     assert item.current_option == "3"
     # 2. Selecting the text label "5" sends numeric power level 5.
@@ -2151,7 +2240,9 @@ async def test_manual_power_selector_is_numeric(entities, controller):
 
 
 @pytest.mark.parametrize("kind,value", [("boolean", True), ("int", 7)])
-async def test_alarm_button_commands(entities, controller, configuration, kind, value):
+async def test_alarm_button_commands(
+    entities, controller, stove, configuration, kind, value
+):
     """Reset alarms using the value type the model expects, rather than a guessed button value."""
     # 1. Describe an alarm-reset button with either a boolean or integer command.
     item = entity(entities, "button", MczButtonEntity)
@@ -2160,13 +2251,43 @@ async def test_alarm_button_commands(entities, controller, configuration, kind, 
     )
     reset_sensor = Configuration(reset_description)
     reset_configuration = SensorConfiguration(reset_sensor, "reset-config")
-    item._set_button_configuration(reset_configuration)
+    item._action = CloudAction(stove, item._action._binding, reset_configuration)
     # 2. Press the button and inspect the command sent to the stove.
     await item.async_press()
     command = last_sent_command(controller)
     assert command.SensorId == "id-reset"
     assert command.Value == value
     assert type(command.Value) is type(value)
+
+
+@pytest.mark.parametrize("kind", ["int", "string"])
+async def test_unknown_action_encodings_are_not_writable(
+    stove, coordinator, controller, configuration, kind
+):
+    """Do not offer or report a successful action when its command value is unknown."""
+    # 1. The model describes a command, but not a usable reset value.
+    binding = feature_bindings.supported_actions[0]
+    command = SensorConfiguration(
+        Configuration(
+            configuration("reset", kind, Variants=["other"], Mappings={"other": 7})
+        ),
+        "reset-config",
+    )
+    action = CloudAction(stove, binding, command)
+
+    # 2. Discovery omits it, and direct invocation rejects the unsupported action.
+    with patch.object(stove, "match_supported", return_value=[(binding, command)]):
+        discovered = list(
+            action_features(coordinator, coordinator.stoves[stove.UniqueCode])
+        )
+    with pytest.raises(FeatureUnavailable):
+        await action.invoke()
+
+    # 3. Neither an available control nor a successful command is manufactured.
+    assert discovered == []
+    assert not action.supported
+    assert not action.available
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
 
 
 async def test_command_failures_do_not_trigger_success_refresh(
@@ -2212,7 +2333,15 @@ async def test_command_failures_do_not_trigger_success_refresh(
     "failure_type", [MaestroAuthenticationException, MaestroConnectionException]
 )
 async def test_user_commands_report_terminal_ha_errors(
-    entities, controller, coordinator, entry, platform, action, arguments, failure_type
+    entities,
+    controller,
+    coordinator,
+    entry,
+    stove,
+    platform,
+    action,
+    arguments,
+    failure_type,
 ):
     """Explain failed controls in HA and request a new password only for rejected credentials."""
     # 1. Select a usable control whose controller has already reported final failure.
@@ -2224,10 +2353,10 @@ async def test_user_commands_report_terminal_ha_errors(
             control for control in entities[platform] if control._prop == "toni_buzz"
         )
     if platform == "fan" and action == "async_set_preset_mode":
-        fan_configuration = item._current_fan_configuration.configuration
+        fan_configuration = matched_fan_control(stove)
         fan_configuration.variants = ["auto"]
         fan_configuration.mappings = {"auto": 6}
-        item._update_features_based_on_current_stove_mode()
+        item._handle_coordinator_update_internal()
     failure = failure_type("service unavailable")
     command = controller.activate_program_with_commands_for_stove
     command.side_effect = failure
@@ -2289,9 +2418,7 @@ def test_climate_generation_state_machine(
     item = entity(entities, "climate")
     stove.Model.model_name = f"M{generation} example"
     if generation == 1:
-        ping_group = stove.get_model_configuration_by_model_configuration_name(
-            "cod_for_spe_mqtt"
-        )
+        ping_group = stove.find_group("cod_for_spe_mqtt")
         ping_group.configuration_name = "PING STOVE"
         ping_sensor = ping_group.configurations[0]
         ping_sensor.sensor_name = "m1_cod_for_spe_mqtt"
@@ -2316,7 +2443,7 @@ def test_climate_uses_default_generation_without_ping_controls(entities, stove):
     item._handle_coordinator_update_internal()
 
     # 3. Missing ping information still uses the M2+ heating interpretation.
-    assert stove.model_generation is models_types.MczStoveModelGeneration.M2_PLUS
+    assert stove.model_generation is binding_types.StoveGeneration.M2_PLUS
     assert item.hvac_mode == HVACMode.HEAT
     assert item.hvac_action == HVACAction.HEATING
 
@@ -2346,9 +2473,14 @@ async def test_climate_targets_presets_and_toggle_guard(
     await item.async_set_preset_mode("auto")
     assert last_sent_command(controller).Value == 1
     # 4. Ignore an unknown preset; translate a returned cloud mode back to Auto.
-    previous_command_count = controller.activate_program_with_commands_for_stove.await_count
+    previous_command_count = (
+        controller.activate_program_with_commands_for_stove.await_count
+    )
     await item.async_set_preset_mode("invalid")
-    assert controller.activate_program_with_commands_for_stove.await_count == previous_command_count
+    assert (
+        controller.activate_program_with_commands_for_stove.await_count
+        == previous_command_count
+    )
     stove.State.mode = "dynamic"
     stove.Status.mod_lav_att = "dynamic"
     item._handle_coordinator_update_internal()
@@ -2377,12 +2509,13 @@ async def test_m1_mode_commands_follow_bootloader(
     # 1. Standard and older controls exist, and the cloud advertises five modes.
     stove = m1_mode_stove
     stove.Status.sm_vs_bootloader = bootloader
-    power = stove.get_first_supported_sensor_configuration(
-        model_definitions.supported_power_settings
-    )
+    power = stove.match_first_supported(feature_bindings.supported_power_settings)
 
     # 2. Create the heating control and switch in both directions.
-    item = MczClimateEntity(coordinator, stove.UniqueCode, *power)
+    feature = CloudClimateFeature(stove, *power)
+    item = MczClimateEntity(
+        coordinator, stove.UniqueCode, feature, CLIMATE_PRESENTATION
+    )
     assert item.supported_features & ClimateEntityFeature.PRESET_MODE
     assert item.preset_modes == ["manual", "auto", "comfort", "overnight", "turbo"]
     if legacy:
@@ -2428,28 +2561,19 @@ async def test_m1_mode_commands_follow_bootloader(
 
 
 async def test_legacy_mode_switch_preserves_mode_based_fans(
-    m1_mode_stove, coordinator, controller
+    hass, entry, m1_mode_stove, coordinator, controller
 ):
     """Keep fan commands attached to the reported mode when an older stove switches to automatic."""
     # 1. An older stove starts in manual mode with its ordinary M1 fan controls.
     stove = m1_mode_stove
-    power = stove.get_first_supported_sensor_configuration(
-        model_definitions.supported_power_settings
-    )
-    climate = MczClimateEntity(coordinator, stove.UniqueCode, *power)
-    fan_configuration = get_supported_fan_configurations(
-        stove,
-        [
-            fan
-            for fan in model_definitions.supported_fans
-            if (
-                fan.mode_to_configuration_name_mapping is not None
-                or fan.mode_to_configuration_name_mapping_m1 is not None
-                or fan.mode_to_configuration_name_mapping_m2 is not None
-            )
-        ],
-    )[0]
-    fan = MczFanEntity(coordinator, stove.UniqueCode, *fan_configuration)
+    climate_module = importlib.import_module("custom_components.maestro_mcz.climate")
+    fan_module = importlib.import_module("custom_components.maestro_mcz.fan")
+    added_climates = Mock()
+    added_fans = Mock()
+    await climate_module.async_setup_entry(hass, entry, added_climates)
+    await fan_module.async_setup_entry(hass, entry, added_fans)
+    climate = added_climates.call_args.args[0][0]
+    fan = added_fans.call_args.args[0][0]
     await fan.async_set_percentage(50)
     manual_activation = controller.activate_program_with_commands_for_stove.await_args
     assert manual_activation.args[2] == "config-Manuale"
@@ -2460,7 +2584,6 @@ async def test_legacy_mode_switch_preserves_mode_based_fans(
     stove.State.mode = "dynamic"
     stove.Status.mod_lav_att = "dynamic"
     climate._handle_coordinator_update_internal()
-    fan._update_features_based_on_current_stove_mode()
     fan._handle_coordinator_update_internal()
     await fan.async_set_percentage(50)
 
@@ -2486,9 +2609,7 @@ async def test_legacy_mode_without_valid_command_keeps_standard_commands(
     """Keep existing controls working when the cloud omits or cannot use the older command."""
     # 1. The cloud still advertises standard modes, but its older command is unusable.
     stove = m1_mode_stove
-    legacy_group = stove.get_model_configuration_by_model_configuration_name(
-        "Cambio_mod_2MOD"
-    )
+    legacy_group = stove.find_group("Cambio_mod_2MOD")
     if legacy_problem == "missing":
         stove.Model.model_configurations.remove(legacy_group)
     elif legacy_problem == "disabled":
@@ -2499,12 +2620,13 @@ async def test_legacy_mode_without_valid_command_keeps_standard_commands(
         legacy_group.configurations[0].sensor_id = None
     else:
         legacy_group.configuration_id = None
-    power = stove.get_first_supported_sensor_configuration(
-        model_definitions.supported_power_settings
-    )
+    power = stove.match_first_supported(feature_bindings.supported_power_settings)
 
     # 2. Create the heating control and switch between automatic and manual.
-    item = MczClimateEntity(coordinator, stove.UniqueCode, *power)
+    feature = CloudClimateFeature(stove, *power)
+    item = MczClimateEntity(
+        coordinator, stove.UniqueCode, feature, CLIMATE_PRESENTATION
+    )
     for preset, expected_value in (("auto", 1), ("manual", 0)):
         await item.async_set_preset_mode(preset)
 
@@ -2545,9 +2667,7 @@ async def test_legacy_recipe_without_valid_command_keeps_standard_commands(
     """Keep presets usable when an older stove's alternate preset command cannot be used safely."""
     # 1. The ordinary controls work, but the older recipe control has a problem.
     stove = m1_mode_stove
-    recipe_group = stove.get_model_configuration_by_model_configuration_name(
-        "Ricetta Pellet"
-    )
+    recipe_group = stove.find_group("Ricetta Pellet")
     recipe_sensor = recipe_group.configurations[0]
     if recipe_problem == "missing":
         stove.Model.model_configurations.remove(recipe_group)
@@ -2569,12 +2689,13 @@ async def test_legacy_recipe_without_valid_command_keeps_standard_commands(
         recipe_sensor.variants = None
     else:
         recipe_sensor.variants.remove("comfort")
-    power = stove.get_first_supported_sensor_configuration(
-        model_definitions.supported_power_settings
-    )
+    power = stove.match_first_supported(feature_bindings.supported_power_settings)
 
     # 2. Request a preset whose older command is unavailable or invalid.
-    item = MczClimateEntity(coordinator, stove.UniqueCode, *power)
+    feature = CloudClimateFeature(stove, *power)
+    item = MczClimateEntity(
+        coordinator, stove.UniqueCode, feature, CLIMATE_PRESENTATION
+    )
     await item.async_set_preset_mode("comfort")
 
     # 3. Use its standard command without hiding modes or breaking Manual/Auto.
@@ -2593,7 +2714,9 @@ async def test_legacy_recipe_without_valid_command_keeps_standard_commands(
     if recipe_problem in ("missing_mapping", "boolean_mapping", "missing_variant"):
         await item.async_set_preset_mode("turbo")
         assert last_sent_command(controller).Value == 14
-        turbo_activation = controller.activate_program_with_commands_for_stove.await_args
+        turbo_activation = (
+            controller.activate_program_with_commands_for_stove.await_args
+        )
         assert turbo_activation.args[2] == "legacy-recipe-config"
 
 
@@ -2603,16 +2726,15 @@ async def test_legacy_recipe_uses_model_mapping_values(
     """Follow the stove's own preset values instead of assuming every older model uses the same numbers."""
     # 1. This model assigns Comfort a different value in its older control.
     stove = m1_mode_stove
-    recipe_group = stove.get_model_configuration_by_model_configuration_name(
-        "Ricetta Pellet"
-    )
+    recipe_group = stove.find_group("Ricetta Pellet")
     recipe_group.configurations[0].mappings["comfort"] = 23
-    power = stove.get_first_supported_sensor_configuration(
-        model_definitions.supported_power_settings
-    )
+    power = stove.match_first_supported(feature_bindings.supported_power_settings)
 
     # 2. Create the heating control and choose Comfort.
-    item = MczClimateEntity(coordinator, stove.UniqueCode, *power)
+    feature = CloudClimateFeature(stove, *power)
+    item = MczClimateEntity(
+        coordinator, stove.UniqueCode, feature, CLIMATE_PRESENTATION
+    )
     await item.async_set_preset_mode("comfort")
 
     # 3. Send this model's value, not a fixed number or the standard mapping.
@@ -2636,16 +2758,15 @@ async def test_legacy_only_mode_configuration(
         for group in stove.Model.model_configurations
         if group.configuration_name != "set_mod"
     ]
-    legacy_group = stove.get_model_configuration_by_model_configuration_name(
-        "Cambio_mod_2MOD"
-    )
+    legacy_group = stove.find_group("Cambio_mod_2MOD")
     legacy_group.configurations[0].enabled = legacy_enabled
-    power = stove.get_first_supported_sensor_configuration(
-        model_definitions.supported_power_settings
-    )
+    power = stove.match_first_supported(feature_bindings.supported_power_settings)
 
     # 2. Create the heating control and request each basic mode.
-    item = MczClimateEntity(coordinator, stove.UniqueCode, *power)
+    feature = CloudClimateFeature(stove, *power)
+    item = MczClimateEntity(
+        coordinator, stove.UniqueCode, feature, CLIMATE_PRESENTATION
+    )
     for preset, expected_value in (("auto", True), ("manual", False)):
         await item.async_set_preset_mode(preset)
 
@@ -2661,9 +2782,14 @@ async def test_legacy_only_mode_configuration(
             assert item.preset_modes is None
             assert not item.supported_features & ClimateEntityFeature.PRESET_MODE
             controller.activate_program_with_commands_for_stove.assert_not_awaited()
-    previous_command_count = controller.activate_program_with_commands_for_stove.await_count
+    previous_command_count = (
+        controller.activate_program_with_commands_for_stove.await_count
+    )
     await item.async_set_preset_mode("comfort")
-    assert controller.activate_program_with_commands_for_stove.await_count == previous_command_count
+    assert (
+        controller.activate_program_with_commands_for_stove.await_count
+        == previous_command_count
+    )
 
 
 @pytest.mark.parametrize("current,target", [(18.5, 23.5), (0, 0), (None, None)])
@@ -2702,10 +2828,9 @@ def test_climate_does_not_override_deprecated_temperature_properties():
         assert f"_attr_{property_name}" not in own_members
 
 
-async def test_climate_integer_power_mapping(entities, controller, configuration):
+async def test_climate_integer_power_mapping(stove, controller, configuration):
     """Use the older model's explicit off value rather than the newer boolean power command."""
     # 1. Describe a power control that uses numeric on/off values.
-    item = entity(entities, "climate")
     power_description = configuration(
         "m1_stato_stufa",
         "int",
@@ -2714,15 +2839,45 @@ async def test_climate_integer_power_mapping(entities, controller, configuration
     )
     power_sensor = Configuration(power_description)
     power_configuration = SensorConfiguration(power_sensor, "power-config")
-    item._set_power_configuration(power_configuration)
+    feature = CloudClimateFeature(
+        stove, feature_bindings.supported_power_settings[0], power_configuration
+    )
     # 2. Turn heating off; this model expects value 0 on its own sensor.
-    await item.async_set_hvac_mode(HVACMode.OFF)
+    assert await feature.set_heating_enabled(False)
     command = last_sent_command(controller)
     assert command.SensorId == "id-m1_stato_stufa"
     assert command.Value == 0
+    assert type(command.Value) is int
 
 
-def test_climate_missing_values_clear_state(entities, stove):
+async def test_climate_without_usable_controls_does_not_send_commands(
+    coordinator, stove, controller, monkeypatch
+):
+    """Avoid guessed commands or success refreshes when climate controls are unusable."""
+    # 1. No target or preset is bound, and the power control has an unsupported type.
+    power = stove.match_first_supported(feature_bindings.supported_power_settings)
+    power[1].configuration.type = "string"
+    monkeypatch.setattr(feature_bindings, "supported_room_thermostats", [])
+    monkeypatch.setattr(feature_bindings, "supported_climate_modes", [])
+    feature = CloudClimateFeature(stove, *power)
+    item = MczClimateEntity(
+        coordinator, stove.UniqueCode, feature, CLIMATE_PRESENTATION
+    )
+
+    # 2. Request each climate action without a usable command binding.
+    await item.async_set_hvac_mode(HVACMode.OFF)
+    await item.async_set_temperature(temperature=22)
+    await item.async_set_preset_mode("auto")
+
+    # 3. Missing capabilities never turn into guessed commands or a success refresh.
+    assert not feature.capabilities.power_control
+    assert feature.capabilities.target_temperature_range is None
+    assert feature.capabilities.presets is None
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+    coordinator.update_data_after_set.assert_not_awaited()
+
+
+def test_climate_missing_values_clear_state(entities, stove, monkeypatch):
     """Clear missing heating information so old temperatures or modes are not shown as current."""
     # 1. Remove both sources of stove readings.
     item = entity(entities, "climate")
@@ -2734,11 +2889,12 @@ def test_climate_missing_values_clear_state(entities, stove):
     assert item.hvac_action is None
     assert item.native_target_temperature is None
     assert item.preset_mode is None
-    # 3. Losing the thermostat definition also clears its previously shown target.
-    item._attr_native_target_temperature = 22
-    item._supported_thermostat = None
-    item._handle_coordinator_update_internal()
-    assert item.native_target_temperature is None
+    # 3. Without a thermostat binding, no target reading or target control is advertised.
+    monkeypatch.setattr(feature_bindings, "supported_room_thermostats", [])
+    feature = CloudClimateFeature.discover(stove)
+    assert feature is not None
+    assert feature.capabilities.target_temperature_range is None
+    assert feature.state.target_temperature is None
 
 
 @pytest.mark.parametrize(
@@ -2769,7 +2925,7 @@ async def test_fan_percentage_commands(entities, controller, percentage, expecte
     assert command.Value == expected
 
 
-async def test_fan_turn_on_off_and_presets(entities, controller):
+async def test_fan_turn_on_off_and_presets(entities, stove, controller):
     """Keep fan on/off, percentage, and preset actions consistent with the stove's controls."""
     # 1. Without a requested speed, turning on selects the maximum level.
     item = entity(entities, "fan")
@@ -2781,16 +2937,21 @@ async def test_fan_turn_on_off_and_presets(entities, controller):
     await item.async_turn_off()
     assert last_sent_command(controller).Value == 0
     # 3. Add supported presets and verify that an unknown preset sends nothing.
-    config = item._current_fan_configuration.configuration
+    config = matched_fan_control(stove)
     config.variants = ["auto", "silent"]
     config.mappings = {"auto": 6, "silent": 7}
-    item._update_features_based_on_current_stove_mode()
+    item._handle_coordinator_update_internal()
     assert item.preset_modes == ["auto", "silent"]
     await item.async_turn_on(preset_mode="auto")
     assert last_sent_command(controller).Value == "auto"
-    previous_command_count = controller.activate_program_with_commands_for_stove.await_count
+    previous_command_count = (
+        controller.activate_program_with_commands_for_stove.await_count
+    )
     await item.async_set_preset_mode("invalid")
-    assert controller.activate_program_with_commands_for_stove.await_count == previous_command_count
+    assert (
+        controller.activate_program_with_commands_for_stove.await_count
+        == previous_command_count
+    )
 
 
 def test_fan_mode_changes_and_silent_disable_availability(entities, stove):
@@ -2809,25 +2970,24 @@ def test_fan_mode_changes_and_silent_disable_availability(entities, stove):
     stove.Status.silent_enabled = False
     stove.State.mode = "auto"
     stove.Status.mod_lav_att = "auto"
-    item._update_features_based_on_current_stove_mode()
     item._handle_coordinator_update_internal()
     assert not item.available
     assert item.speed_count == 0
     stove.State.mode = "unknown"
     stove.Status.mod_lav_att = "unknown"
-    item._update_features_based_on_current_stove_mode()
-    assert item._current_fan_configuration is None
+    item._handle_coordinator_update_internal()
+    assert not item.available
+    assert item.speed_count == 0
     # 4. Returning to manual mode restores the supported control.
     stove.State.mode = "manual"
     stove.Status.mod_lav_att = "manual"
-    item._update_features_based_on_current_stove_mode()
     item._handle_coordinator_update_internal()
     assert item.available
 
 
 @pytest.mark.parametrize("mode", [None, "manual", "auto", "unknown"])
-def test_hydro_room_fan_does_not_require_an_operating_mode(
-    hydro_fans, hydro_stove, mode
+async def test_hydro_room_fan_does_not_require_an_operating_mode(
+    hydro_fans, hydro_stove, controller, mode
 ):
     """Keep one hydro room-fan control usable without relying on air-stove presets."""
     # 1. A hydro stove starts without a reported operating mode.
@@ -2839,7 +2999,6 @@ def test_hydro_room_fan_does_not_require_an_operating_mode(
     # 2. Change the reported mode without changing the stove's fan controls.
     hydro_stove.State.mode = mode
     hydro_stove.Status.mod_lav_att = mode
-    room_fan._update_features_based_on_current_stove_mode()
     room_fan._handle_coordinator_update_internal()
     # 3. The same boiler-backed fan retains its speeds and fan presets.
     assert room_fan.available is True
@@ -2847,7 +3006,10 @@ def test_hydro_room_fan_does_not_require_an_operating_mode(
     assert room_fan.preset_modes == ["auto", "silent"]
     assert room_fan.supported_features & FanEntityFeature.SET_SPEED
     assert room_fan.supported_features & FanEntityFeature.PRESET_MODE
-    assert room_fan._current_fan_configuration.configuration_id == "config-BOILER"
+    await room_fan.async_set_percentage(40)
+    activation = controller.activate_program_with_commands_for_stove.await_args
+    assert activation.args[2] == "config-BOILER"
+    assert last_sent_command(controller).SensorId == "fan-sensor-BOILER"
 
 
 async def test_hydro_room_fan_speed_and_power_commands(hydro_fans, controller):
@@ -2925,9 +3087,7 @@ async def test_hydro_room_fan_requires_enabled_boiler_control(
 ):
     """Do not invent a hydro room fan from another group when its boiler control is absent."""
     # 1. Remove or disable the boiler fan while leaving the other groups intact.
-    boiler_group = hydro_stove.get_model_configuration_by_model_configuration_name(
-        "BOILER"
-    )
+    boiler_group = hydro_stove.find_group("BOILER")
     if missing_capability == "group":
         hydro_stove.Model.model_configurations.remove(boiler_group)
     elif missing_capability == "sensor":
@@ -2948,9 +3108,7 @@ async def test_hydro_room_fan_shares_one_id_with_mode_based_ventilation(
 ):
     """Keep one fan control when boiler and operating-mode groups describe the same fan."""
     # 1. The stove exposes the same room fan through boiler and manual controls.
-    boiler_group = hydro_stove.get_model_configuration_by_model_configuration_name(
-        "BOILER"
-    )
+    boiler_group = hydro_stove.find_group("BOILER")
     boiler_sensor = boiler_group.configurations[0]
     boiler_sensor.enabled = boiler_enabled
     hydro_stove.Model.model_configurations.append(
@@ -2996,12 +3154,9 @@ def test_hydro_room_fan_becomes_unavailable_when_disabled(hydro_fans, hydro_stov
     # 1. The room fan starts enabled and connected.
     room_fan = hydro_fans[0]
     assert room_fan.available is True
-    boiler_group = hydro_stove.get_model_configuration_by_model_configuration_name(
-        "BOILER"
-    )
+    boiler_group = hydro_stove.find_group("BOILER")
     # 2. The stove disables its boiler fan control.
     boiler_group.configurations[0].enabled = False
-    room_fan._update_features_based_on_current_stove_mode()
     room_fan._handle_coordinator_update_internal()
     # 3. Home Assistant no longer offers speed or preset adjustments.
     assert room_fan.available is False
@@ -3065,15 +3220,13 @@ async def test_time_sync_delegates_current_utc_time(entities, coordinator):
     now = datetime(2026, 10, 30, 15, 0, tzinfo=timezone.utc)
     with (
         patch("custom_components.maestro_mcz.button.dt_util.utcnow", return_value=now),
-        patch.object(
-            item._mcz_date_time_entity, "async_set_value", new_callable=AsyncMock
-        ) as set_value,
+        patch.object(item._clock, "set_value", new_callable=AsyncMock) as set_value,
     ):
         # 2. Press the clock-sync button.
         await item.async_press()
     # 3. The clock setter receives that exact time and schedules a reading refresh.
     set_value.assert_awaited_once_with(now)
-    coordinator.update_data_after_set.assert_awaited_once()
+    assert coordinator.update_data_after_set.await_count == 2
 
 
 @pytest.mark.parametrize(
@@ -3093,7 +3246,7 @@ def test_fan_numeric_preset_reverse_lookup(entities, stove, value, expected):
     """Display a known fan preset from its reported value without guessing unknown presets."""
     # 1. Two names share value 6; the first declared name should win.
     item = entity(entities, "fan")
-    item._current_fan_configuration.configuration.mappings = {
+    matched_fan_control(stove).mappings = {
         "auto": 6,
         "boost": 7,
         "alternate_auto": 6,
@@ -3105,16 +3258,20 @@ def test_fan_numeric_preset_reverse_lookup(entities, stove, value, expected):
 
 
 @pytest.mark.parametrize("flag", [False, True])
-async def test_date_time_command_preserves_am_pm_flag(entities, controller, flag):
+async def test_date_time_command_preserves_am_pm_flag(
+    entities, controller, stove, flag
+):
     """Preserve the stove's AM/PM flag as a boolean when setting its clock."""
     # 1. Choose the flag the stove should receive.
     item = entity(entities, "datetime")
-    item._attr_am_pm = flag
+    stove.Status.am_pm = flag
     await item.async_set_value(datetime(2026, 10, 30, 15, 0, tzinfo=timezone.utc))
     # 2. Read the AM/PM command from the outgoing clock update.
     activation = controller.activate_program_with_commands_for_stove.await_args
     commands = activation.args[4]
-    am_pm_command = next(command for command in commands if command.SensorId == "id-am_pm")
+    am_pm_command = next(
+        command for command in commands if command.SensorId == "id-am_pm"
+    )
     assert am_pm_command.Value is flag
 
 
@@ -3125,7 +3282,7 @@ async def test_generation_one_date_time_optional_components(
     from custom_components.maestro_mcz.datetime import MczDateTimeEntity
 
     # 1. Describe an M1 clock without its optional components.
-    group = stove.get_model_configuration_by_model_configuration_name("Orodatario")
+    group = stove.find_group("Orodatario")
     group.configurations = [
         config
         for config in group.configurations
@@ -3133,16 +3290,17 @@ async def test_generation_one_date_time_optional_components(
     ]
     for config in group.configurations:
         config.sensor_name = f"m1_{config.sensor_name}"
-    date_config = (
-        stove.get_sensor_configuration_by_model_configuration_name_and_sensor_name(
-            "Orodatario", "m1_giorno"
-        )
-    )
+    date_config = stove.find_control("Orodatario", "m1_giorno")
     item = MczDateTimeEntity(
         coordinator,
         stove.UniqueCode,
-        model_definitions.supported_date_times[1],
-        date_config,
+        CloudClock(
+            stove,
+            feature_bindings.supported_clocks[1],
+            date_config,
+            lambda: dt_util.DEFAULT_TIME_ZONE,
+        ),
+        get_entity_description(feature_bindings.supported_clocks[1]),
     )
     # 2. Reading the clock should leave unsupported parts empty.
     assert item.native_value.second == 0
@@ -3172,8 +3330,11 @@ async def test_date_time_missing_fields_and_configuration(entities, stove, contr
     assert item.am_pm is None
 
     # 2. Remove the clock's command description before trying to set a new time.
-    item._date_time_configuration = None
-    await item.async_set_value(datetime(2026, 10, 30, 15, 0, tzinfo=timezone.utc))
+    with (
+        patch.object(stove, "is_feature_supported", return_value=False),
+        pytest.raises(ServiceValidationError),
+    ):
+        await item.async_set_value(datetime(2026, 10, 30, 15, 0, tzinfo=timezone.utc))
     # 3. No unaddressed clock command may be sent.
     controller.activate_program_with_commands_for_stove.assert_not_awaited()
 
@@ -3184,8 +3345,10 @@ def test_fan_string_preset_uses_current_response_and_clears_missing_value(
     """Read a current fan preset and clear it without using a different response."""
     # 1. Put different presets in current and information replies.
     item = entity(entities, "fan")
-    item._current_fan_configuration.configuration.mappings = {"auto": 6}
-    stove._cloud_provider._status = SimpleNamespace(set_vent_v1="auto")
+    matched_fan_control(stove).mappings = {"auto": 6}
+    stove._cloud_provider._status = SimpleNamespace(
+        set_vent_v1="auto", mod_lav_att="manual"
+    )
     stove.State.silent_enabled = False
     stove.State.set_vent_v1 = "silent"
     item._handle_coordinator_update_internal()
@@ -3194,7 +3357,7 @@ def test_fan_string_preset_uses_current_response_and_clears_missing_value(
     assert item.preset_mode == "auto"
     assert item.percentage is None
     # 2. Remove the fan reading; the previous preset must not remain on screen.
-    stove._cloud_provider._status = SimpleNamespace()
+    stove._cloud_provider._status = SimpleNamespace(mod_lav_att="manual")
     item._handle_coordinator_update_internal()
     assert item.is_on is False
     assert item.preset_mode is None
@@ -3215,52 +3378,49 @@ def test_selector_uses_current_response_and_clears_missing_value(entities, stove
     stove._cloud_provider._status = SimpleNamespace()
     item._handle_coordinator_update_internal()
     assert item.current_option is None
-    item._selector_configuration.configuration.type = "string"
+    item._feature._command.configuration.type = "string"
     item._handle_coordinator_update_internal()
     assert item.current_option is None
 
 
 async def test_controls_without_configuration_do_not_send_commands(
-    entities, controller
+    entities, controller, stove
 ):
-    """Do nothing safely when control descriptions are missing, avoiding guessed stove commands."""
-    # 1. Remove each control's model description before asking it to act.
+    """Reject unsupported settings rather than guessing addresses or claiming a successful write."""
+    # 1. Withdraw support after discovery before asking the existing controls to act.
     number_control = entity(entities, "number")
-    number_control._number_configuration = None
-    await number_control.async_set_native_value(10)
-
     selector = entity(entities, "select")
-    selector._selector_configuration = None
-    await selector.async_select_option("3")
-
     switch = entity(entities, "switch")
-    switch._switch_configuration = None
-    await switch.async_turn_on()
-    await switch.async_turn_off()
-
     alarm_button = entity(entities, "button", MczButtonEntity)
-    alarm_button._button_configuration = None
-    await alarm_button.async_press()
-
     time_sync_button = entity(entities, "button", MczTimeSyncButtonEntity)
-    time_sync_button._time_sync_button_configuration = None
-    await time_sync_button.async_press()
-
-    heating_control = entity(entities, "climate")
-    heating_control._power_configuration = None
-    heating_control._thermostat_configuration = None
-    heating_control._climate_function_mode_configuration = None
-    await heating_control.async_set_hvac_mode(HVACMode.OFF)
-    await heating_control.async_set_temperature(temperature=22)
-    await heating_control.async_set_preset_mode("auto")
+    with patch.object(stove, "is_feature_supported", return_value=False):
+        requests = [
+            (number_control.async_set_native_value, (10,)),
+            (selector.async_select_option, ("3",)),
+            (switch.async_turn_on, ()),
+            (switch.async_turn_off, ()),
+            (alarm_button.async_press, ()),
+            (time_sync_button.async_press, ()),
+        ]
+        for action, arguments in requests:
+            with pytest.raises(ServiceValidationError) as raised:
+                await action(*arguments)
+            assert raised.value.translation_key == "feature_unavailable"
 
     fan_control = entity(entities, "fan")
-    fan_control._current_fan_configuration = None
-    fan_control._attr_speed_count = 0
+    stove.Status.mod_lav_att = "unknown"
+    fan_control._handle_coordinator_update_internal()
+    command_count_before_fan_requests = (
+        controller.activate_program_with_commands_for_stove.await_count
+    )
     await fan_control.async_turn_on()
     await fan_control.async_turn_off()
     await fan_control.async_set_percentage(100)
     await fan_control.async_set_preset_mode("auto")
+    assert (
+        controller.activate_program_with_commands_for_stove.await_count
+        == command_count_before_fan_requests
+    )
     # 2. None of these actions may send a command without its required description.
     controller.activate_program_with_commands_for_stove.assert_not_awaited()
 
@@ -3556,7 +3716,9 @@ async def test_pellet_level_low_turns_on_when_the_reserve_is_reached(
     stove.Status.sens_liv_pel = True
     controls = await setup_binary_sensors(hass, entry)
     pellet_warning = next(
-        control for control in controls if getattr(control, "_prop", None) == "sens_liv_pel"
+        control
+        for control in controls
+        if getattr(control, "_prop", None) == "sens_liv_pel"
     )
     # 2. The probe sends a new reading (or none at all).
     stove.Status.sens_liv_pel = probe_reading
@@ -3575,7 +3737,9 @@ async def test_pellet_warning_clears_when_probe_is_no_longer_enabled(
     stove.Status.sens_liv_pel = False
     controls = await setup_binary_sensors(hass, entry)
     pellet_warning = next(
-        control for control in controls if getattr(control, "_prop", None) == "sens_liv_pel"
+        control
+        for control in controls
+        if getattr(control, "_prop", None) == "sens_liv_pel"
     )
     assert pellet_warning.is_on is True
     # 2. The enable setting disappears or is turned off, but the raw reading stays false.

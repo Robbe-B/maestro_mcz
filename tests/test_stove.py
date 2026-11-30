@@ -10,12 +10,17 @@ from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.maestro_mcz.const import DOMAIN
 from custom_components.maestro_mcz.coordinator import MczAccountCoordinator
-from custom_components.maestro_mcz.fan import get_supported_fan_configurations
+from custom_components.maestro_mcz.device import get_device_info
+from custom_components.maestro_mcz.entity_description import StoveEntityDescription
 from custom_components.maestro_mcz.maestro import (
     MaestroStove,
     MaestroStoveDeviceMetadata,
 )
-from custom_components.maestro_mcz.maestro.account import MaestroAccount
+from custom_components.maestro_mcz.maestro.cloud import (
+    binding_types,
+    feature_bindings,
+)
+from custom_components.maestro_mcz.maestro.cloud.account import MaestroAccount
 from custom_components.maestro_mcz.maestro.cloud.const import (
     ACTIVATE_PROGRAM_URL,
     PING_URL,
@@ -27,6 +32,9 @@ from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
     MaestroController,
+)
+from custom_components.maestro_mcz.maestro.cloud.fan import (
+    get_supported_fan_configurations,
 )
 from custom_components.maestro_mcz.maestro.cloud.model_value_reader import (
     get_response_value,
@@ -40,7 +48,7 @@ from custom_components.maestro_mcz.maestro.cloud.responses.model import (
     ModelConfiguration,
 )
 from custom_components.maestro_mcz.maestro.cloud.responses.status import Status
-from custom_components.maestro_mcz.maestro.models import model_definitions, models_types
+from custom_components.maestro_mcz.maestro.features.definitions import FEATURES
 
 
 async def test_cloud_provider_uses_only_live_device_operations(controller):
@@ -163,13 +171,17 @@ async def test_interpreted_readings_preserve_the_account_response(
     # 2. Refreshing the account alone does not produce presentation warnings.
     await account.async_refresh()
     assert not [
-        record for record in caplog.records if record.message.startswith("Current state")
+        record
+        for record in caplog.records
+        if record.message.startswith("Current state")
     ]
 
     # 3. Reading through the stove reports unsupported text without rewriting it.
-    interpreted = stove.get_sensor_value(model_definitions.CURRENT_STATE_SENSOR)
+    interpreted = stove.get_sensor_value(feature_bindings.CURRENT_STATE_SENSOR)
     warnings = [
-        record for record in caplog.records if record.message.startswith("Current state")
+        record
+        for record in caplog.records
+        if record.message.startswith("Current state")
     ]
     if unrecognized is None:
         assert not warnings
@@ -193,18 +205,22 @@ async def test_failed_refresh_does_not_diagnose_an_incomplete_reading(
     # 2. Reading after failure does not diagnose an incomplete snapshot.
     await coordinator.async_refresh()
     assert not coordinator.last_update_success
-    stove.get_sensor_value(model_definitions.CURRENT_STATE_SENSOR)
+    stove.get_sensor_value(feature_bindings.CURRENT_STATE_SENSOR)
     assert not [
-        record for record in caplog.records if record.message.startswith("Current state")
+        record
+        for record in caplog.records
+        if record.message.startswith("Current state")
     ]
 
     # 3. Once both replies succeed, using the value reports it exactly once.
     controller.get_stove_status_for_stove.side_effect = None
     await coordinator.async_refresh()
     for _ in range(2):
-        stove.get_sensor_value(model_definitions.CURRENT_STATE_SENSOR)
+        stove.get_sensor_value(feature_bindings.CURRENT_STATE_SENSOR)
     warnings = [
-        record for record in caplog.records if record.message.startswith("Current state")
+        record
+        for record in caplog.records
+        if record.message.startswith("Current state")
     ]
     assert len(warnings) == 1
     assert repr("Unseen phase") in warnings[0].message
@@ -220,7 +236,7 @@ async def test_unrecognized_readings_warn_once_per_stove_lifetime(
     other_stove = MaestroStove(controller, other_info)
     await other_stove.async_init()
     await other_stove.refresh()
-    definition = model_definitions.CURRENT_STATE_SENSOR
+    definition = feature_bindings.CURRENT_STATE_SENSOR
     raw_states = ["Unseen phase", "Other phase"]
 
     # 2. Each original raw value is reported once, not once per refresh or read.
@@ -230,7 +246,9 @@ async def test_unrecognized_readings_warn_once_per_stove_lifetime(
         for _ in range(2):
             assert stove.get_sensor_value(definition) == raw
     warnings = [
-        record for record in caplog.records if record.message.startswith("Current state")
+        record
+        for record in caplog.records
+        if record.message.startswith("Current state")
     ]
     assert len(warnings) == 2
     for raw, warning in zip(raw_states, warnings, strict=True):
@@ -254,36 +272,39 @@ async def test_unrecognized_readings_warn_once_per_stove_lifetime(
         for _ in range(2):
             assert current.get_sensor_value(definition) == raw_states[0]
     warnings = [
-        record for record in caplog.records if record.message.startswith("Current state")
+        record
+        for record in caplog.records
+        if record.message.startswith("Current state")
     ]
     assert len(warnings) == 4
 
 
 @pytest.mark.parametrize("unit,inverted", [(None, False), ("s", True)])
 def test_model_schema_preserves_units_and_alarm_inversion(unit, inverted):
-    """Keep units and alarm inversion in configuration records so settings are not lost."""
+    """Keep presentation units and Cloud alarm interpretation in their respective records."""
     # 1. Configure a delay's unit and whether an alarm's meaning is reversed.
-    number = models_types.NumberMczConfigItem(
-        "Delay",
-        "rit_usc_standby",
-        "rit_usc_standby",
-        "Wait Standby",
-        "auto",
-        "ignition_delay",
-        unit,
-        None,
-        None,
-        True,
-        models_types.MczStoveModelGeneration.M2_PLUS,
+    number = binding_types.CloudNumericSettingBinding(
+        sensor_get_name="rit_usc_standby",
+        sensor_set_name="rit_usc_standby",
+        sensor_set_config_name="Wait Standby",
+        stove_model_generation=binding_types.StoveGeneration.M2_PLUS,
+        feature=FEATURES["ignition_delay"],
+        binding_id="synthetic-control",
     )
-    alarm = models_types.BinarySensorMczConfigItem(
-        "Alarm", "is_in_error", "alarm", None, None, True, inverted=inverted
+    alarm = binding_types.CloudBinaryReadingBinding(
+        sensor_get_name="is_in_error",
+        inverted=inverted,
+        feature=FEATURES["alarm"],
+        binding_id="synthetic-control",
+    )
+    description = StoveEntityDescription(
+        name="Delay", identity_suffix="rit_usc_standby", unit=unit
     )
 
     # 2. Inspect the declared fields and record both configurations.
-    number_fields = {field.name: field for field in fields(number)}
+    number_fields = {field.name: field for field in fields(description)}
     alarm_fields = {field.name: field for field in fields(alarm)}
-    number_record = asdict(number)
+    number_record = asdict(description)
     alarm_record = asdict(alarm)
 
     # 3. Both options belong to the schema, with neutral defaults and supplied values.
@@ -292,6 +313,7 @@ def test_model_schema_preserves_units_and_alarm_inversion(unit, inverted):
     assert alarm_fields["inverted"].type is bool
     assert alarm_fields["inverted"].default is False
     assert number_record["unit"] == unit
+    assert "unit" not in asdict(number)
     assert alarm_record["inverted"] is inverted
 
 
@@ -300,20 +322,20 @@ def test_generic_matching_uses_common_fields_without_generation_selection(
 ):
     """Generic matching must use the supplied fields, not infer a generation or fan-specific map."""
     # 1. Common and generation-specific commands exist, with different groups for M1 and M2+.
-    definition = models_types.FanMczConfigItem(
-        "Fan",
-        "set_vent_v1",
-        "shared",
-        {"manual": "Common"},
-        None,
-        True,
-        None,
-        "mod_lav_att",
+    definition = binding_types.CloudFanBinding(
+        sensor_get_name="set_vent_v1",
+        sensor_set_name="shared",
+        mode_to_configuration_name_mapping={"manual": "Common"},
+        silent_enabled_get_name=None,
+        stove_model_generation=None,
+        mode_sensor_get_name="mod_lav_att",
         sensor_set_config_name="Common",
         sensor_set_name_m1="older",
         sensor_set_name_m2="newer",
         mode_to_configuration_name_mapping_m1={"dynamic": "Older"},
         mode_to_configuration_name_mapping_m2={"auto": "Newer"},
+        feature=FEATURES["room_fan_1"],
+        binding_id="synthetic-control",
     )
     stove.Model.model_configurations = [
         ModelConfiguration(
@@ -334,15 +356,9 @@ def test_generic_matching_uses_common_fields_without_generation_selection(
     original_definition = asdict(definition)
 
     # 2. Call the generic methods directly without generation-specific selection.
-    first = stove.get_first_matching_sensor_configuration_by_model_configuration_name_and_sensor_name(
-        [definition]
-    )
-    matches = stove.get_all_matching_sensor_configurations_by_model_configuration_name_and_sensor_name(
-        [definition]
-    )
-    modes = stove.get_all_matching_sensor_for_all_configurations_by_model_mode_and_sensor_name(
-        [definition]
-    )
+    first = stove.match_first([definition])
+    matches = stove.match_all([definition])
+    modes = stove.match_by_mode([definition])
 
     # 3. Only the common control and common mode map are used; the definition stays intact.
     assert first[0] is definition
@@ -361,10 +377,18 @@ def test_generic_mode_matching_skips_definitions_without_modes(
 ):
     """Definitions without modes must not reuse another control's matches or break discovery."""
     # 1. Only one of two definitions has a mode map, in either catalogue order.
-    definition = models_types.MczConfigItem("Control", None)
+    definition = binding_types.CloudFeatureBinding(
+        stove_model_generation=None,
+        feature=FEATURES["room_setpoint_1"],
+        binding_id="synthetic-control",
+    )
     definition.sensor_set_name = "selected"
     definition.mode_to_configuration_name_mapping = {"manual": "Common"}
-    missing = models_types.MczConfigItem("No modes", None)
+    missing = binding_types.CloudFeatureBinding(
+        stove_model_generation=None,
+        feature=FEATURES["room_setpoint_1"],
+        binding_id="synthetic-control",
+    )
     definitions = [missing, definition] if missing_first else [definition, missing]
     stove.Model.model_configurations = [
         ModelConfiguration(
@@ -380,9 +404,7 @@ def test_generic_mode_matching_skips_definitions_without_modes(
     original_definition = asdict(definition)
 
     # 2. Match the list through the original generic method.
-    modes = stove.get_all_matching_sensor_for_all_configurations_by_model_mode_and_sensor_name(
-        definitions
-    )
+    modes = stove.match_by_mode(definitions)
 
     # 3. Only the definition with modes matches, and neither declaration is modified.
     assert len(modes) == 1
@@ -421,17 +443,15 @@ def test_optional_control_bindings_follow_advertised_commands(
 ):
     """Offer only configured controls, even when the stove uses the default generation."""
     # 1. Declare any combination of bindings on a model with no ping information.
-    definition = models_types.SelectMczConfigItem(
-        "Tones",
-        "toni_buzz",
-        common,
-        "Toni",
-        "tones",
-        None,
-        True,
+    definition = binding_types.CloudChoiceSettingBinding(
+        sensor_get_name="toni_buzz",
+        sensor_set_name=common,
+        sensor_set_config_name="Toni",
         value_mappings={"0": "Silent"},
         sensor_set_name_m1=m1,
         sensor_set_name_m2=m2,
+        feature=FEATURES["tones"],
+        binding_id="synthetic-control",
     )
     stove.Model.model_configurations = [
         ModelConfiguration(
@@ -444,12 +464,12 @@ def test_optional_control_bindings_follow_advertised_commands(
             }
         )
     ]
-    assert stove.model_generation is models_types.MczStoveModelGeneration.M2_PLUS
+    assert stove.model_generation is binding_types.StoveGeneration.M2_PLUS
     original_definition = asdict(definition)
 
     # 2. Match all advertised bindings and the first preferred binding separately.
-    matches = stove.get_supported_sensor_configurations([definition]) or []
-    first = stove.get_first_supported_sensor_configuration([definition])
+    matches = stove.match_supported([definition]) or []
+    first = stove.match_first_supported([definition])
     matched_names = [matched.configuration.sensor_name for _, matched in matches]
 
     # 3. Both controls retain the previous order; absent controls are never invented.
@@ -460,11 +480,11 @@ def test_optional_control_bindings_follow_advertised_commands(
     else:
         assert first is None
     for config, matched in matches:
-        assert isinstance(config, models_types.SelectMczConfigItem)
+        assert isinstance(config, binding_types.CloudChoiceSettingBinding)
         assert config is definition
         assert config.value_mappings == {"0": "Silent"}
     assert asdict(definition) == original_definition
-    repeated = stove.get_supported_sensor_configurations([definition]) or []
+    repeated = stove.match_supported([definition]) or []
     assert [matched.configuration.sensor_name for _, matched in repeated] == expected
     assert all(config is definition for config, _ in repeated)
 
@@ -489,22 +509,20 @@ def test_generation_fan_groups_and_mode_names_remain_independent(stove, configur
             ("set_mod", ["mod_funz", "m1_mod_lav_att"]),
         ]
     ]
-    original_fan = asdict(model_definitions.supported_fans[0])
-    original_mode = asdict(model_definitions.supported_climate_function_modes[0])
+    original_fan = asdict(feature_bindings.supported_fans[0])
+    original_mode = asdict(feature_bindings.supported_climate_modes[0])
 
     # 2. Resolve fan groups and climate renames using the advertised control names.
     fan_matches = get_supported_fan_configurations(
-        stove, model_definitions.supported_fans
+        stove, feature_bindings.supported_fans
     )
-    mode_matches = stove.get_supported_sensor_configurations(
-        model_definitions.supported_climate_function_modes
-    )
+    mode_matches = stove.match_supported(feature_bindings.supported_climate_modes)
 
     # 3. Each command keeps its own mode groups without rewriting the shared settings.
     assert len(fan_matches) == 2
     newer_fan, newer_groups = fan_matches[0]
     older_fan, older_groups = fan_matches[1]
-    assert newer_fan is model_definitions.supported_fans[0]
+    assert newer_fan is feature_bindings.supported_fans[0]
     assert older_fan is newer_fan
     assert (
         newer_groups.mode_configurations["manual"].configuration.sensor_name
@@ -518,10 +536,8 @@ def test_generation_fan_groups_and_mode_names_remain_independent(stove, configur
     assert list(older_groups.mode_configurations) == ["manual", "dynamic"]
     assert mode_matches[0][1].configuration.sensor_name == "mod_funz"
     assert mode_matches[1][1].configuration.sensor_name == "m1_mod_lav_att"
-    assert asdict(model_definitions.supported_fans[0]) == original_fan
-    assert (
-        asdict(model_definitions.supported_climate_function_modes[0]) == original_mode
-    )
+    assert asdict(feature_bindings.supported_fans[0]) == original_fan
+    assert asdict(feature_bindings.supported_climate_modes[0]) == original_mode
 
 
 def test_generation_bindings_inherit_common_mappings_and_can_override_with_empty(
@@ -529,28 +545,28 @@ def test_generation_bindings_inherit_common_mappings_and_can_override_with_empty
 ):
     """Both commands can use common fan groups without rewriting their declared overrides."""
     # 1. A shared mode map applies to both bindings, while the older rename is empty.
-    fan = models_types.FanMczConfigItem(
-        "Shared fan",
-        "set_vent_v1",
-        None,
-        {"manual": "Manuale"},
-        None,
-        True,
-        None,
-        "mod_lav_att",
+    fan = binding_types.CloudFanBinding(
+        sensor_get_name="set_vent_v1",
+        sensor_set_name=None,
+        mode_to_configuration_name_mapping={"manual": "Manuale"},
+        silent_enabled_get_name=None,
+        stove_model_generation=None,
+        mode_sensor_get_name="mod_lav_att",
         sensor_set_name_m1="older",
         sensor_set_name_m2="newer",
+        feature=FEATURES["room_fan_1"],
+        binding_id="synthetic-control",
     )
-    mode = models_types.ClimateFunctionModeMczConfigItem(
-        "Mode",
-        "mod_lav_att",
-        None,
-        "Manuale",
-        True,
+    mode = binding_types.CloudClimateModeBinding(
+        sensor_get_name="mod_lav_att",
+        sensor_set_name=None,
+        sensor_set_config_name="Manuale",
         api_mappings_key_rename={"dynamic": "auto"},
         sensor_set_name_m1="older",
         sensor_set_name_m2="newer",
         api_mappings_key_rename_m1={},
+        feature=FEATURES["room_setpoint_1"],
+        binding_id="synthetic-control",
     )
     original_mode = asdict(mode)
     stove.Model.model_configurations = [
@@ -567,7 +583,7 @@ def test_generation_bindings_inherit_common_mappings_and_can_override_with_empty
 
     # 2. Discover both bindings without a generation hint.
     fans = get_supported_fan_configurations(stove, [fan])
-    modes = stove.get_supported_sensor_configurations([mode])
+    modes = stove.match_supported([mode])
 
     # 3. Shared fan groups stay available and climate overrides remain on the declaration.
     assert [list(groups.mode_configurations) for _, groups in fans] == [
@@ -587,14 +603,17 @@ def test_matched_binding_does_not_change_default_response_source(
 ):
     """An older command still works while a stove without a ping uses newer-model readings."""
     # 1. The model advertises an older control, but has no generation-identifying ping.
-    definition = models_types.MczConfigItem(
-        "Target", None, sensor_set_name_m1="older_target"
+    definition = binding_types.CloudFeatureBinding(
+        stove_model_generation=None,
+        sensor_set_name_m1="older_target",
+        feature=FEATURES["room_setpoint_1"],
+        binding_id="synthetic-control",
     )
     definition.sensor_get_name = "set_amb1"
     definition.sensor_set_config_name = "Set_amb_temp"
     definition.value_response_source = {
-        models_types.MczStoveModelGeneration.M1: models_types.MczResponseSource.STATUS,
-        models_types.MczStoveModelGeneration.M2_PLUS: models_types.MczResponseSource.STATE,
+        binding_types.StoveGeneration.M1: binding_types.CloudResponseSource.STATUS,
+        binding_types.StoveGeneration.M2_PLUS: binding_types.CloudResponseSource.STATE,
     }
     stove.Model.model_configurations = [
         ModelConfiguration(
@@ -611,7 +630,7 @@ def test_matched_binding_does_not_change_default_response_source(
     stove.State.set_amb1 = 0
 
     # 2. Resolve the concrete command while reading with the actual detected generation.
-    resolved, matched = stove.get_first_supported_sensor_configuration([definition])
+    resolved, matched = stove.match_first_supported([definition])
     reading = get_response_value(
         resolved,
         stove.State,
@@ -622,7 +641,7 @@ def test_matched_binding_does_not_change_default_response_source(
     # 3. The M1 command works, but the M2+ source and real zero stay intact.
     assert matched.configuration.sensor_name == "older_target"
     assert resolved is definition
-    assert stove.model_generation is models_types.MczStoveModelGeneration.M2_PLUS
+    assert stove.model_generation is binding_types.StoveGeneration.M2_PLUS
     assert reading == 0
     assert resolved.value_response_source == definition.value_response_source
     assert resolved.value_response_source is definition.value_response_source
@@ -633,7 +652,7 @@ def test_shared_definition_keeps_two_stove_commands_separate(
 ):
     """Finding an older stove's control must not change a newer stove's selected command."""
     # 1. Two stove instances share one temperature definition but advertise different controls.
-    definition = model_definitions.supported_thermostats[0]
+    definition = feature_bindings.supported_room_thermostats[0]
     older_stove = MaestroStove(
         controller, controller.retrieve_linked_stove_infos.return_value[0]
     )
@@ -658,12 +677,8 @@ def test_shared_definition_keeps_two_stove_commands_separate(
     original_definition = asdict(definition)
 
     # 2. Find the newer stove's command, then the older stove's command.
-    newer_settings, newer_control = stove.get_first_supported_sensor_configuration(
-        [definition]
-    )
-    older_settings, older_control = (
-        older_stove.get_first_supported_sensor_configuration([definition])
-    )
+    newer_settings, newer_control = stove.match_first_supported([definition])
+    older_settings, older_control = older_stove.match_first_supported([definition])
 
     # 3. Only model controls differ; the shared declaration and earlier match stay unchanged.
     assert newer_settings is definition
@@ -754,7 +769,9 @@ async def test_m1_refresh_requests_parameters_then_info(stove, controller, m1_pi
         ("sleep", 1),
     ]
     controller.do_ping_for_stove.assert_not_awaited()
-    activation_calls = controller.activate_program_with_commands_for_stove.await_args_list
+    activation_calls = (
+        controller.activate_program_with_commands_for_stove.await_args_list
+    )
     for expected_value, activation in enumerate(activation_calls):
         device_id, model_id, configuration_id, sensor_set_id, commands, callback = (
             activation.args
@@ -777,7 +794,7 @@ async def test_m1_refresh_ignores_empty_ping_and_overview_groups(
 ):
     """Use M1's read group, not overview controls, so required reads still run."""
     # 1. Describe the M1 layout, including another group exposing the same sensor.
-    read_group = stove.get_model_configuration_by_model_configuration_name("PING STOVE")
+    read_group = stove.find_group("PING STOVE")
     read_group.configuration_id = "fbd50f73-952b-47c2-814b-2de92f434369"
     m1_ping.sensor_id = "429bb4ca-9618-4e9b-9172-1826f2b967d9"
 
@@ -803,7 +820,9 @@ async def test_m1_refresh_ignores_empty_ping_and_overview_groups(
         await stove.refresh()
 
     # 3. Both reads must address PING STOVE, ignoring the groups placed before it.
-    activation_calls = controller.activate_program_with_commands_for_stove.await_args_list
+    activation_calls = (
+        controller.activate_program_with_commands_for_stove.await_args_list
+    )
     assert len(activation_calls) == 2
     for expected_value, activation in enumerate(activation_calls):
         configuration_id = activation.args[2]
@@ -819,9 +838,7 @@ async def test_m1_refresh_ignores_empty_ping_and_overview_groups(
 
 
 @pytest.mark.parametrize("accepted", [True, False])
-async def test_m1_cloud_request_serialization_and_rejection(
-    stove, m1_ping, accepted
-):
+async def test_m1_cloud_request_serialization_and_rejection(stove, m1_ping, accepted):
     """Send the correct M1 cloud messages and stop immediately if a read is rejected."""
     # 1. Use the real HTTP-request builder with an accepted or rejected reply.
     api = MaestroController(Mock(), "test-user", "test-password")
@@ -841,11 +858,7 @@ async def test_m1_cloud_request_serialization_and_rejection(
         ),
     ):
         if accepted:
-            ping = (
-                stove.get_sensor_configuration_by_model_configuration_name_and_sensor_name(
-                    "PING STOVE", "m1_cod_for_spe_mqtt"
-                )
-            )
+            ping = stove.find_control("PING STOVE", "m1_cod_for_spe_mqtt")
             await stove._cloud_provider.async_ping(ping)
         else:
             with pytest.raises(MaestroConnectionException, match="Read request failed"):
@@ -867,7 +880,9 @@ async def test_m1_cloud_request_serialization_and_rejection(
                 "ModelId": "model-1",
                 "ConfigurationId": "config-m1-ping",
                 "SensorSetTypeId": "sensors-1",
-                "Commands": [{"SensorId": "id-m1_cod_for_spe_mqtt", "Value": read_value}],
+                "Commands": [
+                    {"SensorId": "id-m1_cod_for_spe_mqtt", "Value": read_value}
+                ],
             },
         )
         expected_requests.append(expected_request)
@@ -909,7 +924,7 @@ async def test_m1_invalid_ping_descriptor_fails_without_sending(
 async def test_m1_missing_ping_configuration_id_fails(stove, controller, m1_ping):
     """Do not address an M1 command when the cloud omitted its configuration ID."""
     # 1. Remove the ID that identifies the command group.
-    ping_group = stove.get_model_configuration_by_model_configuration_name("PING STOVE")
+    ping_group = stove.find_group("PING STOVE")
     ping_group.configuration_id = None
     controller.reset_mock()
     # 2. The refresh fails before sending an unaddressed command.
@@ -933,7 +948,6 @@ async def test_m1_ping_failure_stops_refresh(
         activation_results.insert(0, None)
     controller.activate_program_with_commands_for_stove.side_effect = activation_results
     with (
-        patch.object(stove, "_on_authentication_failed") as start_reauth,
         patch(
             "custom_components.maestro_mcz.maestro.cloud.provider.asyncio.sleep",
             new_callable=AsyncMock,
@@ -950,7 +964,6 @@ async def test_m1_ping_failure_stops_refresh(
     controller.get_stove_status_for_stove.assert_not_awaited()
     controller.get_stove_state_for_stove.assert_not_awaited()
     assert not stove.is_connected
-    start_reauth.assert_not_called()
 
 
 @pytest.mark.parametrize("group_name", ["cod_for_spe_mqtt", "PING STOVE"])
@@ -990,7 +1003,7 @@ async def test_m2_refresh_uses_only_dedicated_ping(
     m2_ping.mappings["Ping"] = value
     m2_ping.sensor_id = sensor_id
     stove.Model.model_name = f"Synthetic {product_type} Stove"
-    ping_group = stove.get_model_configuration_by_model_configuration_name("PING STOVE")
+    ping_group = stove.find_group("PING STOVE")
     ping_group.configuration_name = group_name
     ping_group.configuration_id = configuration_id
     controller.reset_mock()
@@ -1032,7 +1045,7 @@ async def test_m2_refresh_ignores_both_configuration_ping_groups(
 ):
     """Avoid configuration commands even when a model advertises both ping layouts."""
     # 1. Keep the older layout and add a sensor-named group with different command IDs.
-    older_group = stove.get_model_configuration_by_model_configuration_name("PING STOVE")
+    older_group = stove.find_group("PING STOVE")
     sensor_named_group = deepcopy(older_group)
     sensor_named_group.configuration_name = "cod_for_spe_mqtt"
     sensor_named_group.configuration_id = "config-sensor-named-ping"
@@ -1053,9 +1066,7 @@ async def test_m2_refresh_ignores_both_configuration_ping_groups(
 
 
 @pytest.mark.parametrize("accepted", [True, False])
-async def test_m2_cloud_request_serialization_and_rejection(
-    stove, m2_ping, accepted
-):
+async def test_m2_cloud_request_serialization_and_rejection(stove, m2_ping, accepted):
     """Send only the dedicated ping and report rejection instead of trying a command."""
     # 1. Accept or reject the dedicated ping through the real request builder.
     api = MaestroController(Mock(), "test-user", "test-password")
@@ -1084,9 +1095,7 @@ async def test_retained_m2_configuration_helper_serialization_and_rejection(
 ):
     """Keep the unused helper's request contract intact without enabling it in refresh."""
     # 1. Call the retained helper directly, with an accepted or rejected command.
-    ping = stove.get_sensor_configuration_by_model_configuration_name_and_sensor_name(
-        "PING STOVE", "cod_for_spe_mqtt"
-    )
+    ping = stove.find_control("PING STOVE", "cod_for_spe_mqtt")
     api = MaestroController(Mock(), "test-user", "test-password")
     stove._cloud_provider._controller = api
     failure = MaestroConnectionException("Ping request failed")
@@ -1135,9 +1144,7 @@ async def test_retained_m2_configuration_helper_rejects_invalid_descriptor(
     """Keep the unused helper safe against invalid commands if it is called explicitly."""
     # 1. Damage one field in the retained helper's command description.
     setattr(m2_ping, attribute, value)
-    ping = stove.get_sensor_configuration_by_model_configuration_name_and_sensor_name(
-        "PING STOVE", "cod_for_spe_mqtt"
-    )
+    ping = stove.find_control("PING STOVE", "cod_for_spe_mqtt")
     controller.reset_mock()
     # 2. Exercise the helper directly; normal refresh does not use it.
     await stove._cloud_provider.async_ping_configuration(ping)
@@ -1154,11 +1161,9 @@ async def test_retained_m2_configuration_helper_rejects_missing_group_id(
 ):
     """Prevent the unused helper from sending an incorrectly addressed command."""
     # 1. Remove the address of the retained helper's command group.
-    ping_group = stove.get_model_configuration_by_model_configuration_name("PING STOVE")
+    ping_group = stove.find_group("PING STOVE")
     ping_group.configuration_id = None
-    ping = stove.get_sensor_configuration_by_model_configuration_name_and_sensor_name(
-        "PING STOVE", "cod_for_spe_mqtt"
-    )
+    ping = stove.find_control("PING STOVE", "cod_for_spe_mqtt")
     controller.reset_mock()
     # 2. Call the helper explicitly, independently of HA refresh.
     await stove._cloud_provider.async_ping_configuration(ping)
@@ -1201,9 +1206,7 @@ async def test_m2_ping_failure_contract(
     assert not stove.is_connected
 
 
-async def test_m2_dedicated_ping_runs_on_every_refresh(
-    stove, controller, m2_ping
-):
+async def test_m2_dedicated_ping_runs_on_every_refresh(stove, controller, m2_ping):
     """Keep every cycle up to date using only the dedicated ping, even after reloading."""
     # 1. Ignore the fixture's earlier calls and run two consecutive refreshes.
     controller.reset_mock()
@@ -1228,9 +1231,7 @@ async def test_retained_m2_configuration_helper_retries_after_rejection(
 ):
     """Allow explicit helper calls to recover without enabling commands during refresh."""
     # 1. Reject the first direct helper call, then accept the next two.
-    ping = stove.get_sensor_configuration_by_model_configuration_name_and_sensor_name(
-        "PING STOVE", "cod_for_spe_mqtt"
-    )
+    ping = stove.find_control("PING STOVE", "cod_for_spe_mqtt")
     controller.reset_mock()
     controller.activate_program_with_commands_for_stove.side_effect = [
         MaestroConnectionException("preparation failed"),
@@ -1254,9 +1255,7 @@ async def test_retained_m2_configuration_helper_propagates_authentication_failur
 ):
     """Keep login failures visible if the unused configuration helper is called directly."""
     # 1. Make a direct configuration request fail because the account is not authorized.
-    ping = stove.get_sensor_configuration_by_model_configuration_name_and_sensor_name(
-        "PING STOVE", "cod_for_spe_mqtt"
-    )
+    ping = stove.find_control("PING STOVE", "cod_for_spe_mqtt")
     controller.reset_mock()
     controller.activate_program_with_commands_for_stove.side_effect = (
         MaestroAuthenticationException("authentication failed")
@@ -1280,8 +1279,8 @@ async def test_m2_authentication_failure_recovers_on_next_refresh(
     """Recover after login is repaired, without suppressing the original authentication error."""
     # 1. Make the dedicated ping reject the account's authentication.
     controller.reset_mock()
-    controller.do_ping_for_stove.side_effect = (
-        MaestroAuthenticationException("authentication failed")
+    controller.do_ping_for_stove.side_effect = MaestroAuthenticationException(
+        "authentication failed"
     )
     # 2. The failed login stops the cycle before readings can be fetched.
     with pytest.raises(MaestroAuthenticationException):
@@ -1368,7 +1367,9 @@ async def test_m1_read_failure_recovers_on_next_cycle(
         controller.reset_mock()
         await stove.refresh()
     # 3. The recovered cycle starts over with parameters, then information.
-    activation_calls = controller.activate_program_with_commands_for_stove.await_args_list
+    activation_calls = (
+        controller.activate_program_with_commands_for_stove.await_args_list
+    )
     sent_read_values = [activation.args[4][0].Value for activation in activation_calls]
     assert sent_read_values == [0, 1]
     assert stove.is_connected
@@ -1384,10 +1385,12 @@ async def test_missing_ping_descriptor_keeps_dedicated_endpoint(stove, controlle
     controller.activate_program_with_commands_for_stove.assert_not_awaited()
 
 
-async def test_m1_descriptor_takes_priority_over_m2(stove, controller, m1_ping, m2_ping):
+async def test_m1_descriptor_takes_priority_over_m2(
+    stove, controller, m1_ping, m2_ping
+):
     """Prefer M1's known read sequence if a description contains both kinds of command."""
     # 1. Put both command descriptions in the same group.
-    group = stove.get_model_configuration_by_model_configuration_name("PING STOVE")
+    group = stove.find_group("PING STOVE")
     group.configurations.append(m2_ping)
     controller.reset_mock()
     with patch(
@@ -1397,7 +1400,9 @@ async def test_m1_descriptor_takes_priority_over_m2(stove, controller, m1_ping, 
         # 2. Run one refresh without waiting in real time.
         await stove.refresh()
     # 3. Only M1's two reads are sent, not the newer-model ping.
-    activation_calls = controller.activate_program_with_commands_for_stove.await_args_list
+    activation_calls = (
+        controller.activate_program_with_commands_for_stove.await_args_list
+    )
     sent_read_values = [activation.args[4][0].Value for activation in activation_calls]
     assert sent_read_values == [0, 1]
     controller.do_ping_for_stove.assert_not_awaited()
@@ -1430,7 +1435,9 @@ async def test_mixed_generation_account_keeps_ping_requests_separate(
     # 3. The first stove uses M1 reads; only the second uses the ordinary ping.
     assert sleep.await_args_list == [call(1), call(1)]
     controller.do_ping_for_stove.assert_awaited_once_with("device-2", "Living Room")
-    activation_calls = controller.activate_program_with_commands_for_stove.await_args_list
+    activation_calls = (
+        controller.activate_program_with_commands_for_stove.await_args_list
+    )
     addressed_device_ids = [activation.args[0] for activation in activation_calls]
     assert addressed_device_ids == ["device-1", "device-1"]
 
@@ -1445,7 +1452,7 @@ async def test_stove_identity_connectivity_and_device_info(stove):
     assert stove.UniqueCode == "SERIAL-001"
 
     # 2. HA's device information should show this stove and its supplied software details.
-    device_info = stove.get_device_info()
+    device_info = get_device_info(stove)
     assert device_info.identifiers == {("maestro_mcz", "SERIAL-001")}
     assert device_info.model == "Synthetic Air Stove"
     assert device_info.serial_number == "BOARD-001"
@@ -1454,7 +1461,7 @@ async def test_stove_identity_connectivity_and_device_info(stove):
     # 3. Going offline changes availability, not the known serial or firmware.
     stove._cloud_provider._is_stove_connected = False
     assert not stove.is_connected
-    assert stove.get_device_info() == device_info
+    assert get_device_info(stove) == device_info
 
 
 @pytest.mark.parametrize(
@@ -1498,7 +1505,7 @@ async def test_device_info_uses_only_reported_motherboard_details(
     # 2. Read the stove normally before building its Home Assistant device information.
     await living_room_stove.async_init()
     await living_room_stove.refresh()
-    device_info = living_room_stove.get_device_info()
+    device_info = get_device_info(living_room_stove)
     motherboard_details = {
         key: value
         for key, value in device_info.as_dict().items()
@@ -1550,7 +1557,7 @@ async def test_m1_board_type_uses_sensor_set_mapping(
         await older_stove.refresh()
 
     # 3. Only recognized labels accompany the unchanged firmware; hardware stays unset.
-    device_info = older_stove.get_device_info()
+    device_info = get_device_info(older_stove)
     assert device_info.sw_version == expected_firmware
     assert "hw_version" not in device_info.as_dict()
 
@@ -1566,7 +1573,7 @@ async def test_board_type_arriving_later_combines_with_known_firmware(controller
     )
     await living_room_stove.async_init()
     await living_room_stove.refresh()
-    assert living_room_stove.get_device_info().sw_version == "0016"
+    assert get_device_info(living_room_stove).sw_version == "0016"
 
     # 2. A later report supplies only board type.
     controller.get_stove_status_for_stove.return_value = Status(
@@ -1575,25 +1582,25 @@ async def test_board_type_arriving_later_combines_with_known_firmware(controller
     await living_room_stove.refresh()
 
     # 3. Both known details remain visible, including the version's leading zeros.
-    assert living_room_stove.get_device_info().sw_version == "DM2.AIR.0016"
+    assert get_device_info(living_room_stove).sw_version == "DM2.AIR.0016"
 
 
 @pytest.mark.parametrize(
     ("generation", "reported", "expected"),
     [
-        (models_types.MczStoveModelGeneration.M1, 1, "TA08"),
-        (models_types.MczStoveModelGeneration.M1, 27, "SC24-HYD"),
-        (models_types.MczStoveModelGeneration.M1, 49, "VALMO-BR"),
-        (models_types.MczStoveModelGeneration.M1, "Already named", "Already named"),
-        (models_types.MczStoveModelGeneration.M1, 0, None),
-        (models_types.MczStoveModelGeneration.M1, 999, None),
-        (models_types.MczStoveModelGeneration.M1, False, None),
-        (models_types.MczStoveModelGeneration.M1, 27.0, None),
-        (models_types.MczStoveModelGeneration.M1, "27", None),
-        (models_types.MczStoveModelGeneration.M1, None, None),
-        (models_types.MczStoveModelGeneration.M1, " ", None),
-        (models_types.MczStoveModelGeneration.M2_PLUS, "DB-001", "DB-001"),
-        (models_types.MczStoveModelGeneration.M2_PLUS, 27, None),
+        (binding_types.StoveGeneration.M1, 1, "TA08"),
+        (binding_types.StoveGeneration.M1, 27, "SC24-HYD"),
+        (binding_types.StoveGeneration.M1, 49, "VALMO-BR"),
+        (binding_types.StoveGeneration.M1, "Already named", "Already named"),
+        (binding_types.StoveGeneration.M1, 0, None),
+        (binding_types.StoveGeneration.M1, 999, None),
+        (binding_types.StoveGeneration.M1, False, None),
+        (binding_types.StoveGeneration.M1, 27.0, None),
+        (binding_types.StoveGeneration.M1, "27", None),
+        (binding_types.StoveGeneration.M1, None, None),
+        (binding_types.StoveGeneration.M1, " ", None),
+        (binding_types.StoveGeneration.M2_PLUS, "DB-001", "DB-001"),
+        (binding_types.StoveGeneration.M2_PLUS, 27, None),
     ],
 )
 def test_active_database_resolves_names_without_showing_unmapped_numbers(
@@ -1641,10 +1648,10 @@ async def test_stove_refresh_and_command_contract(stove, controller):
 @pytest.mark.parametrize(
     "failure_type", [MaestroAuthenticationException, MaestroConnectionException]
 )
-async def test_stove_user_commands_report_failures_without_replay(
-    stove, controller, multiple_commands, failure_type
+async def test_stove_user_commands_report_failures_without_resending(
+    stove, controller, coordinator, entry, hass, multiple_commands, failure_type
 ):
-    """Keep failed commands visible to the user without replaying them or reporting success."""
+    """Keep command failures visible without resending them or reporting success."""
     # 1. Prepare one setting or a batch, and reject it at the cloud boundary.
     commands = [ProgramCommand("power", False)]
     if multiple_commands:
@@ -1656,8 +1663,9 @@ async def test_stove_user_commands_report_failures_without_replay(
 
     # 2. Call the stove directly, as the entity platforms do.
     with (
-        patch.object(stove, "_on_authentication_failed") as start_reauth,
+        patch.object(entry, "async_start_reauth") as start_reauth,
         pytest.raises(HomeAssistantError) as raised,
+        coordinator.command_errors(),
     ):
         if multiple_commands:
             await stove.activateProgramMultipleCommands(
@@ -1674,7 +1682,7 @@ async def test_stove_user_commands_report_failures_without_replay(
     success_callback.assert_not_called()
     if failure_type is MaestroAuthenticationException:
         assert raised.value.translation_key == "command_invalid_auth"
-        start_reauth.assert_called_once_with()
+        start_reauth.assert_called_once_with(hass)
     else:
         assert raised.value.translation_key == "command_cannot_connect"
         assert raised.value.translation_placeholders == {"error": "command rejected"}
@@ -1714,11 +1722,10 @@ async def test_stove_without_ha_callback_still_reports_auth_failure(controller):
     send_command = controller.activate_program_with_commands_for_stove
     send_command.side_effect = failure
     # 2. Try a setting without any HA entry to notify.
-    with pytest.raises(HomeAssistantError) as raised:
+    with pytest.raises(MaestroAuthenticationException) as raised:
         await standalone_stove.activateProgram("power", "config-1", False)
-    # 3. The caller still receives the translated failure and its original cause.
-    assert raised.value.translation_key == "command_invalid_auth"
-    assert raised.value.__cause__ is failure
+    # 3. Without an HA boundary, callers receive the exact transport failure.
+    assert raised.value is failure
     send_command.assert_awaited_once()
 
 
@@ -1764,11 +1771,11 @@ async def test_all_commands_share_transient_retries(
                 "config-1", commands, success_callback
             )
         else:
-            with pytest.raises(HomeAssistantError) as raised:
+            with pytest.raises(MaestroConnectionException) as raised:
                 await stove.activateProgramMultipleCommands(
                     "config-1", commands, success_callback
                 )
-            assert raised.value.translation_key == "command_cannot_connect"
+            assert "Maestro request" in str(raised.value)
 
     # 3. Every command uses the same budget; only confirmed success runs the callback.
     expected_attempts = 3 if outage_persists else 2
@@ -1846,16 +1853,12 @@ async def test_reading_failure_cannot_hide_account_wide_error(
 def test_model_configuration_lookup_and_missing_values(stove):
     """Find controls despite harmless name differences, without guessing missing controls."""
     # 1. Group names may have different capitalization or surrounding spaces.
-    power_group = stove.get_model_configuration_by_model_configuration_name(
-        "  spegnimento "
-    )
+    power_group = stove.find_group("  spegnimento ")
     assert power_group.configuration_id == "config-Spegnimento"
-    assert stove.get_model_configuration_by_model_configuration_name(None) is None
-    assert stove.get_model_configuration_by_model_configuration_name("missing") is None
+    assert stove.find_group(None) is None
+    assert stove.find_group("missing") is None
     # 2. Sensor names also ignore capitalization; missing names yield no control.
-    find_sensor = (
-        stove.get_sensor_configuration_by_model_configuration_name_and_sensor_name
-    )
+    find_sensor = stove.find_control
     power_sensor = find_sensor("Spegnimento", "COM_ON_OFF")
     assert power_sensor.configuration.sensor_id == "id-com_on_off"
     assert find_sensor("missing", "com_on_off") is None
@@ -1866,23 +1869,23 @@ def test_model_configuration_lookup_and_missing_values(stove):
 def test_generation_discovery_and_fan_mode_grouping(stove):
     """Discover supported controls and fan modes without creating nonexistent controls."""
     # 1. Search the model for the first matching power control and all number controls.
-    find_first_control = stove.get_first_supported_sensor_configuration
-    find_all_controls = stove.get_supported_sensor_configurations
+    find_first_control = stove.match_first_supported
+    find_all_controls = stove.match_supported
     power_setting, power_configuration = find_first_control(
-        model_definitions.supported_power_settings
+        feature_bindings.supported_power_settings
     )
-    assert power_setting is model_definitions.supported_power_settings[0]
+    assert power_setting is feature_bindings.supported_power_settings[0]
     assert power_configuration.configuration.sensor_name == "com_on_off"
     assert find_first_control([]) is None
     assert find_all_controls([]) is None
-    assert len(find_all_controls(model_definitions.supported_numbers)) == 1
+    assert len(find_all_controls(feature_bindings.supported_numeric_settings)) == 1
 
     # 2. One fan can belong to several modes; keep those modes grouped together.
     fan_matches = get_supported_fan_configurations(
         stove,
         [
             fan
-            for fan in model_definitions.supported_fans
+            for fan in feature_bindings.supported_fans
             if (
                 fan.mode_to_configuration_name_mapping is not None
                 or fan.mode_to_configuration_name_mapping_m1 is not None
@@ -1912,15 +1915,15 @@ def test_generation_one_configuration_aliases(stove):
                 config.sensor_name, config.sensor_name
             )
     # 2. Discovery should now choose M1 power and temperature controls.
-    find_control = stove.get_first_supported_sensor_configuration
+    find_control = stove.match_first_supported
     power_setting, power_configuration = find_control(
-        model_definitions.supported_power_settings
+        feature_bindings.supported_power_settings
     )
     thermostat_setting, thermostat_configuration = find_control(
-        model_definitions.supported_thermostats
+        feature_bindings.supported_room_thermostats
     )
-    assert power_setting is model_definitions.supported_power_settings[0]
-    assert thermostat_setting is model_definitions.supported_thermostats[0]
+    assert power_setting is feature_bindings.supported_power_settings[0]
+    assert thermostat_setting is feature_bindings.supported_room_thermostats[0]
     assert power_configuration.configuration.sensor_name == "m1_stato_stufa"
     assert thermostat_configuration.configuration.sensor_name == "m1_set_amb1"
 
@@ -1933,49 +1936,49 @@ def test_generation_one_configuration_aliases(stove):
             "m1_cod_for_spe_mqtt",
             "com_on_off",
             "Newer-looking product",
-            models_types.MczStoveModelGeneration.M1,
+            binding_types.StoveGeneration.M1,
         ),
         (
             "cod_for_spe_mqtt",
             "cod_for_spe_mqtt",
             "m1_stato_stufa",
             "M1 example",
-            models_types.MczStoveModelGeneration.M2_PLUS,
+            binding_types.StoveGeneration.M2_PLUS,
         ),
         (
             "PING STOVE",
             "cod_for_spe_mqtt",
             "m1_stato_stufa",
             "M3 example",
-            models_types.MczStoveModelGeneration.M2_PLUS,
+            binding_types.StoveGeneration.M2_PLUS,
         ),
         (
             None,
             None,
             "m1_stato_stufa",
             "M1 example",
-            models_types.MczStoveModelGeneration.M2_PLUS,
+            binding_types.StoveGeneration.M2_PLUS,
         ),
         (
             None,
             None,
             "com_on_off",
             "M2 example",
-            models_types.MczStoveModelGeneration.M2_PLUS,
+            binding_types.StoveGeneration.M2_PLUS,
         ),
         (
             "unrecognized",
             "cod_for_spe_mqtt",
             "com_on_off",
             "M2 example",
-            models_types.MczStoveModelGeneration.M2_PLUS,
+            binding_types.StoveGeneration.M2_PLUS,
         ),
         (
             "PING STOVE",
             "unrecognized",
             "m1_stato_stufa",
             "M1 example",
-            models_types.MczStoveModelGeneration.M2_PLUS,
+            binding_types.StoveGeneration.M2_PLUS,
         ),
     ],
 )
@@ -1991,12 +1994,11 @@ def test_model_generation_uses_ping_when_board_identity_is_unknown(
     """Use ping for an unknown board, rather than guessing from names or power controls."""
     # 1. Give an unknown board controls and a name that need not match its ping.
     stove.Model.model_name = model_name
-    power_configuration = stove.get_sensor_configuration_by_model_configuration_name_and_sensor_name(
-        "Spegnimento", "com_on_off"
-    )
+    power_configuration = stove.find_control("Spegnimento", "com_on_off")
     power_configuration.configuration.sensor_name = power_sensor
     stove.Model.model_configurations = [
-        group for group in stove.Model.model_configurations
+        group
+        for group in stove.Model.model_configurations
         if group.configuration_name not in ("cod_for_spe_mqtt", "PING STOVE")
     ]
     if ping_group is not None:
@@ -2034,20 +2036,20 @@ def test_model_generation_before_model_is_loaded(controller):
     detected_generation = unloaded_stove.model_generation
 
     # 3. No model data uses the same M2+ default as an unrecognized ping.
-    assert detected_generation is models_types.MczStoveModelGeneration.M2_PLUS
+    assert detected_generation is binding_types.StoveGeneration.M2_PLUS
 
 
 def test_model_generation_recognizes_m1_read_channel_without_power(stove, m1_ping):
     """Recognize M1's read channel even when its power control is missing."""
     # 1. Keep the M1 read channel but remove the known power control.
-    power_group = stove.get_model_configuration_by_model_configuration_name("Spegnimento")
+    power_group = stove.find_group("Spegnimento")
     stove.Model.model_configurations.remove(power_group)
 
     # 2. Detect the generation from the remaining known M1 marker.
     detected_generation = stove.model_generation
 
     # 3. Missing power controls must not cause misleading M1 consumption requests.
-    assert detected_generation is models_types.MczStoveModelGeneration.M1
+    assert detected_generation is binding_types.StoveGeneration.M1
 
 
 async def test_multiple_stoves_keep_identity_and_commands_separate(
@@ -2065,8 +2067,8 @@ async def test_multiple_stoves_keep_identity_and_commands_separate(
     account = MaestroAccount(controller, [stove, kitchen_stove])
     coordinator = MczAccountCoordinator(hass, entry, "two-stoves", account)
     assert set(coordinator.stoves) == {"SERIAL-001", "SERIAL-002"}
-    living_room_identifiers = stove.get_device_info().identifiers
-    kitchen_identifiers = kitchen_stove.get_device_info().identifiers
+    living_room_identifiers = get_device_info(stove).identifiers
+    kitchen_identifiers = get_device_info(kitchen_stove).identifiers
     assert living_room_identifiers != kitchen_identifiers
     # 2. Change the kitchen temperature; its own device ID must be addressed.
     await kitchen_stove.activateProgram("target", "temperature-config", 23.5)

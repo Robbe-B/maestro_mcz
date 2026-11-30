@@ -216,7 +216,7 @@ def test_nested_stove_info(stove_info_payload):
 
 
 def test_model_live_and_diagnostics_round_trip(model_payload):
-    """Preserve supported controls when a live model is saved and replayed later."""
+    """Preserve supported controls when a live model is saved and mocked later."""
     # 1. Parse the live model, then save its report representation.
     parsed = Model(model_payload)
     saved_model = asdict(parsed)
@@ -269,7 +269,7 @@ def test_access_control_role_operations():
 
 
 def test_access_control_roles_and_operations_round_trip():
-    """Preserve permissions through report replay without inventing a stove serial number."""
+    """Preserve permissions through report mocked without inventing a stove serial number."""
     # 1. Parse an account with both a role and an allowed operation.
     parsed = AccessControl({"Roles": ["owner"], "RoleOperations": ["read"]})
     assert parsed.roles == ["owner"]

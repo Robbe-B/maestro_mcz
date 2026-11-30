@@ -1,14 +1,12 @@
-"""Keep existing stove imports available from the Maestro package.
+"""Preserve historical Cloud client imports; new code uses explicit owner modules."""
 
-The implementation lives in stove.py. Import that module directly from new
-code so ownership stays clear and this compatibility entry point stays small.
-"""
-
-from .stove import (
-    MaestroStove,
+from .cloud.model_matching import get_control_names
+from .cloud.stove import (
+    CloudStove as MaestroStove,
+)
+from .cloud.stove import (
     MaestroStoveDeviceMetadata,
     ModelFetchedCallback,
-    get_control_names,
 )
 
 __all__ = [

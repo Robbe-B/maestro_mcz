@@ -1,4 +1,4 @@
-"""Representation of a MockedController."""
+"""Supply Cloud responses from saved diagnostics without making HTTP requests."""
 
 import asyncio
 import json
@@ -23,7 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def _load_mocked_file(file_path: str) -> JsonObject:
-    """Read a saved report and normalize legacy firmware before replay."""
+    """Read saved diagnostics and normalize legacy firmware values."""
     with open(file_path) as file:
         data: JsonObject = json.load(file)
     for device in data["data"]["devices"].values():
@@ -47,7 +47,7 @@ def _get_mocked_files(folder_path: str) -> list[str]:
 class MockedController(MaestroControllerInterface):
     """Implement the controller contract from saved reports without HTTP.
 
-    Own replay-file compatibility and simulated command completion, not live
+    Own saved-diagnostics compatibility and simulated command completion, not live
     account-membership guarantees or Home Assistant entity behavior.
     """
 
@@ -200,7 +200,7 @@ class MockedController(MaestroControllerInterface):
     async def get_consumption_for_stove(
         self, unique_code: str, anchor_date: date
     ) -> ConsumptionHistory:
-        """Reuse the saved value for the requested replay day, without cloud requests."""
+        """Use the saved value for the requested day, without Cloud requests."""
         stove = next(
             (
                 stove
@@ -229,7 +229,7 @@ class MockedController(MaestroControllerInterface):
     async def get_counters_for_stove(
         self, device_id: str, device_name: str
     ) -> Counters:
-        """Replay saved counters; older reports have no statistics readings."""
+        """Read saved counters; older diagnostics have no statistics readings."""
         stove = self._mocked_stoves.get((device_id, device_name))
         if stove is None or stove.counters is None:
             return Counters({})
@@ -240,7 +240,7 @@ class MockedController(MaestroControllerInterface):
 
 
 class MockedStove:
-    """Bundle one replay device's parsed replies and optional saved statistics."""
+    """Keep one mocked device's parsed replies and optional saved statistics."""
 
     stove_info: StoveInfo
     model: Model

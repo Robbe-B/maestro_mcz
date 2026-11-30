@@ -20,7 +20,7 @@ _LOGGER = logging.getLogger(__name__)
 class CloudStoveProvider:
     """Handle the cloud conversation for one physical stove.
 
-    MaestroStove decides which model controls apply and what readings mean.
+    CloudStove decides which model controls apply and what readings mean.
     This provider asks the cloud for updates, retains the returned replies,
     and sends commands to the correct stove. It does not load models, discover
     account devices, or decide which Home Assistant entities to create.

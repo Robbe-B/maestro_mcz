@@ -1,4 +1,4 @@
-"""Saving model definitions must not change how cloud-connected stoves work."""
+"""Load associated saved models without changing live Cloud behavior."""
 
 import json
 from copy import deepcopy
@@ -7,17 +7,22 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, UnsupportedStorageVersionError
 from homeassistant.helpers.storage import Store, _FileStoreIO
 from homeassistant.util import dt as dt_util
 from homeassistant.util.file import WriteError
 from homeassistant.util.json import SerializationError
 
-from custom_components.maestro_mcz.maestro.account import MaestroAccount
+from custom_components.maestro_mcz.maestro.cloud.account import MaestroAccount
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroConnectionException,
 )
+from custom_components.maestro_mcz.maestro.cloud.model_metadata import (
+    SavedModelError,
+    SavedModelRequest,
+)
 from custom_components.maestro_mcz.maestro.cloud.responses.model import Model
+from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
 from custom_components.maestro_mcz.model_cache import ModelCache
 
 
@@ -41,6 +46,7 @@ async def test_save_reload_complete_model(hass, hass_storage, model_payload):
     manual_control = manual_group["Configurations"][0]
     manual_control["Variants"] = ["Auto", "Silent", "1"]
     manual_control["Mappings"] = {"Auto": "auto", "Silent": 0, "1": "1"}
+    manual_control["Min"] = "1.0"
     manual_control["Visible"] = False
     model = Model(model_payload)
     earliest_fetch = dt_util.utcnow()
@@ -62,7 +68,13 @@ async def test_save_reload_complete_model(hass, hass_storage, model_payload):
     assert fetch_time >= earliest_fetch
     assert fetch_time <= dt_util.utcnow()
     assert reloaded["model"] == asdict(model)
-    restored_model = Model(reloaded["model"], from_mocked_response=True)
+    request = SavedModelRequest(
+        StoveIdentity("SERIAL-001", "Living Room", None), "model-1", "sensors-1"
+    )
+    saved = await ModelCache(hass).async_load_model(request)
+    restored_model = saved.model
+    assert saved.fetched_at == fetch_time
+    assert saved.request == request
     assert restored_model == model
     restored_manual_control = restored_model.model_configurations[3].configurations[0]
     restored_auto_control = restored_model.model_configurations[4].configurations[0]
@@ -79,6 +91,129 @@ async def test_save_reload_complete_model(hass, hass_storage, model_payload):
         "fetched_at",
         "model",
     }
+
+
+async def test_saved_model_missing_is_an_explicit_failure(hass):
+    """A missing definition must not produce generic entities for an unknown model."""
+    # 1. The stove association is confirmed, but no model has ever been saved.
+    request = SavedModelRequest(
+        StoveIdentity("SERIAL-001", "Living Room", None), "model-1", "sensors-1"
+    )
+    # 2. Try to load that exact association.
+    with pytest.raises(SavedModelError, match="No readable saved model"):
+        await ModelCache(hass).async_load_model(request)
+    # 3. No fallback model or capabilities have been created.
+
+
+async def test_corrupt_storage_file_is_not_a_generic_model(
+    hass, tmp_path, model_payload
+):
+    """A broken JSON file must not create plausible but unsupported stove entities."""
+    # 1. Save through the real file implementation, then damage that exact file.
+    hass.config.config_dir = str(tmp_path)
+    cache = ModelCache(hass)
+    with patch("homeassistant.helpers.storage._FileStoreIO", _FileStoreIO):
+        await cache.async_save_model(
+            "SERIAL-001", "model-1", "sensors-1", Model(model_payload)
+        )
+        files = await hass.async_add_executor_job(
+            lambda: list((tmp_path / ".storage").glob("maestro_mcz.model_definition.*"))
+        )
+        assert len(files) == 1
+        await hass.async_add_executor_job(files[0].write_text, "{broken-json", "utf-8")
+        request = SavedModelRequest(
+            StoveIdentity("SERIAL-001", "Living Room", None), "model-1", "sensors-1"
+        )
+        # 2. A new loader must surface the corrupt file instead of inventing metadata.
+        with pytest.raises(SavedModelError, match="No readable saved model"):
+            await ModelCache(hass).async_load_model(request)
+    # 3. No generic model or command implementation has been returned.
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "value"),
+    [
+        ("snapshot", "unique_code", "OTHER-STOVE"),
+        ("snapshot", "model_id", "other-model"),
+        ("snapshot", "sensor_set_type_id", "other-sensors"),
+        ("snapshot", "fetched_at", "not-a-date"),
+        ("snapshot", "fetched_at", "2026-01-02T03:04:05"),
+        ("snapshot", "fetched_at", True),
+        ("snapshot", "extra", "unexpected"),
+        ("model", "model_id", "other-model"),
+        ("model", "sensor_set_type_id", "other-sensors"),
+        ("model", "model_name", False),
+        ("model", "sensor_ids", ["valid", False]),
+        ("model", "properties", "not-a-list"),
+        ("model", "model_configurations", None),
+        ("group", "configurations", None),
+        ("group", "timed", "yes"),
+        ("group", "limitations", []),
+        ("control", "extra", "unexpected"),
+        ("control", "visible", 1),
+        ("control", "sensor_name", ""),
+        ("control", "variants", [False]),
+        ("control", "mappings", {"on": True}),
+        ("control", "mappings", {"on": 1.5}),
+        ("control", "mappings", {"on": []}),
+        ("control", "mappings", []),
+        ("numeric", "min", "nan"),
+        ("numeric", "min", "not-a-number"),
+        ("numeric", "min", "36"),
+    ],
+)
+async def test_load_rejects_wrong_association_and_malformed_metadata(
+    hass, hass_storage, model_payload, section, field, value
+):
+    """Validate the entire saved definition, not just its top-level stove code."""
+    # 1. A previously valid snapshot is corrupted at one persisted field.
+    cache = ModelCache(hass)
+    await cache.async_save_model(
+        "SERIAL-001", "model-1", "sensors-1", Model(model_payload)
+    )
+    snapshot = next(iter(saved_models(hass_storage).values()))["data"]
+    model = snapshot["model"]
+    group = model["model_configurations"][0]
+    target = {
+        "snapshot": snapshot,
+        "model": model,
+        "group": group,
+        "control": group["configurations"][0],
+        "numeric": model["model_configurations"][1]["configurations"][0],
+    }[section]
+    target[field] = value
+    request = SavedModelRequest(
+        StoveIdentity("SERIAL-001", "Living Room", None), "model-1", "sensors-1"
+    )
+    # 2. A fresh loader must validate even nested model data.
+    with pytest.raises(SavedModelError):
+        await ModelCache(hass).async_load_model(request)
+    # 3. Invalid data never reaches the permissive mocked-response parser.
+
+
+@pytest.mark.parametrize(
+    ("version", "expected_error"),
+    [(0, NotImplementedError), (2, UnsupportedStorageVersionError)],
+)
+async def test_load_rejects_unsupported_storage_version(
+    hass, hass_storage, model_payload, version, expected_error
+):
+    """Never interpret a different storage schema as today's saved model format."""
+    # 1. The envelope advertises an unsupported version.
+    cache = ModelCache(hass)
+    await cache.async_save_model(
+        "SERIAL-001", "model-1", "sensors-1", Model(model_payload)
+    )
+    envelope = next(iter(saved_models(hass_storage).values()))
+    envelope["version"] = version
+    request = SavedModelRequest(
+        StoveIdentity("SERIAL-001", "Living Room", None), "model-1", "sensors-1"
+    )
+    # 2. HA's storage version guard refuses it; no implicit migration is installed.
+    with pytest.raises(expected_error):
+        await ModelCache(hass).async_load_model(request)
+    # 3. The unsupported envelope is not rewritten or treated as a generic model.
+    assert envelope["version"] == version
 
 
 async def test_distinct_stoves_and_replacement(hass, hass_storage, model_payload):
@@ -160,13 +295,13 @@ async def test_failed_save_preserves_disk_snapshot(
         )
 
 
-@pytest.mark.parametrize("replay", [False, True])
+@pytest.mark.parametrize("mocked", [False, True])
 async def test_setup_captures_only_live_models(
-    hass, entry, controller, hass_storage, replay
+    hass, entry, controller, hass_storage, mocked
 ):
-    """Save normal cloud models but never let replayed reports overwrite live definitions."""
-    # 1. Choose a live account or a replay account using the same example responses.
-    if replay:
+    """Save normal cloud models but never let mocked reports overwrite live definitions."""
+    # 1. Choose a live account or a mocked account using the same example responses.
+    if mocked:
         hass.config_entries.async_update_entry(
             entry, data=dict(entry.data) | {"MOCKED_FOLDER": "synthetic"}
         )
@@ -193,8 +328,8 @@ async def test_setup_captures_only_live_models(
     assert stove.Model is controller.get_stove_model_for_stove.return_value
     assert entry.data == original_entry_data
     files = saved_models(hass_storage)
-    assert len(files) == (0 if replay else 1)
-    if not replay:
+    assert len(files) == (0 if mocked else 1)
+    if not mocked:
         snapshot = next(iter(files.values()))["data"]
         assert snapshot["unique_code"] == stove.UniqueCode
         assert snapshot["model"] == asdict(stove.Model)
@@ -278,7 +413,7 @@ async def test_failed_save_does_not_block_setup(
 async def test_failed_fetch_never_uses_or_replaces_snapshot(
     hass, controller, hass_storage
 ):
-    """A saved definition must not hide a cloud failure before fallback is implemented."""
+    """Explicit saved-model setup must not hide a live Cloud model-fetch failure."""
     # 1. Save a previous model, then make the next model request fail.
     cache = ModelCache(hass)
     await cache.async_save_model(
@@ -303,14 +438,14 @@ async def test_failed_fetch_never_uses_or_replaces_snapshot(
     assert account.stoves["SERIAL-001"].Model is None
 
 
-async def test_replay_account_disables_capture(controller):
-    """Protect live storage even if a caller accidentally offers replay a save callback."""
-    # 1. Attach a recording callback to an explicitly replayed account.
+async def test_mocked_account_disables_capture(controller):
+    """Protect live storage even if a mocked account is given a save callback."""
+    # 1. Attach a recording callback to an explicitly mocked account.
     capture = AsyncMock()
-    account = MaestroAccount(controller, replay=True, on_model_fetched=capture)
+    account = MaestroAccount(controller, mocked=True, on_model_fetched=capture)
     await account.async_load_stoves()
 
-    # 2. Load the replayed model normally.
+    # 2. Load the mocked model normally.
     await account.async_initialize()
 
     # 3. Reports are usable for reproduction without being saved as live metadata.

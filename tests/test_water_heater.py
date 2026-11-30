@@ -1,7 +1,8 @@
-"""Human-readable scenarios for separate Cloud Hydro water circuits."""
+"""Human-readable scenarios for Cloud HYDRO water-heater controls."""
 
 import logging
 from copy import copy
+from dataclasses import replace
 from unittest.mock import Mock, patch
 
 import pytest
@@ -12,8 +13,15 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.translation import async_get_translations
 
-from custom_components.maestro_mcz import water_heater
 from custom_components.maestro_mcz.const import M1_BOARD_TYPES
+from custom_components.maestro_mcz.entity_descriptions import ENTITY_DESCRIPTIONS
+from custom_components.maestro_mcz.maestro.cloud import (
+    feature_bindings,
+)
+from custom_components.maestro_mcz.maestro.cloud.binding_types import (
+    ControlValueType,
+    StoveGeneration,
+)
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroConnectionException,
 )
@@ -22,10 +30,9 @@ from custom_components.maestro_mcz.maestro.cloud.responses.model import (
     ModelConfiguration,
 )
 from custom_components.maestro_mcz.maestro.cloud.responses.state import State
-from custom_components.maestro_mcz.maestro.models.models_types import (
-    MczStoveModelGeneration,
+from custom_components.maestro_mcz.maestro.cloud.water_heater import (
+    discover_water_heaters as discover_cloud_water_heaters,
 )
-from custom_components.maestro_mcz.maestro.types.enums import SensorTypeEnum
 from custom_components.maestro_mcz.sensor import async_setup_entry as setup_sensors
 from custom_components.maestro_mcz.water_heater import async_setup_entry
 
@@ -98,11 +105,24 @@ def water_stove(stove, configuration, request):
     return stove
 
 
-async def discover_water_circuits(hass, entry):
+async def discover_water_heaters(hass, entry):
     """Run the real platform factory and name the resulting circuits clearly."""
     added = Mock()
     await async_setup_entry(hass, entry, added)
     return {entity.translation_key: entity for entity in added.call_args.args[0]}
+
+
+def matched_water_control(stove, target_field="set_cald"):
+    """Find the advertised Cloud control without reaching through an HA entity."""
+    definitions = [
+        definition
+        for definition in feature_bindings.supported_water_heaters
+        if definition.sensor_get_name == target_field
+        and definition.stove_model_generation is stove.model_generation
+    ]
+    matches = stove.match_supported(definitions)
+    assert matches
+    return matches[0][1].configuration
 
 
 @pytest.mark.parametrize("recognized_heating_group", [False, True])
@@ -173,22 +193,28 @@ async def test_heating_water_requires_its_recognized_command_group(
 
 
 async def test_duplicate_heater_definitions_keep_the_first_control(
-    hass, entry, coordinator, water_stove, monkeypatch, caplog
+    hass, entry, coordinator, water_stove, controller, monkeypatch, caplog
 ):
     """Keep one working heater and warn when duplicate declarations share its identity."""
     # 1. Two catalogue declarations match the same existing heating-water command.
     first_definition = next(
         definition
-        for definition in water_heater.supported_water_heaters
-        if definition.translation_key == "heating_water"
+        for definition in feature_bindings.supported_water_heaters
+        if definition.feature.key == "heating_water_setpoint"
         and definition.stove_model_generation is water_stove.model_generation
     )
     duplicate_definition = copy(first_definition)
-    duplicate_definition.user_friendly_name = "Duplicate heating water"
+    duplicate_definition.binding_id = f"{first_definition.binding_id}:duplicate-test"
+    original_description = ENTITY_DESCRIPTIONS[first_definition.binding_id]
+    monkeypatch.setitem(
+        ENTITY_DESCRIPTIONS,
+        duplicate_definition.binding_id,
+        replace(original_description, name="Duplicate heating water"),
+    )
     monkeypatch.setattr(
-        water_heater,
+        feature_bindings,
         "supported_water_heaters",
-        [*water_heater.supported_water_heaters, duplicate_definition],
+        [*feature_bindings.supported_water_heaters, duplicate_definition],
     )
 
     # 2. Run normal discovery, including the shared unique-ID guard.
@@ -201,7 +227,14 @@ async def test_duplicate_heater_definitions_keep_the_first_control(
 
     # 3. The original control remains alongside the buffer heater, with one warning.
     assert len(heating_controls) == 1
-    assert heating_controls[0]._definition is first_definition
+    cloud_heating = [
+        circuit
+        for circuit in discover_cloud_water_heaters(water_stove)
+        if circuit.definition.key == "heating_water_setpoint"
+    ]
+    assert cloud_heating[0]._binding is first_definition
+    assert heating_controls[0].unique_id == f"{water_stove.UniqueCode}-set_cald"
+    assert heating_controls[0]._description is original_description
     assert {heater.translation_key for heater in heaters} == {
         "heating_water",
         "buffer_tank",
@@ -215,7 +248,10 @@ async def test_duplicate_heater_definitions_keep_the_first_control(
     warning = warnings[0]
     assert f"water_heater unique ID {water_stove.UniqueCode}-set_cald" in warning
     assert "Duplicate heating water" in warning
-    assert f"group={first_definition.sensor_set_config_name}" in warning
+    assert "entity=set_cald" in warning
+    await heating_controls[0].async_set_temperature(temperature=60)
+    activation = controller.activate_program_with_commands_for_stove.await_args
+    assert activation.args[2] == f"water-{first_definition.sensor_set_config_name}"
 
 
 @pytest.mark.parametrize(
@@ -226,7 +262,7 @@ async def test_temperature_sensors_follow_installed_probe_rules(
 ):
     """Only installed measuring circuits create sensors, independent of target commands."""
     # 1. Keep readings present even when the buffer has no temperature probe.
-    is_m1 = water_stove.model_generation is MczStoveModelGeneration.M1
+    is_m1 = water_stove.model_generation is StoveGeneration.M1
     water_stove.Status.temp_caldaia = 22
     water_stove.Status.temp_puffer = 42
     if installation == "thermostat":
@@ -412,7 +448,7 @@ async def test_full_setup_discovers_circuits_without_a_ping_control(
     for group_name, sensor_name, minimum, maximum in bindings:
         grouped_controls.setdefault(group_name, []).append(
             configuration(
-                sensor_name, SensorTypeEnum.DOUBLE.value, Min=minimum, Max=maximum
+                sensor_name, ControlValueType.DOUBLE.value, Min=minimum, Max=maximum
             )
         )
     controller.get_stove_model_for_stove.return_value = Model(
@@ -464,10 +500,11 @@ async def test_full_setup_discovers_circuits_without_a_ping_control(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
     loaded_stove = next(iter(entry.runtime_data.coordinator.stoves.values()))
-    expected_generation = (
-        MczStoveModelGeneration.M1 if is_m1 else MczStoveModelGeneration.M2_PLUS
+    loaded_cloud_stove = entry.runtime_data.coordinator.cloud_stove(
+        loaded_stove.UniqueCode
     )
-    assert loaded_stove.model_generation is expected_generation
+    expected_generation = StoveGeneration.M1 if is_m1 else StoveGeneration.M2_PLUS
+    assert loaded_cloud_stove.model_generation is expected_generation
     registry = er.async_get(hass)
     registered_circuits = {
         item.translation_key: item
@@ -518,14 +555,14 @@ async def test_published_limits_and_writes_use_each_matched_model_range(
     live_heating_cap,
 ):
     """Publish each model's actual limits and enforce that same range on temperature writes."""
-    is_m1 = water_stove.model_generation is MczStoveModelGeneration.M1
+    is_m1 = water_stove.model_generation is StoveGeneration.M1
     # 1. Install the requested circuit, with generation-specific model ranges.
     if is_m1:
         water_stove.State.ingr_ntc3 = 0  # M1 storage probe alongside the buffer probe.
     elif circuit == "domestic_hot_water":
         water_stove.State.conf_imp = 4  # M2 storage probe installation.
     water_stove.State.temp_max_mand = live_heating_cap
-    circuits = await discover_water_circuits(hass, entry)
+    circuits = await discover_water_heaters(hass, entry)
     water_entity = circuits[circuit]
     component = EntityComponent(logging.getLogger(__name__), "water_heater", hass)
     await component.async_add_entities([water_entity])
@@ -557,14 +594,15 @@ async def test_updated_model_limits_preserve_zero_and_reach_the_ui(
 ):
     """Use changed model metadata rather than fixed defaults or old UI limits."""
     # 1. Register heating with its originally advertised model range.
-    circuits = await discover_water_circuits(hass, entry)
+    circuits = await discover_water_heaters(hass, entry)
     heating = circuits["heating_water"]
     component = EntityComponent(logging.getLogger(__name__), "water_heater", hass)
     await component.async_add_entities([heating])
 
     # 2. The matched model now advertises a different range with a genuine zero minimum.
-    heating._configuration.configuration.min = "0"
-    heating._configuration.configuration.max = "55"
+    control = matched_water_control(water_stove)
+    control.min = "0"
+    control.max = "55"
     heating._handle_coordinator_update()
 
     # 3. HA displays the new range, and commands use it without substituting defaults.
@@ -627,11 +665,11 @@ async def test_registered_state_reports_shared_power_not_temperature(
     hass, entry, coordinator, water_stove, power, m1_state, m2_state
 ):
     """Show known shared power in HA even when each circuit's temperature differs."""
-    is_m1 = water_stove.model_generation is MczStoveModelGeneration.M1
+    is_m1 = water_stove.model_generation is StoveGeneration.M1
     expected = m1_state if is_m1 else m2_state
     # 1. Register actual HA entities with valid heating and buffer temperatures.
     water_stove.Status.stato_stufa = power
-    circuits = await discover_water_circuits(hass, entry)
+    circuits = await discover_water_heaters(hass, entry)
     component = EntityComponent(logging.getLogger(__name__), "water_heater", hass)
     await component.async_add_entities(list(circuits.values()))
 
@@ -667,8 +705,8 @@ async def test_buffer_installation_keeps_targets_and_shared_power_separate(
 ):
     """Expose the installed buffer, not an absent storage tank or extra power switches."""
     # 1. Every target is advertised, but the installation has only a buffer probe.
-    is_m1 = water_stove.model_generation is MczStoveModelGeneration.M1
-    circuits = await discover_water_circuits(hass, entry)
+    is_m1 = water_stove.model_generation is StoveGeneration.M1
+    circuits = await discover_water_heaters(hass, entry)
     heating = circuits["heating_water"]
     buffer = circuits["buffer_tank"]
     assert set(circuits) == {"heating_water", "buffer_tank"}
@@ -713,14 +751,14 @@ async def test_m2_installation_table_separates_storage_and_buffer(
     hass, entry, coordinator, water_stove, installation
 ):
     """Use newer installations, without treating instantaneous sanitary water as storage."""
-    if water_stove.model_generation is MczStoveModelGeneration.M1:
+    if water_stove.model_generation is StoveGeneration.M1:
         pytest.skip("This scenario exercises the newer installation table.")
     # 1. All three targets remain advertised as the installed plumbing changes.
     water_stove.State.conf_imp = installation
     water_stove.State.temp_bollitore = 35
 
     # 2. Discover the circuits for this installation number.
-    circuits = await discover_water_circuits(hass, entry)
+    circuits = await discover_water_heaters(hass, entry)
 
     # 3. Heating remains; only the matching tank is exposed.
     expected = {"heating_water"}
@@ -742,14 +780,14 @@ async def test_m1_probe_inputs_are_independent_of_installation_number(
     hass, entry, coordinator, water_stove
 ):
     """Keep older probe-controlled tanks working even when installation is minus one."""
-    if water_stove.model_generation is not MczStoveModelGeneration.M1:
+    if water_stove.model_generation is not StoveGeneration.M1:
         pytest.skip("This scenario exercises older probe inputs.")
     # 1. The older stove has two tank probes and no newer installation number.
     water_stove.State.ingr_ntc3 = 0  # M1 storage temperature probe.
     water_stove.State.temp_bollitore = 35
 
     # 2. Discover and then switch the storage input to an external thermostat.
-    circuits = await discover_water_circuits(hass, entry)
+    circuits = await discover_water_heaters(hass, entry)
     assert set(circuits) == {"heating_water", "domestic_hot_water", "buffer_tank"}
     storage = circuits["domestic_hot_water"]
     assert storage.native_current_temperature == 35
@@ -780,11 +818,11 @@ async def test_missing_or_invalid_installation_never_leaves_buffer_writable(
 ):
     """Withdraw a removed tank instead of retaining a stale enabled flag."""
     # 1. The buffer starts installed and available.
-    circuits = await discover_water_circuits(hass, entry)
+    circuits = await discover_water_heaters(hass, entry)
     buffer = circuits["buffer_tank"]
     field = (
         "ingr_ntc2"
-        if water_stove.model_generation is MczStoveModelGeneration.M1
+        if water_stove.model_generation is StoveGeneration.M1
         else "conf_imp"
     )
 
@@ -801,7 +839,7 @@ async def test_missing_or_invalid_installation_never_leaves_buffer_writable(
     with pytest.raises(ServiceValidationError):
         await buffer.async_set_temperature(temperature=60)
     controller.activate_program_with_commands_for_stove.assert_not_awaited()
-    assert "buffer_tank" not in await discover_water_circuits(hass, entry)
+    assert "buffer_tank" not in await discover_water_heaters(hass, entry)
 
 
 @pytest.mark.parametrize(
@@ -813,7 +851,7 @@ async def test_missing_water_reading_does_not_replace_the_target(
 ):
     """Keep zero readings while rejecting absent probes, flags and nonfinite temperatures."""
     # 1. Heating has a known target independent of its measured water temperature.
-    circuits = await discover_water_circuits(hass, entry)
+    circuits = await discover_water_heaters(hass, entry)
     heating = circuits["heating_water"]
 
     # 2. Refresh after one measurement changes.
@@ -833,7 +871,7 @@ async def test_invalid_temperature_never_sends_a_truncated_command(
 ):
     """Reject out-of-range, fractional and malformed targets rather than changing their meaning."""
     # 1. The heating control advertises whole degrees from 50 to 80.
-    circuits = await discover_water_circuits(hass, entry)
+    circuits = await discover_water_heaters(hass, entry)
     controller.activate_program_with_commands_for_stove.reset_mock()
 
     # 2. Attempt a target outside that contract.
@@ -858,7 +896,7 @@ async def test_invalid_temperature_never_sends_a_truncated_command(
         ("max", "40"),
         ("sensor_id", None),
         ("sensor_id", True),
-        ("type", SensorTypeEnum.STRING.value),
+        ("type", ControlValueType.STRING.value),
     ],
 )
 async def test_unusable_command_metadata_keeps_supported_readings_read_only(
@@ -866,11 +904,12 @@ async def test_unusable_command_metadata_keeps_supported_readings_read_only(
 ):
     """Keep measured water visible when the advertised command cannot safely be used."""
     # 1. Discover heating with a valid measured temperature.
-    circuits = await discover_water_circuits(hass, entry)
+    circuits = await discover_water_heaters(hass, entry)
     heating = circuits["heating_water"]
 
     # 2. The model withdraws permission or loses valid command metadata.
-    setattr(heating._configuration.configuration, field, value)
+    control = matched_water_control(water_stove)
+    setattr(control, field, value)
     heating._handle_coordinator_update_internal()
     controller.activate_program_with_commands_for_stove.reset_mock()
 
@@ -880,7 +919,7 @@ async def test_unusable_command_metadata_keeps_supported_readings_read_only(
     with pytest.raises(ServiceValidationError):
         await heating.async_set_temperature(temperature=60)
     controller.activate_program_with_commands_for_stove.assert_not_awaited()
-    rediscovered = await discover_water_circuits(hass, entry)
+    rediscovered = await discover_water_heaters(hass, entry)
     assert rediscovered["heating_water"].supported_features == WaterHeaterEntityFeature(
         0
     )
@@ -890,11 +929,11 @@ async def test_m2_live_heating_limit_and_cloud_failure_are_respected(
     hass, entry, coordinator, water_stove, controller
 ):
     """Apply the newer live heating cap and never report a failed command as successful."""
-    if water_stove.model_generation is MczStoveModelGeneration.M1:
+    if water_stove.model_generation is StoveGeneration.M1:
         pytest.skip("Only newer stoves use the live heating-flow cap.")
     # 1. The model allows 80 degrees, but the live heating-flow limit is lower.
     water_stove.State.temp_max_mand = 65
-    circuits = await discover_water_circuits(hass, entry)
+    circuits = await discover_water_heaters(hass, entry)
     heating = circuits["heating_water"]
     assert heating.max_temp == 65
 
@@ -915,7 +954,7 @@ async def test_m2_live_heating_limit_and_cloud_failure_are_respected(
     coordinator.update_data_after_set.assert_not_awaited()
 
 
-async def test_air_models_do_not_gain_water_circuits_from_payload_fields(
+async def test_air_models_do_not_gain_water_heaters_from_payload_fields(
     hass, entry, coordinator, water_stove
 ):
     """Require a Hydro model instead of guessing from target fields on an air stove."""
@@ -923,19 +962,19 @@ async def test_air_models_do_not_gain_water_circuits_from_payload_fields(
     water_stove.Model.model_name = "Air Stove"
 
     # 2. Run ordinary catalogue discovery.
-    circuits = await discover_water_circuits(hass, entry)
+    circuits = await discover_water_heaters(hass, entry)
 
     # 3. No water circuit is created from field presence alone.
     assert circuits == {}
 
 
 @pytest.mark.parametrize("failed_link", ["coordinator", "cloud", "stove"])
-async def test_water_circuits_require_every_communication_link(
+async def test_water_heaters_require_every_communication_link(
     hass, entry, coordinator, water_stove, failed_link
 ):
     """Do not accept targets when Home Assistant, the Cloud or the stove is disconnected."""
     # 1. An installed circuit initially has a working Cloud connection.
-    circuits = await discover_water_circuits(hass, entry)
+    circuits = await discover_water_heaters(hass, entry)
     heating = circuits["heating_water"]
     assert heating.available
 
@@ -958,9 +997,9 @@ async def test_double_control_preserves_fractional_targets_and_state_readings(
 ):
     """Keep a supported decimal target, without falling back to a conflicting status reply."""
     # 1. Heating explicitly advertises decimal commands; Status holds stale readings.
-    circuits = await discover_water_circuits(hass, entry)
+    circuits = await discover_water_heaters(hass, entry)
     heating = circuits["heating_water"]
-    heating._configuration.configuration.type = SensorTypeEnum.DOUBLE.value
+    matched_water_control(water_stove).type = ControlValueType.DOUBLE.value
     water_stove.State.temp_caldaia = None
     water_stove.State.set_cald = 0
     water_stove.Status.temp_caldaia = 80
@@ -971,7 +1010,7 @@ async def test_double_control_preserves_fractional_targets_and_state_readings(
     component = EntityComponent(logging.getLogger(__name__), "water_heater", hass)
     await component.async_add_entities([heating])
     published = hass.states.get(heating.entity_id)
-    if water_stove.model_generation is MczStoveModelGeneration.M1:
+    if water_stove.model_generation is StoveGeneration.M1:
         assert "target_temp_step" not in published.attributes
         assert heating.target_temperature_step is None
     else:
@@ -995,7 +1034,9 @@ async def test_double_control_preserves_fractional_targets_and_state_readings(
         ("buffer_tank", "set_puffer", 60),
     ],
 )
-@pytest.mark.parametrize("command_type", [SensorTypeEnum.INT, SensorTypeEnum.DOUBLE])
+@pytest.mark.parametrize(
+    "command_type", [ControlValueType.INT, ControlValueType.DOUBLE]
+)
 async def test_published_target_steps_respect_generation_and_command_precision(
     hass,
     entry,
@@ -1009,16 +1050,16 @@ async def test_published_target_steps_respect_generation_and_command_precision(
 ):
     """Show newer decimal controls in tenths without changing integer or older controls."""
     # 1. Install the selected circuit and retain its model's numeric command type.
-    is_m1 = water_stove.model_generation is MczStoveModelGeneration.M1
+    is_m1 = water_stove.model_generation is StoveGeneration.M1
     if is_m1:
         water_stove.State.ingr_ntc3 = 0  # M1 storage temperature probe.
     elif circuit == "domestic_hot_water":
         water_stove.State.conf_imp = 4  # M2 storage probe installation.
-    circuits = await discover_water_circuits(hass, entry)
+    circuits = await discover_water_heaters(hass, entry)
     water_entity = circuits[circuit]
-    water_entity._configuration.configuration.type = command_type.value
+    matched_water_control(water_stove, target_field).type = command_type.value
     display_target = (
-        whole_target + 0.6 if command_type is SensorTypeEnum.DOUBLE else whole_target
+        whole_target + 0.6 if command_type is ControlValueType.DOUBLE else whole_target
     )
     setattr(water_stove.State, target_field, display_target)
     water_entity._handle_coordinator_update_internal()
@@ -1028,7 +1069,7 @@ async def test_published_target_steps_respect_generation_and_command_precision(
     await component.async_add_entities([water_entity])
     published = hass.states.get(water_entity.entity_id)
     assert published.attributes["temperature"] == display_target
-    if command_type is SensorTypeEnum.INT:
+    if command_type is ControlValueType.INT:
         assert published.attributes["target_temp_step"] == 1
     elif is_m1:
         assert "target_temp_step" not in published.attributes
@@ -1037,12 +1078,12 @@ async def test_published_target_steps_respect_generation_and_command_precision(
 
     # 3. UI increments must not quantize otherwise valid decimal commands.
     requested_target = (
-        whole_target + 0.25 if command_type is SensorTypeEnum.DOUBLE else whole_target
+        whole_target + 0.25 if command_type is ControlValueType.DOUBLE else whole_target
     )
     await water_entity.async_set_temperature(temperature=requested_target)
     commands = controller.activate_program_with_commands_for_stove.await_args.args[4]
     assert commands[0].Value == requested_target
-    expected_type = float if command_type is SensorTypeEnum.DOUBLE else int
+    expected_type = float if command_type is ControlValueType.DOUBLE else int
     assert type(commands[0].Value) is expected_type
 
 
@@ -1050,7 +1091,7 @@ async def test_real_state_reply_supplies_the_heating_limit(
     hass, entry, coordinator, water_stove
 ):
     """Read the live heating cap from the selected Cloud reply, not just a test attribute."""
-    if water_stove.model_generation is MczStoveModelGeneration.M1:
+    if water_stove.model_generation is StoveGeneration.M1:
         pytest.skip("Only newer stoves use the live heating-flow cap.")
     # 1. Parse a heating-only installation (conf_imp 1) with its live heating limit.
     water_stove._cloud_provider._state = State(
@@ -1058,7 +1099,7 @@ async def test_real_state_reply_supplies_the_heating_limit(
     )
 
     # 2. Discover heating using that parsed cached response.
-    circuits = await discover_water_circuits(hass, entry)
+    circuits = await discover_water_heaters(hass, entry)
 
     # 3. The live cap narrows the model's advertised maximum.
     assert circuits["heating_water"].max_temp == 65

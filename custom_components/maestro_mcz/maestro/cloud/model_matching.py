@@ -1,0 +1,228 @@
+"""Match feature bindings to the fields and controls in a Cloud model."""
+
+from collections.abc import Sequence
+
+from ...const import M1_BOARD_TYPES
+from .binding_types import CloudFeatureBinding, StoveGeneration
+from .model_value_reader import is_feature_supported
+from .responses.model import (
+    Model,
+    ModelConfiguration,
+    SensorConfiguration,
+    SensorConfigurationMultipleModes,
+)
+from .responses.state import State
+
+
+def get_control_names(binding: CloudFeatureBinding) -> tuple[str, ...]:
+    """Try declared names against the model, independently of the detected generation."""
+    if binding.sensor_set_name_m1 is not None or binding.sensor_set_name_m2 is not None:
+        names: tuple[str | None, ...] = (
+            binding.sensor_set_name_m2,
+            binding.sensor_set_name_m1,
+        )
+    else:
+        names = (binding.sensor_set_name,)
+    return tuple(name for name in names if name is not None)
+
+
+def get_model_generation(
+    model: Model | None, sensor_set_type_id: str
+) -> StoveGeneration:
+    """Recognize known M1 boards and advertised M1 ping controls from metadata."""
+    if model is not None:
+        if sensor_set_type_id in M1_BOARD_TYPES:
+            return StoveGeneration.M1
+        matcher = CloudModelMatcher(model, None, StoveGeneration.M2_PLUS)
+        if matcher.find_control("PING STOVE", "m1_cod_for_spe_mqtt") is not None:
+            return StoveGeneration.M1
+    return StoveGeneration.M2_PLUS
+
+
+class CloudModelMatcher:
+    """Try feature bindings in order against one cached Cloud model."""
+
+    def __init__(
+        self,
+        model: Model | None,
+        state: State | None,
+        generation: StoveGeneration,
+    ) -> None:
+        self.model = model
+        self.state = state
+        self.generation = generation
+
+    def find_group(self, group_name: str) -> ModelConfiguration | None:
+        """Find a command group, ignoring case and surrounding whitespace."""
+        assert self.model is not None
+        assert self.model.model_configurations is not None
+        return next(
+            (
+                group
+                for group in self.model.model_configurations
+                if group.configuration_name is not None
+                and group_name is not None
+                and (
+                    group.configuration_name.lower().strip()
+                    == group_name.lower().strip()
+                )
+            ),
+            None,
+        )
+
+    def find_control(
+        self, group_name: str, sensor_name: str | None
+    ) -> SensorConfiguration | None:
+        """Find a control within a group; sensor names keep their whitespace."""
+        model_configuration = self.find_group(group_name)
+        if model_configuration is None:
+            return None
+        assert model_configuration.configurations is not None
+        sensor_configuration = next(
+            (
+                control
+                for control in model_configuration.configurations
+                if control.sensor_name is not None
+                and sensor_name is not None
+                and (control.sensor_name.lower() == sensor_name.lower())
+            ),
+            None,
+        )
+        if sensor_configuration is not None:
+            return SensorConfiguration(
+                sensor_configuration, model_configuration.configuration_id
+            )
+        return None
+
+    def is_feature_supported(
+        self, binding: CloudFeatureBinding, *, measured_temperature: bool | None = None
+    ) -> bool:
+        """Check declared support through the cached Cloud response boundary."""
+        return is_feature_supported(
+            binding,
+            self.model.model_name if self.model is not None else None,
+            self.generation,
+            self.state,
+            measured_temperature=measured_temperature,
+        )
+
+    def model_support(self, binding: CloudFeatureBinding) -> bool | None:
+        """Return static eligibility, or None when installation facts are missing.
+
+        A true result establishes only the model description, never an implemented
+        reading, command or current permission.
+        """
+        rule = binding.installation_rule
+        if rule is None:
+            return True
+        if isinstance(rule, dict):
+            rule = rule.get(self.generation)
+            if rule is None:
+                return False
+        if rule.generation is not self.generation:
+            return False
+        model_name = self.model.model_name if self.model is not None else None
+        if model_name is None:
+            return None
+        if not rule.eligibility.supports_model(model_name):
+            return False
+        installations = (
+            rule.eligibility.measured_temperature_installations
+            if binding.requires_temperature_probe
+            else rule.eligibility.supported_installations
+        )
+        if installations is None:
+            return True
+        return None if installations else False
+
+    def match_first[T: CloudFeatureBinding](
+        self, bindings: Sequence[T]
+    ) -> tuple[T, SensorConfiguration] | None:
+        """Return the first eligible binding with its declared control."""
+        for binding in bindings:
+            if not self.is_feature_supported(binding):
+                continue
+            if binding.sensor_set_config_name is not None:
+                matching_configuration = self.find_control(
+                    binding.sensor_set_config_name, binding.sensor_set_name
+                )
+                if matching_configuration is not None:
+                    return (binding, matching_configuration)
+        return None
+
+    def match_all[T: CloudFeatureBinding](
+        self, bindings: Sequence[T]
+    ) -> list[tuple[T, SensorConfiguration]] | None:
+        """Return eligible bindings with their declared controls, in input order."""
+        matches = []
+        for binding in bindings:
+            if not self.is_feature_supported(binding):
+                continue
+            if binding.sensor_set_config_name is not None:
+                matching_configuration = self.find_control(
+                    binding.sensor_set_config_name, binding.sensor_set_name
+                )
+                if matching_configuration is not None:
+                    matches.append((binding, matching_configuration))
+        if matches:
+            return matches
+        return None
+
+    def match_by_mode[T: CloudFeatureBinding](
+        self, bindings: Sequence[T]
+    ) -> list[tuple[T, SensorConfigurationMultipleModes]] | None:
+        """Keep each eligible binding's controls grouped by operating mode."""
+        matches = []
+        for binding in bindings:
+            if not self.is_feature_supported(binding):
+                continue
+            mode_controls: dict[str, SensorConfiguration] = {}
+            if binding.mode_to_configuration_name_mapping is not None:
+                for mode in binding.mode_to_configuration_name_mapping:
+                    matching_configuration = self.find_control(
+                        binding.mode_to_configuration_name_mapping[mode],
+                        binding.sensor_set_name,
+                    )
+                    if matching_configuration is not None:
+                        mode_controls[mode] = matching_configuration
+            if mode_controls is not None and len(mode_controls) > 0:
+                matches.append(
+                    (binding, SensorConfigurationMultipleModes(mode_controls))
+                )
+        if matches:
+            return matches
+        return None
+
+    def match_supported[T: CloudFeatureBinding](
+        self, bindings: Sequence[T]
+    ) -> list[tuple[T, SensorConfiguration]] | None:
+        """Select declared generation-specific commands, then match their advertised names."""
+        return self.match_model_controls(
+            [binding for binding in bindings if self.is_feature_supported(binding)]
+        )
+
+    def match_model_controls[T: CloudFeatureBinding](
+        self, bindings: Sequence[T]
+    ) -> list[tuple[T, SensorConfiguration]] | None:
+        """Match model declarations only, without granting runtime eligibility."""
+        matches = []
+        for binding in bindings:
+            if binding.sensor_set_config_name is None:
+                continue
+            for sensor_name in get_control_names(binding):
+                configuration = self.find_control(
+                    binding.sensor_set_config_name, sensor_name
+                )
+                if configuration is not None:
+                    matches.append((binding, configuration))
+        return matches or None
+
+    def match_first_supported[T: CloudFeatureBinding](
+        self, bindings: Sequence[T]
+    ) -> tuple[T, SensorConfiguration] | None:
+        """Find the first supported command, preserving binding and alias order."""
+        for binding in bindings:
+            matches = self.match_supported([binding])
+            if matches:
+                return matches[0]
+        return None

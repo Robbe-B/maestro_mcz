@@ -30,7 +30,7 @@ from custom_components.maestro_mcz.coordinator import (
     MczRuntimeData,
 )
 from custom_components.maestro_mcz.maestro import MaestroStove
-from custom_components.maestro_mcz.maestro.account import MaestroAccount
+from custom_components.maestro_mcz.maestro.cloud.account import MaestroAccount
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
@@ -39,8 +39,8 @@ from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
 
 
 async def test_setup_without_mocked_folder(hass):
-    """Start normally without replay files, so ordinary installations need no extra folder."""
-    # 1. Pretend there are no saved reports to replay.
+    """Start normally without mocked files, so ordinary installations need no extra folder."""
+    # 1. There are no saved diagnostics for a mocked controller to read.
     with patch("custom_components.maestro_mcz._has_mocked_folder", return_value=None):
         # 2. Basic integration setup should still succeed.
         setup_succeeded = await async_setup(hass, {})
@@ -48,8 +48,8 @@ async def test_setup_without_mocked_folder(hass):
 
 
 async def test_setup_starts_mock_import(hass):
-    """Discover replay files automatically, making reported stove problems reproducible."""
-    # 1. Provide a replay folder and record the request to create a replay account.
+    """Discover mocked files automatically, making reported stove problems reproducible."""
+    # 1. Provide a mocked folder and record the request to create a mocked account.
     with (
         patch(
             "custom_components.maestro_mcz._has_mocked_folder",
@@ -71,14 +71,14 @@ async def test_setup_starts_mock_import(hass):
 
 @pytest.mark.parametrize("exists", [False, True])
 async def test_mock_folder_detection(hass, tmp_path, monkeypatch, exists):
-    """Find existing replay folders without making HA wait for filesystem checks."""
-    # 1. Prepare an isolated installation with or without the expected replay folder.
-    replay_path = Path("config/custom_components/maestro_mcz/mocked")
+    """Find existing mocked folders without making HA wait for filesystem checks."""
+    # 1. Prepare an isolated installation with or without the expected mocked folder.
+    mocked_path = Path("config/custom_components/maestro_mcz/mocked")
 
     def prepare_folder():
         monkeypatch.chdir(tmp_path)
         if exists:
-            replay_path.mkdir(parents=True)
+            mocked_path.mkdir(parents=True)
 
     await hass.async_add_executor_job(prepare_folder)
     event_loop_thread = get_ident()
@@ -98,9 +98,9 @@ async def test_mock_folder_detection(hass, tmp_path, monkeypatch, exists):
         detected_folder = await _has_mocked_folder(hass)
 
     # 3. Preserve the detected path while keeping the check off HA's event-loop thread.
-    expected_folder = str(replay_path) if exists else None
+    expected_folder = str(mocked_path) if exists else None
     assert detected_folder == expected_folder
-    directory_check.assert_called_once_with(replay_path)
+    directory_check.assert_called_once_with(mocked_path)
     assert len(checking_threads) == 1
     assert checking_threads[0] != event_loop_thread
 
@@ -111,7 +111,7 @@ async def test_setup_entry_initializes_coordinator_and_platforms(
     hass, entry, controller, mocked, polling_interval
 ):
     """Use ten-second live updates even when an older installation saved another interval."""
-    # 1. Prepare any old refresh setting and choose live cloud data or offline replay.
+    # 1. Prepare an old refresh setting and choose live Cloud or mocked diagnostics.
     if polling_interval is not None:
         hass.config_entries.async_update_entry(
             entry, options={"polling_interval": polling_interval}
@@ -126,7 +126,7 @@ async def test_setup_entry_initializes_coordinator_and_platforms(
         ) as live_controller_factory,
         patch(
             "custom_components.maestro_mcz.MockedController", return_value=controller
-        ) as replay_controller_factory,
+        ) as mocked_controller_factory,
         patch.object(
             hass.config_entries, "async_forward_entry_setups", new_callable=AsyncMock
         ) as setup_platforms,
@@ -138,18 +138,19 @@ async def test_setup_entry_initializes_coordinator_and_platforms(
         await hass.async_block_till_done()
     # 3. Only the chosen data source should be used.
     if mocked:
-        replay_controller_factory.assert_called_once()
+        mocked_controller_factory.assert_called_once()
         live_controller_factory.assert_not_called()
     else:
         live_controller_factory.assert_called_once()
-        replay_controller_factory.assert_not_called()
+        mocked_controller_factory.assert_not_called()
     assert isinstance(entry.runtime_data, MczRuntimeData)
     assert isinstance(entry.runtime_data.account, MaestroAccount)
     account = entry.runtime_data.coordinator
     assert isinstance(account, MczAccountCoordinator)
     assert list(account.stoves) == ["SERIAL-001"]
     assert (
-        account.stoves["SERIAL-001"] is entry.runtime_data.account.stoves["SERIAL-001"]
+        account.cloud_stove("SERIAL-001")
+        is entry.runtime_data.account.stoves["SERIAL-001"]
     )
     assert account.update_interval == timedelta(seconds=10)
     counters = account.counters_coordinators["SERIAL-001"]

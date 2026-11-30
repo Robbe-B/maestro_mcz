@@ -37,7 +37,7 @@ Keep each feature's text and screenshots together. Review affected screenshots
 when names, controls, presets/options or displayed behavior changes; replace
 those whose appearance or meaning is no longer accurate. Unrelated backend
 changes do not require new pictures. Keep `# Docs:` references in
-`maestro/models/model_definitions.py` pointing to the same logical guide;
+`maestro/cloud/feature_bindings.py` pointing to the same logical guide;
 these references are not needed in platform or other modules.
 
 Make pages easy to scan: explain the purpose and entity type, show AIR/HYDRO
