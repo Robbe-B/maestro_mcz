@@ -34,6 +34,6 @@ Available when your model provides the eco start / stop setting. Separate delay 
 hysteresis settings appear only if the model also supplies those controls.
 
 Related settings: [ignition delay](../ignition-delay/README.md),
-[shutdown delay](../shutdown-delay/README.md),
+[shutdown delay](../start-stop-shutdown-delay/README.md),
 [negative hysteresis](../start-stop-negative-hysteresis/README.md) and
 [positive hysteresis](../start-stop-positive-hysteresis/README.md).
