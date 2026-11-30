@@ -48,7 +48,7 @@ def _binary_sensor_enabled(
 class MczBinarySensorEntity(
     CoordinatorEntity[MczAccountCoordinator], BinarySensorEntity
 ):
-    """Expose a declared cached boolean with its enable condition and polarity.
+    """Expose a declared cached binary reading with its interpretation and polarity.
 
     Read through the shared value reader; polling and raw response ownership
     remain with the coordinator and stove.
@@ -111,6 +111,9 @@ class MczBinarySensorEntity(
             self._stove.Status,
             self._stove.model_generation,
         )
+        if self._supported_binary_sensor.on_when_positive:
+            # Negative, invalid or missing readings must stay unknown, not look off.
+            value = value != 0 if type(value) is int and value >= 0 else None
         if not self._stove.is_feature_supported(
             self._supported_binary_sensor
         ) or not _binary_sensor_enabled(self._stove, self._supported_binary_sensor):

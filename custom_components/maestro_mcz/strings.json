@@ -97,6 +97,9 @@
       "buffer_tank": {"name": "Buffer tank", "state": {"on": "On", "off": "Off"}}
     },
     "binary_sensor": {
+      "pump_running": {
+        "name": "Pump running"
+      },
       "alarm": {
         "name": "Alarm"
       },

@@ -3300,6 +3300,152 @@ async def setup_binary_sensors(hass, entry):
     return add_entities.call_args.args[0]
 
 
+@pytest.fixture(params=["M1", "M2_PLUS"])
+def pump_stove(stove, request):
+    """Provide each HYDRO generation without requiring optional tank probes."""
+    stove.Model.model_name = "Hydro Stove - 1 Fan"
+    if request.param == "M1":
+        ping = next(
+            group
+            for group in stove.Model.model_configurations
+            if group.configuration_name == "cod_for_spe_mqtt"
+        )
+        ping.configuration_name = "PING STOVE"
+        ping.configurations[0].sensor_name = "m1_cod_for_spe_mqtt"
+    stove.State.ingr_ntc2 = 255
+    stove.State.ingr_ntc3 = 255
+    return stove
+
+
+@pytest.mark.parametrize("installation", [None, -1, 0, 1, 2, 3, 4, 5, 6])
+async def test_pump_status_does_not_depend_on_tank_configuration(
+    hass, entry, coordinator, pump_stove, installation
+):
+    """Keep the pump indication on HYDRO stoves even without installed tank probes."""
+    # 1. The pump reports an active output independently of tank configuration.
+    pump_stove.State.conf_imp = installation
+    pump_stove.State.pompa = 54
+    pump_stove.Status.pompa = 0
+    pump_stove.Status.is_pump_active = False
+
+    # 2. Discover the read-only status through the normal platform setup.
+    controls = await setup_binary_sensors(hass, entry)
+    pump = next(
+        control for control in controls if control.translation_key == "pump_running"
+    )
+
+    # 3. Use the live State indication, not the similarly named Status fields.
+    assert pump.unique_id == "SERIAL-001-pompa"
+    assert pump.is_on is True
+    assert pump.available is True
+    assert pump.entity_registry_enabled_default is True
+
+
+@pytest.mark.parametrize(
+    "reading,expected",
+    [
+        (0, False),
+        (1, True),
+        (54, True),
+        (78, True),
+        (100, True),
+        (None, None),
+        (-1, None),
+        ("0", None),
+        ("unknown", None),
+        (False, None),
+        (0.0, None),
+    ],
+)
+async def test_pump_status_follows_numeric_output_without_guessing(
+    hass, entry, coordinator, pump_stove, reading, expected
+):
+    """Distinguish stopped and active pump outputs without turning missing data into Off."""
+    # 1. Start with a running pump and contradictory, unused Status readings.
+    pump_stove.State.pompa = 54
+    pump_stove.Status.pompa = 78
+    pump_stove.Status.is_pump_active = True
+    controls = await setup_binary_sensors(hass, entry)
+    pump = next(
+        control for control in controls if control.translation_key == "pump_running"
+    )
+
+    # 2. Receive the next pump reading, including malformed or missing data.
+    pump_stove.State.pompa = reading
+    pump._handle_coordinator_update_internal()
+
+    # 3. Preserve unknown data instead of borrowing another response or stove power.
+    assert pump.is_on is expected
+    assert pump.available is True
+
+
+async def test_pump_status_starts_unknown_without_a_reading(
+    hass, entry, coordinator, pump_stove, controller
+):
+    """Avoid reporting a stopped pump before the stove sends its first pump reading."""
+    # 1. A HYDRO stove has no State pump reading, even though Status suggests running.
+    pump_stove.State.pompa = None
+    pump_stove.Status.pompa = 78
+    controller.activate_program_with_commands_for_stove.reset_mock()
+
+    # 2. Discover the pump indicator.
+    controls = await setup_binary_sensors(hass, entry)
+    pump = next(
+        control for control in controls if control.translation_key == "pump_running"
+    )
+
+    # 3. Leave the state unknown until this response supplies a valid value.
+    assert pump.is_on is None
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+
+
+async def test_pump_status_is_unavailable_after_disconnect_or_support_loss(
+    hass, entry, coordinator, pump_stove
+):
+    """Do not present a stale pump indication as available after losing the stove or support."""
+    # 1. A connected HYDRO stove reports a running pump.
+    pump_stove.State.pompa = 78
+    controls = await setup_binary_sensors(hass, entry)
+    pump = next(
+        control for control in controls if control.translation_key == "pump_running"
+    )
+    assert pump.available is True
+
+    # 2. Lose each communication link, then recover.
+    pump_stove._cloud_provider._is_stove_connected = False
+    assert pump.available is False
+    pump_stove._cloud_provider._is_stove_connected = True
+    pump_stove._cloud_provider._is_cloud_connected = False
+    assert pump.available is False
+    pump_stove._cloud_provider._is_cloud_connected = True
+    coordinator.last_update_success = False
+    assert pump.available is False
+    coordinator.last_update_success = True
+
+    # 3. A replacement model without HYDRO support must clear the old indication.
+    pump_stove.Model.model_name = "Air Stove - 1 Fan"
+    pump._handle_coordinator_update_internal()
+    assert pump.available is False
+    assert pump.is_on is None
+
+
+async def test_non_hydro_stove_has_no_pump_status(hass, entry, coordinator, stove):
+    """Keep ordinary air stoves unchanged even if their response contains a pump field."""
+    # 1. An air stove includes an otherwise plausible pump value.
+    stove.State.pompa = 54
+
+    # 2. Discover its normal binary sensors.
+    controls = await setup_binary_sensors(hass, entry)
+    discovered_ids = {control.unique_id for control in controls}
+
+    # 3. Keep the existing sensors without adding a HYDRO-only indicator.
+    assert discovered_ids == {
+        "SERIAL-001-is_in_error",
+        "SERIAL-001-Cloud_Connection_Status",
+        "SERIAL-001-Device_Connection_Status",
+    }
+
+
 @pytest.fixture(params=["sens_liv_pellet", "m1_sens_liv_pellet"])
 def pellet_probe_configuration(stove, configuration, request):
     """Describe the optional probe setting for each stove generation, not a physical probe."""

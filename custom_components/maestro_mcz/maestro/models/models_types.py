@@ -719,12 +719,15 @@ class PotMczConfigItem(SelectMczConfigItem):
 
 @dataclass
 class BinarySensorMczConfigItem(MczConfigItem):
-    """Declare a boolean reading's source, enable condition and polarity."""
+    """Declare a binary reading's source, interpretation and enable condition."""
 
     value_response_source: MczResponseSource = MczResponseSource.STATUS
     device_class: BinarySensorDeviceClass | None = None
     enabled_sensor_get_name: str | None = None
     inverted: bool = False
+    # Opt in to numeric interpretation: zero is off and positive integers are on;
+    # negative, missing or invalid readings stay unknown. False keeps boolean handling.
+    on_when_positive: bool = False
 
     def __init__(
         self,
@@ -742,6 +745,8 @@ class BinarySensorMczConfigItem(MczConfigItem):
         sensor_set_name_m1: str | None = None,
         sensor_set_name_m2: str | None = None,
         *,
+        value_response_source: MczResponseSource = MczResponseSource.STATUS,
+        on_when_positive: bool = False,
         installation_rule: InstallationSupport | None = None,
         requires_temperature_probe: bool = False,
     ) -> None:
@@ -764,6 +769,8 @@ class BinarySensorMczConfigItem(MczConfigItem):
         self.sensor_set_name = sensor_set_name
         self.sensor_set_config_name = sensor_set_config_name
         self.stove_model_generation = stove_model_generation
+        self.value_response_source = value_response_source
+        self.on_when_positive = on_when_positive
 
 
 @dataclass

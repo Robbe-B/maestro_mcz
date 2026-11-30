@@ -158,6 +158,14 @@ reading missing. Missing data does not mean zero consumption or lack of support.
 This is not a live meter and does not provide Energy dashboard integration or
 historical imports.
 
+### Pump status
+
+**Pump running** shows the circulation-pump indication reported by HYDRO stoves:
+on means an active pump output, off means stopped. It applies to every HYDRO
+installation configuration and does not depend on tank temperature probes.
+Missing readings stay unknown; a disconnected stove makes it unavailable.
+This is not a water-flow measurement or a pump control.
+
 ## Connectivity and alarms
 
 **Cloud connection status** and **Device connection status** help distinguish the integration-to-cloud connection from the stove-to-cloud connection. See [how to interpret them](configuration.md#connectivity-and-limitations).

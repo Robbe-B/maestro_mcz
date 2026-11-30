@@ -1,6 +1,9 @@
 {
   "entity": {
     "binary_sensor": {
+      "pump_running": {
+        "default": "mdi:pump"
+      },
       "alarm": {
         "default": "mdi:alert"
       },

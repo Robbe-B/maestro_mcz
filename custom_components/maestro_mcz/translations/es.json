@@ -97,6 +97,9 @@
       "buffer_tank": {"name": "Depósito de inercia", "state": {"on": "Encendido", "off": "Apagado"}}
     },
     "binary_sensor": {
+      "pump_running": {
+        "name": "Bomba en funcionamiento"
+      },
       "alarm": {
         "name": "Alarma"
       },

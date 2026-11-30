@@ -97,6 +97,9 @@
       "buffer_tank": {"name": "Buffervat", "state": {"on": "Aan", "off": "Uit"}}
     },
     "binary_sensor": {
+      "pump_running": {
+        "name": "Pomp actief"
+      },
       "alarm": {
         "name": "Alarm"
       },

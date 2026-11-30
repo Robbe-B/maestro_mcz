@@ -97,6 +97,9 @@
       "buffer_tank": {"name": "Serbatoio inerziale", "state": {"on": "Acceso", "off": "Spento"}}
     },
     "binary_sensor": {
+      "pump_running": {
+        "name": "Pompa in funzione"
+      },
       "alarm": {
         "name": "Allarme"
       },
