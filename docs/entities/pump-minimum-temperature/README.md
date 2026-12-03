@@ -31,6 +31,7 @@ indication, see [Pump running](../pump-running/README.md).
 
 ✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-Offered when the model supplies this pump threshold setting. The integration adds no
+Offered when the model supplies this pump threshold setting and valid adjustment limits.
+The integration adds no
 tank-probe or numbered-installation restriction. It is not guaranteed on every HYDRO
 stove or offered as a general AIR feature.

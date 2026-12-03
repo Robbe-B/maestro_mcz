@@ -1,9 +1,10 @@
 """Shared feature values, readings, settings and commands."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Protocol
+from typing import ClassVar, Protocol
 
 type FeatureValue = bool | int | float | str
 
@@ -43,6 +44,24 @@ class Reading[T](Protocol):
     def value(self) -> T | None: ...
 
 
+@dataclass(frozen=True)
+class CachedReading[T]:
+    """Adapt already-owned cached state without fetching data or owning a transport."""
+
+    definition: FeatureDefinition
+    read: Callable[[], T | None]
+    is_available: Callable[[], bool]
+    supported: ClassVar[bool] = True
+
+    @property
+    def available(self) -> bool:
+        return self.is_available()
+
+    @property
+    def value(self) -> T | None:
+        return self.read()
+
+
 class Setting[T](Reading[T], Protocol):
     """A reading with independently resolved command support."""
 
@@ -61,6 +80,9 @@ class SensorReading(Reading[FeatureValue], Protocol):
 
 class Action(Protocol):
     """An explicitly supported action, without transport addressing."""
+
+    @property
+    def definition(self) -> FeatureDefinition: ...
 
     @property
     def supported(self) -> bool: ...

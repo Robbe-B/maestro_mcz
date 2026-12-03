@@ -3,6 +3,7 @@
 import logging
 from copy import copy
 from dataclasses import replace
+from datetime import UTC
 from unittest.mock import Mock, patch
 
 import pytest
@@ -25,14 +26,14 @@ from custom_components.maestro_mcz.maestro.cloud.binding_types import (
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroConnectionException,
 )
+from custom_components.maestro_mcz.maestro.cloud.model_features import (
+    get_cloud_features,
+)
 from custom_components.maestro_mcz.maestro.cloud.responses.model import (
     Model,
     ModelConfiguration,
 )
 from custom_components.maestro_mcz.maestro.cloud.responses.state import State
-from custom_components.maestro_mcz.maestro.cloud.water_heater import (
-    discover_water_heaters as discover_cloud_water_heaters,
-)
 from custom_components.maestro_mcz.sensor import async_setup_entry as setup_sensors
 from custom_components.maestro_mcz.water_heater import async_setup_entry
 
@@ -229,7 +230,8 @@ async def test_duplicate_heater_definitions_keep_the_first_control(
     assert len(heating_controls) == 1
     cloud_heating = [
         circuit
-        for circuit in discover_cloud_water_heaters(water_stove)
+        for item in get_cloud_features(water_stove, lambda: UTC).water_heaters
+        for circuit in [item.operation]
         if circuit.definition.key == "heating_water_setpoint"
     ]
     assert cloud_heating[0]._binding is first_definition

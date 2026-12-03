@@ -24,21 +24,25 @@ from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.util import dt as dt_util
 
 from custom_components.maestro_mcz import PLATFORMS
-from custom_components.maestro_mcz.binary_sensor import (
-    MczCloudStatusBinarySensorEntity,
-    MczStoveStatusBinarySensorEntity,
-)
+from custom_components.maestro_mcz.binary_sensor import MczBinarySensorEntity
 from custom_components.maestro_mcz.button import (
     MczButtonEntity,
     MczTimeSyncButtonEntity,
 )
 from custom_components.maestro_mcz.climate import MczClimateEntity
+from custom_components.maestro_mcz.const import CONF_BLE_ASSOCIATIONS, MOCKED_FOLDER
 from custom_components.maestro_mcz.entity import prevent_duplicate_unique_ids
 from custom_components.maestro_mcz.entity_description import StoveEntityDescription
-from custom_components.maestro_mcz.entity_descriptions import ENTITY_DESCRIPTIONS
+from custom_components.maestro_mcz.entity_descriptions import (
+    ENTITY_DESCRIPTIONS,
+    get_entity_description,
+)
 from custom_components.maestro_mcz.entity_setup import (
     action_features,
-    get_entity_description,
+    connection_features,
+)
+from custom_components.maestro_mcz.maestro.ble.controller.controller_interface import (
+    MaestroBleControllerInterface,
 )
 from custom_components.maestro_mcz.maestro.cloud import (
     binding_types,
@@ -46,11 +50,13 @@ from custom_components.maestro_mcz.maestro.cloud import (
 )
 from custom_components.maestro_mcz.maestro.cloud.actions import CloudAction
 from custom_components.maestro_mcz.maestro.cloud.binding_types import ControlValueType
-from custom_components.maestro_mcz.maestro.cloud.climate import CloudClimateFeature
 from custom_components.maestro_mcz.maestro.cloud.clock import CloudClock
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
+)
+from custom_components.maestro_mcz.maestro.cloud.model_features import (
+    get_cloud_features,
 )
 from custom_components.maestro_mcz.maestro.cloud.model_value_reader import (
     get_response_value,
@@ -65,13 +71,30 @@ from custom_components.maestro_mcz.maestro.cloud.responses.model import (
 )
 from custom_components.maestro_mcz.maestro.cloud.responses.state import State
 from custom_components.maestro_mcz.maestro.cloud.responses.status import Status
+from custom_components.maestro_mcz.maestro.connection import TransportConnectionStatus
+from custom_components.maestro_mcz.maestro.features.catalogue import (
+    ResolvedFeature,
+    StoveFeatures,
+)
 from custom_components.maestro_mcz.maestro.features.definitions import FEATURES
 from custom_components.maestro_mcz.maestro.features.errors import FeatureUnavailable
+from custom_components.maestro_mcz.maestro.features.types import (
+    CachedReading,
+    NumericRange,
+)
+from custom_components.maestro_mcz.maestro.stove import MaestroStove
 from custom_components.maestro_mcz.sensor import MczSensorEntity
 
 CLIMATE_PRESENTATION = StoveEntityDescription(
     identity_suffix="climate", name=None, translation_key="main_climate"
 )
+
+
+def cloud_climate(stove):
+    """Bind climate through the common model path, without requiring HA platform setup."""
+    stove._model_features = None
+    features = get_cloud_features(stove, lambda: UTC)
+    return features.climates[0].operation if features.climates else None
 
 
 def matched_fan_control(stove, group="Manuale", name="set_vent_v1"):
@@ -156,7 +179,6 @@ async def test_shared_climate_definition_uses_matched_command_names(
 ):
     """Use each stove's display names without rewriting settings shared with other stoves."""
     # 1. Both generations share names unless the older control explicitly overrides them.
-    power = stove.match_first_supported(feature_bindings.supported_power_settings)
     definition = binding_types.CloudClimateModeBinding(
         sensor_get_name="mod_lav_att",
         sensor_set_config_name="set_mod",
@@ -170,6 +192,7 @@ async def test_shared_climate_definition_uses_matched_command_names(
     original_definition = asdict(definition)
     monkeypatch.setattr(feature_bindings, "supported_climate_modes", [definition])
     stove.Model.model_configurations = [
+        stove.find_group("Spegnimento"),
         ModelConfiguration(
             {
                 "ConfigurationName": "set_mod",
@@ -184,12 +207,12 @@ async def test_shared_climate_definition_uses_matched_command_names(
                     )
                 ],
             }
-        )
+        ),
     ]
     stove.Status.mod_lav_att = "dynamic"
 
     # 2. Create the heating control and select the mode shown to this stove's user.
-    feature = CloudClimateFeature(stove, *power)
+    feature = cloud_climate(stove)
     climate = MczClimateEntity(
         coordinator, stove.UniqueCode, feature, CLIMATE_PRESENTATION
     )
@@ -321,7 +344,7 @@ async def test_later_sensor_discovery_cannot_duplicate_an_existing_reading(
             if definition.sensor_get_name == "temp_amb_install"
         )
     )
-    original_description = get_entity_description(diagnostic)
+    original_description = get_entity_description(diagnostic.binding_id)
     diagnostic.binding_id = "late-diagnostic"
     monkeypatch.setitem(
         ENTITY_DESCRIPTIONS,
@@ -368,27 +391,34 @@ def entity(entities, platform, cls=None):
 
 
 async def test_resolved_features_work_without_entity_command_dispatch(
-    entities, coordinator, stove, controller
+    coordinator, stove, controller
 ):
-    """Expose stable feature operations so another transport need not reproduce HA or Cloud lookups."""
-    # 1. Normal discovery has registered the physical stove's semantic operations.
+    """Resolve usable operations before any platform runs, without adding requests or requiring entity discovery."""
+    # 1. Runtime composition already exposes operations before creating any HA entity.
+    requests_before_resolution = list(controller.mock_calls)
     shared_stove = coordinator.stoves[stove.UniqueCode]
+    assert shared_stove.features.numbers
     feature_groups = (
-        shared_stove.readings,
-        shared_stove.binary_readings,
-        shared_stove.numeric_settings,
-        shared_stove.boolean_settings,
-        shared_stove.choice_settings,
-        shared_stove.clocks,
+        shared_stove.features.readings,
+        shared_stove.features.binary_readings,
+        shared_stove.features.numbers,
+        shared_stove.features.switches,
+        shared_stove.features.choices,
+        shared_stove.features.clocks,
     )
     for features in feature_groups:
         assert features
-        for key, feature in features.items():
-            assert feature.definition.key == key
+        for feature in features:
+            assert feature.operation.definition.key in FEATURES
+    assert controller.mock_calls == requests_before_resolution
 
     # 2. Read and change a setting directly, without calling an HA entity.
     stove.Status.rit_usc_standby = 7
-    delay = shared_stove.numeric_settings["ignition_delay"]
+    delay = next(
+        item.operation
+        for item in shared_stove.features.numbers
+        if item.operation.definition.key == "ignition_delay"
+    )
     assert delay.value == 7
     await delay.set_value(8.9)
 
@@ -398,6 +428,155 @@ async def test_resolved_features_work_without_entity_command_dispatch(
     assert command.Value == 8
     assert type(command.Value) is int
     coordinator.update_data_after_set.assert_not_awaited()
+
+    # 4. Platform composition and later consumers get the same operation, not a second dispatch path.
+    platform = importlib.import_module("custom_components.maestro_mcz.number")
+    numbers = platform._create_stove_entities(coordinator, shared_stove)
+    indicator = next(
+        item for item in numbers if item._feature.definition.key == "ignition_delay"
+    )
+    assert indicator._feature is delay
+    assert (
+        next(
+            item.operation
+            for item in shared_stove.features.numbers
+            if item.operation.definition.key == "ignition_delay"
+        )
+        is delay
+    )
+
+
+async def test_neutral_stove_operations_preserve_instances_and_work_without_cloud(
+    coordinator, stove
+):
+    """Present and command two independent instances of one meaning without a Cloud model, DTO or controller."""
+
+    # 1. An in-memory implementation supplies two operations with the same semantic key.
+    class MemorySetting:
+        definition = FEATURES["ignition_delay"]
+        supported = True
+        available = True
+        writable = True
+        bounds = NumericRange(0, 60, True)
+
+        def __init__(self, value):
+            self.value = value
+
+        async def set_value(self, value):
+            self.value = value
+
+    first = MemorySetting(5)
+    second = MemorySetting(10)
+    identity = coordinator.stoves[stove.UniqueCode].identity
+    shared = MaestroStove(
+        lambda: identity,
+        lambda: True,
+        features=StoveFeatures(
+            numbers=[
+                ResolvedFeature(first, "ignition_delay", "memory-1"),
+                ResolvedFeature(second, "ignition_delay", "memory-2"),
+            ]
+        ),
+    )
+    coordinator._stoves[stove.UniqueCode] = shared
+    platform = importlib.import_module("custom_components.maestro_mcz.number")
+
+    # 2. Ordinary HA composition reads only the physical stove's resolved operations.
+    with (
+        patch.object(
+            coordinator,
+            "cloud_stove",
+            side_effect=AssertionError("no Cloud implementation"),
+        ),
+    ):
+        controls = platform._create_stove_entities(coordinator, shared)
+        await controls[1].async_set_native_value(12)
+        controls[1]._handle_coordinator_update_internal()
+
+    # 3. Neither instance is dropped or replaced, and writes reach only the requested one.
+    assert [item.unique_id for item in controls] == [
+        "SERIAL-001-memory-1",
+        "SERIAL-001-memory-2",
+    ]
+    assert controls[0]._feature is first
+    assert controls[1]._feature is second
+    assert first.value == 5
+    assert second.value == 12
+    assert controls[1].native_value == 12
+    assert all(item.available for item in controls)
+    assert all(item.translation_key == "ignition_delay" for item in controls)
+    assert len(shared.features.numbers) == 2
+
+
+def test_deferred_readings_reuse_resolved_stove_operations(coordinator, stove):
+    """Keep the original cached reading when a value disappears and returns, instead of leaving consumers on stale instances."""
+    # 1. The source resolves a known reading before HA has selected a platform.
+    shared = coordinator.stoves[stove.UniqueCode]
+    initial = next(
+        item
+        for item in shared.features.readings
+        if item.operation.definition.key == "room_temperature"
+    )
+    # 2. Missing data temporarily prevents discovery, then the same sensor reports again.
+    previous_temperature = stove.State.temp_amb_install
+    stove.State.temp_amb_install = None
+    shared = coordinator.stoves[stove.UniqueCode]
+    assert all(
+        item.operation.definition.key != "room_temperature"
+        for item in shared.features.readings
+    )
+    stove.State.temp_amb_install = previous_temperature
+    shared = coordinator.stoves[stove.UniqueCode]
+    returned = next(
+        item
+        for item in shared.features.readings
+        if item.operation.definition.key == "room_temperature"
+    )
+    # 3. Both the semantic facade and HA adapter retain the original reading object.
+    platform = importlib.import_module("custom_components.maestro_mcz.sensor")
+    controls = platform._create_stove_entities(coordinator, shared)
+    room = next(
+        item for item in controls if item._feature.definition.key == "room_temperature"
+    )
+    assert returned.operation is initial.operation
+    assert room._feature is initial.operation
+
+
+@pytest.mark.parametrize(
+    "platform,group,attribute",
+    [
+        ("number", "numbers", "_feature"),
+        ("switch", "switches", "_feature"),
+        ("select", "choices", "_feature"),
+        ("button", "actions", "_action"),
+        ("datetime", "clocks", "_clock"),
+        ("sensor", "readings", "_feature"),
+        ("binary_sensor", "binary_readings", "_feature"),
+        ("climate", "climates", "_feature"),
+        ("fan", "fans", "_fan"),
+    ],
+)
+def test_platforms_consume_the_already_resolved_stove_operations(
+    coordinator, stove, platform, group, attribute
+):
+    """Keep entity commands and direct stove consumers on the exact same resolved operation objects across all live feature families."""
+    # 1. Runtime resolution supplies a feature family before its platform is imported.
+    shared = coordinator.stoves[stove.UniqueCode]
+    operations = [item.operation for item in getattr(shared.features, group)]
+    assert operations
+    module = importlib.import_module(f"custom_components.maestro_mcz.{platform}")
+    # 2. Presentation cannot consult a concrete Cloud stove or construct another source.
+    with patch.object(
+        coordinator,
+        "cloud_stove",
+        side_effect=AssertionError("use resolved operations"),
+    ):
+        controls = module._create_stove_entities(coordinator, shared)
+    # 3. Every resolved operation is the same one actually consumed by an HA entity.
+    for operation in operations:
+        assert any(
+            getattr(control, attribute, None) is operation for control in controls
+        )
 
 
 def last_sent_command(controller):
@@ -683,7 +862,7 @@ async def test_catalogue_support_is_consistent_across_platforms(
     expected_translation_key = (
         "main_climate"
         if platform == "climate"
-        else get_entity_description(definition).translation_key
+        else get_entity_description(definition.binding_id).translation_key
     )
 
     # 2. Unsupported definitions stay absent; unrestricted ones still appear.
@@ -953,7 +1132,7 @@ def test_catalogue_names_and_icons_cover_every_entity(language):
     # 2. Names cover every variant, including numbered fans and distinct temperatures.
     for domain, definitions in catalogues.items():
         for definition in definitions:
-            description = get_entity_description(definition)
+            description = get_entity_description(definition.binding_id)
             key = description.translation_key
             assert key is not None
             placeholders = description.translation_placeholders or {}
@@ -1093,10 +1272,7 @@ def test_regular_entities_require_coordinator_and_stove_connectivity(
     regular_controls = [
         control
         for control in entities[platform]
-        if not isinstance(
-            control,
-            (MczCloudStatusBinarySensorEntity, MczStoveStatusBinarySensorEntity),
-        )
+        if control.translation_key not in {"cloud_connection", "device_connection"}
     ]
     assert regular_controls
     for item in regular_controls:
@@ -1132,8 +1308,16 @@ def test_coordinator_updates_write_entity_state(entities, platform):
 def test_connectivity_diagnostics_are_independent(entities, coordinator, stove):
     """Keep connection indicators informative even when ordinary controls are unavailable."""
     # 1. Select the indicators for HA-to-cloud and stove-to-cloud communication.
-    cloud = entity(entities, "binary_sensor", MczCloudStatusBinarySensorEntity)
-    device = entity(entities, "binary_sensor", MczStoveStatusBinarySensorEntity)
+    cloud = next(
+        item
+        for item in entities["binary_sensor"]
+        if item.translation_key == "cloud_connection"
+    )
+    device = next(
+        item
+        for item in entities["binary_sensor"]
+        if item.translation_key == "device_connection"
+    )
     # 2. Try a working stove, an offline stove, and an unreachable cloud.
     for account_ok, cloud_ok, device_ok in (
         (True, True, True),
@@ -1151,6 +1335,265 @@ def test_connectivity_diagnostics_are_independent(entities, coordinator, stove):
         assert cloud.is_on is (account_ok and cloud_ok)
         assert device.available is (account_ok and cloud_ok)
         assert device.is_on is device_ok
+
+
+@pytest.mark.parametrize(
+    "coordinator_ok,requires_success,reading_available,expected_available",
+    [
+        (True, True, True, True),
+        (False, True, True, False),
+        (False, False, True, True),
+        (True, False, False, False),
+    ],
+)
+def test_binary_platform_presents_prepared_features_without_transport_knowledge(
+    coordinator,
+    stove,
+    coordinator_ok,
+    requires_success,
+    reading_available,
+    expected_available,
+):
+    """Present any prepared boolean and its availability policy without choosing a connection or reading a transport."""
+    # 1. Composition supplies a cached boolean with an independent availability rule.
+    code = stove.UniqueCode
+    identity = coordinator.stoves[code].identity
+    coordinator._stoves[code] = MaestroStove(lambda: identity, lambda: True)
+    state = SimpleNamespace(value=False, available=reading_available)
+    feature = CachedReading(
+        FEATURES["alarm"],
+        read=lambda: state.value,
+        is_available=lambda: state.available,
+    )
+    description = StoveEntityDescription(
+        identity_suffix="prepared_boolean",
+        name="Prepared boolean",
+        requires_coordinator_success=requires_success,
+    )
+    coordinator.last_update_success = coordinator_ok
+    # 2. Create and update the ordinary platform entity with no transport implementation.
+    with patch.object(
+        coordinator, "cloud_stove", side_effect=AssertionError("not a platform concern")
+    ):
+        indicator = MczBinarySensorEntity(coordinator, code, feature, description)
+        assert indicator.is_on is False
+        state.value = True
+        indicator._handle_coordinator_update_internal()
+    # 3. The displayed value and availability follow only the prepared contract.
+    assert indicator.unique_id == f"{code}-prepared_boolean"
+    assert indicator.is_on is True
+    assert indicator.available is expected_available
+
+
+async def test_later_binary_features_share_the_initial_discovery_id_guard(
+    hass, entry, coordinator, monkeypatch, caplog
+):
+    """Keep the original boolean when a later prepared feature collides, while still adding unrelated new diagnostics once."""
+    # 1. One prepared feature exists before a differently named feature becomes eligible.
+    composition = importlib.import_module("custom_components.maestro_mcz.entity_setup")
+    platform = importlib.import_module("custom_components.maestro_mcz.binary_sensor")
+    first = CachedReading(
+        FEATURES["alarm"], read=lambda: False, is_available=lambda: True
+    )
+    later = CachedReading(
+        FEATURES["pump_running"], read=lambda: True, is_available=lambda: True
+    )
+    description = StoveEntityDescription(
+        identity_suffix="shared_boolean", name="Original indicator"
+    )
+    prepared = [(first, description)]
+    monkeypatch.setattr(composition, "binary_features", lambda *_: iter(prepared))
+    monkeypatch.setattr(platform, "binary_features", lambda *_: iter(prepared))
+    added = Mock()
+    await platform.async_setup_entry(hass, entry, added)
+    original = added.call_args.args[0][0]
+    # 2. Configuration makes a colliding feature and a genuinely new indicator eligible.
+    prepared.extend(
+        [
+            (later, replace(description, name="Later indicator")),
+            (
+                later,
+                replace(
+                    description, identity_suffix="new_boolean", name="New indicator"
+                ),
+            ),
+        ]
+    )
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "test_revision": 1}
+    )
+    await hass.async_block_till_done()
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "test_revision": 2}
+    )
+    await hass.async_block_till_done()
+    # 3. The original survives, the new identity appears once, and the collision is explained.
+    assert added.call_count == 2
+    additions = added.call_args.args[0]
+    assert [item.unique_id for item in additions] == ["SERIAL-001-new_boolean"]
+    assert original.is_on is False
+    assert additions[0].is_on is True
+    warnings = [
+        record.message
+        for record in caplog.records
+        if record.name == "custom_components.maestro_mcz.entity"
+    ]
+    assert len(warnings) == 1
+    assert "Original indicator" in warnings[0]
+    assert "Later indicator" in warnings[0]
+
+
+@pytest.mark.parametrize(
+    "association_kind",
+    [
+        "confirmed",
+        "absent",
+        "other_stove",
+        "wrong_serial",
+        "wrong_model",
+        "wrong_sensor_set",
+        "m1",
+        "unconfirmed",
+        "mocked",
+    ],
+)
+async def test_bluetooth_diagnostic_requires_this_stoves_confirmed_link(
+    hass, entry, coordinator, stove, request, association_kind
+):
+    """Only this account's confirmed M2 link should expose Bluetooth health, never an ordinary Cloud stove or mismatched saved details."""
+    # 1. Start with one stove and vary the evidence saved by Bluetooth setup.
+    association = {
+        "address": "AA:BB:CC:DD:EE:FF",
+        "serial_number": stove.UniqueCode,
+        "model_id": stove.ModelId,
+        "sensor_set_type_id": stove.SensorSetTypeId,
+    }
+    if association_kind == "m1":
+        request.getfixturevalue("m1_mode_stove")
+    elif association_kind == "unconfirmed":
+        stove.Model.model_configurations = []
+    if association_kind == "wrong_serial":
+        association["serial_number"] = "OTHER"
+    elif association_kind == "wrong_model":
+        association["model_id"] = "another-model"
+    elif association_kind == "wrong_sensor_set":
+        association["sensor_set_type_id"] = "another-sensor-set"
+    data = dict(entry.data)
+    if association_kind != "absent":
+        code = "OTHER" if association_kind == "other_stove" else stove.UniqueCode
+        data[CONF_BLE_ASSOCIATIONS] = {code: association}
+    if association_kind == "mocked":
+        data[MOCKED_FOLDER] = "saved-reports"
+    hass.config_entries.async_update_entry(entry, data=data)
+    # 2. Discover diagnostics without constructing or starting Bluetooth.
+    module = importlib.import_module("custom_components.maestro_mcz.binary_sensor")
+    added = Mock()
+    with patch(
+        "custom_components.maestro_mcz.maestro.ble.controller.controller.MaestroBleController"
+    ) as hardware:
+        await module.async_setup_entry(hass, entry, added)
+    discovered = added.call_args.args[0]
+    bluetooth = [
+        item for item in discovered if item.translation_key == "ble_connection"
+    ]
+    # 3. Only a genuine saved link gets one disconnected diagnostic, leaving Cloud diagnostics intact.
+    assert len(bluetooth) == (1 if association_kind == "confirmed" else 0)
+    cloud = next(
+        item for item in discovered if item.translation_key == "cloud_connection"
+    )
+    device = next(
+        item for item in discovered if item.translation_key == "device_connection"
+    )
+    assert cloud.unique_id == f"{stove.UniqueCode}-Cloud_Connection_Status"
+    assert device.unique_id == f"{stove.UniqueCode}-Device_Connection_Status"
+    if bluetooth:
+        assert bluetooth[0].unique_id == f"{stove.UniqueCode}-BLE_Connection_Status"
+        assert bluetooth[0].available
+        assert bluetooth[0].is_on is False
+    hardware.assert_not_called()
+
+
+def test_bluetooth_connection_consumes_stove_facade_without_cloud_dependency(
+    coordinator, stove
+):
+    """Bluetooth health must follow the stove's connection source, not Cloud outages or a previous setup check."""
+    # 1. No runtime controller is owned today, including after a saved identity check.
+    shared = coordinator.stoves[stove.UniqueCode]
+    shared.ble = TransportConnectionStatus(configured=lambda: True)
+    feature, description = next(
+        pair
+        for pair in connection_features(coordinator, shared)
+        if pair[1].translation_key == "ble_connection"
+    )
+    diagnostic = MczBinarySensorEntity(
+        coordinator, stove.UniqueCode, feature, description
+    )
+    assert diagnostic.is_on is False
+    controller = Mock(spec=MaestroBleControllerInterface)
+    controller.identity = stove.identity
+    controller.is_connected = True
+    diagnostic._handle_coordinator_update_internal()
+    assert diagnostic.is_on is False
+    # 2. Exercise the connection-source boundary without implementing or connecting hardware.
+    shared.ble = TransportConnectionStatus(
+        configured=lambda: True, connected=lambda: controller.is_connected
+    )
+    coordinator.last_update_success = False
+    stove._cloud_provider._is_cloud_connected = False
+    diagnostic._handle_coordinator_update_internal()
+    assert diagnostic.available
+    assert diagnostic.is_on is True
+    controller.is_connected = False
+    diagnostic._handle_coordinator_update_internal()
+    assert diagnostic.is_on is False
+    # 3. Releasing runtime ownership cannot retain an old connected state.
+    shared.ble = None
+    diagnostic._handle_coordinator_update_internal()
+    assert diagnostic.is_on is False
+
+
+@pytest.mark.parametrize(
+    "cloud_ok,stove_cloud_ok,ble_ok",
+    [
+        (True, False, False),
+        (False, True, False),
+        (False, False, True),
+        (False, False, False),
+    ],
+)
+def test_connection_diagnostics_share_the_stove_facade(
+    coordinator, stove, cloud_ok, stove_cloud_ok, ble_ok
+):
+    """All three diagnostics must consume the physical stove facade without reaching into Cloud implementations or coupling distinct links."""
+    # 1. Composition supplies three independent connection assessments for one physical stove.
+    shared = coordinator.stoves[stove.UniqueCode]
+    shared.cloud = TransportConnectionStatus(
+        configured=lambda: True,
+        connected=lambda: cloud_ok and stove_cloud_ok,
+        service_connected=lambda: cloud_ok,
+        stove_connected=lambda: stove_cloud_ok,
+    )
+    shared.ble = TransportConnectionStatus(
+        configured=lambda: True, connected=lambda: ble_ok
+    )
+    # 2. Read the common entity adapter without allowing a direct Cloud implementation lookup.
+    with patch.object(
+        coordinator, "cloud_stove", side_effect=AssertionError("use the stove facade")
+    ):
+        readings = {
+            description.translation_key: feature
+            for feature, description in connection_features(coordinator, shared)
+        }
+    # 3. No connection is substituted for another, including Cloud-down/Bluetooth-up.
+    assert readings["cloud_connection"].value is cloud_ok
+    assert readings["device_connection"].value is stove_cloud_ok
+    assert readings["ble_connection"].value is ble_ok
+    assert shared.cloud.configured
+    assert shared.cloud.connected is (cloud_ok and stove_cloud_ok)
+    assert shared.ble.configured
+    assert shared.ble.connected is ble_ok
+    assert shared.ble.service_connected is None
+    assert shared.ble.stove_connected is None
 
 
 @pytest.mark.parametrize(
@@ -1276,7 +1719,8 @@ def test_sensor_interpretation_preserves_the_cloud_response(raw, expected):
     # 1. A cached stove reply is paired with an unrelated presentation label.
     definition = copy(feature_bindings.CURRENT_STATE_SENSOR)
     description = replace(
-        get_entity_description(definition), translation_key="another_display_name"
+        get_entity_description(definition.binding_id),
+        translation_key="another_display_name",
     )
     cloud_state = State({"state": raw})
 
@@ -1681,7 +2125,7 @@ async def test_missing_current_states_do_not_warn(coordinator, stove, caplog, ra
         coordinator,
         stove.UniqueCode,
         CloudReading(stove, definition.feature, definition),
-        get_entity_description(definition),
+        get_entity_description(definition.binding_id),
     )
     stove.State.state = raw
     caplog.clear()
@@ -1732,7 +2176,7 @@ async def test_unrecognized_or_malformed_states_stay_visible(
         coordinator,
         stove.UniqueCode,
         CloudReading(stove, definition.feature, definition),
-        get_entity_description(definition),
+        get_entity_description(definition.binding_id),
     )
     stove.State.state = raw
     caplog.clear()
@@ -2276,10 +2720,27 @@ async def test_unknown_action_encodings_are_not_writable(
     action = CloudAction(stove, binding, command)
 
     # 2. Discovery omits it, and direct invocation rejects the unsupported action.
-    with patch.object(stove, "match_supported", return_value=[(binding, command)]):
-        discovered = list(
-            action_features(coordinator, coordinator.stoves[stove.UniqueCode])
+    stove.Model.model_configurations = [
+        ModelConfiguration(
+            {
+                "ConfigurationName": binding.sensor_set_config_name,
+                "ConfigurationId": "reset-config",
+                "Timed": False,
+                "Limitations": None,
+                "Configurations": [
+                    configuration(
+                        binding.sensor_set_name or binding.sensor_set_name_m2,
+                        kind,
+                        Variants=["other"],
+                        Mappings={"other": 7},
+                    )
+                ],
+            }
         )
+    ]
+    discovered = list(
+        action_features(coordinator, coordinator.stoves[stove.UniqueCode])
+    )
     with pytest.raises(FeatureUnavailable):
         await action.invoke()
 
@@ -2505,17 +2966,26 @@ async def test_climate_targets_presets_and_toggle_guard(
 async def test_m1_mode_commands_follow_bootloader(
     m1_mode_stove, coordinator, controller, bootloader, legacy, caplog
 ):
-    """Keep all advertised modes and send each through the control supported by its stove version."""
+    """Use confirmed firmware for preset commands and defer them when compatibility is unknown."""
     # 1. Standard and older controls exist, and the cloud advertises five modes.
     stove = m1_mode_stove
     stove.Status.sm_vs_bootloader = bootloader
-    power = stove.match_first_supported(feature_bindings.supported_power_settings)
 
     # 2. Create the heating control and switch in both directions.
-    feature = CloudClimateFeature(stove, *power)
+    feature = cloud_climate(stove)
     item = MczClimateEntity(
         coordinator, stove.UniqueCode, feature, CLIMATE_PRESENTATION
     )
+    if bootloader in (None, "", "unknown", "1", "1.2beta"):
+        # 3. Unknown compatibility preserves heating but must not guess preset commands.
+        assert item.preset_modes is None
+        assert not item.supported_features & ClimateEntityFeature.PRESET_MODE
+        assert feature.capabilities.power_control
+        assert feature.capabilities.target_temperature_range == (5, 35)
+        assert not await feature.set_preset("auto")
+        controller.activate_program_with_commands_for_stove.assert_not_awaited()
+        assert "preset controls are deferred" in caplog.text
+        return
     assert item.supported_features & ClimateEntityFeature.PRESET_MODE
     assert item.preset_modes == ["manual", "auto", "comfort", "overnight", "turbo"]
     if legacy:
@@ -2556,8 +3026,6 @@ async def test_m1_mode_commands_follow_bootloader(
         assert item.preset_mode == preset
         assert stove.State.mode == reported_mode
     assert coordinator.update_data_after_set.await_count == 5
-    if bootloader in (None, "", "unknown", "1", "1.2beta"):
-        assert "retaining standard mode commands" in caplog.text
 
 
 async def test_legacy_mode_switch_preserves_mode_based_fans(
@@ -2620,10 +3088,9 @@ async def test_legacy_mode_without_valid_command_keeps_standard_commands(
         legacy_group.configurations[0].sensor_id = None
     else:
         legacy_group.configuration_id = None
-    power = stove.match_first_supported(feature_bindings.supported_power_settings)
 
     # 2. Create the heating control and switch between automatic and manual.
-    feature = CloudClimateFeature(stove, *power)
+    feature = cloud_climate(stove)
     item = MczClimateEntity(
         coordinator, stove.UniqueCode, feature, CLIMATE_PRESENTATION
     )
@@ -2689,10 +3156,9 @@ async def test_legacy_recipe_without_valid_command_keeps_standard_commands(
         recipe_sensor.variants = None
     else:
         recipe_sensor.variants.remove("comfort")
-    power = stove.match_first_supported(feature_bindings.supported_power_settings)
 
     # 2. Request a preset whose older command is unavailable or invalid.
-    feature = CloudClimateFeature(stove, *power)
+    feature = cloud_climate(stove)
     item = MczClimateEntity(
         coordinator, stove.UniqueCode, feature, CLIMATE_PRESENTATION
     )
@@ -2728,10 +3194,9 @@ async def test_legacy_recipe_uses_model_mapping_values(
     stove = m1_mode_stove
     recipe_group = stove.find_group("Ricetta Pellet")
     recipe_group.configurations[0].mappings["comfort"] = 23
-    power = stove.match_first_supported(feature_bindings.supported_power_settings)
 
     # 2. Create the heating control and choose Comfort.
-    feature = CloudClimateFeature(stove, *power)
+    feature = cloud_climate(stove)
     item = MczClimateEntity(
         coordinator, stove.UniqueCode, feature, CLIMATE_PRESENTATION
     )
@@ -2760,10 +3225,9 @@ async def test_legacy_only_mode_configuration(
     ]
     legacy_group = stove.find_group("Cambio_mod_2MOD")
     legacy_group.configurations[0].enabled = legacy_enabled
-    power = stove.match_first_supported(feature_bindings.supported_power_settings)
 
     # 2. Create the heating control and request each basic mode.
-    feature = CloudClimateFeature(stove, *power)
+    feature = cloud_climate(stove)
     item = MczClimateEntity(
         coordinator, stove.UniqueCode, feature, CLIMATE_PRESENTATION
     )
@@ -2838,10 +3302,8 @@ async def test_climate_integer_power_mapping(stove, controller, configuration):
         Mappings={"on": 1, "off": 0},
     )
     power_sensor = Configuration(power_description)
-    power_configuration = SensorConfiguration(power_sensor, "power-config")
-    feature = CloudClimateFeature(
-        stove, feature_bindings.supported_power_settings[0], power_configuration
-    )
+    stove.find_group("Spegnimento").configurations[0] = power_sensor
+    feature = cloud_climate(stove)
     # 2. Turn heating off; this model expects value 0 on its own sensor.
     assert await feature.set_heating_enabled(False)
     command = last_sent_command(controller)
@@ -2859,7 +3321,7 @@ async def test_climate_without_usable_controls_does_not_send_commands(
     power[1].configuration.type = "string"
     monkeypatch.setattr(feature_bindings, "supported_room_thermostats", [])
     monkeypatch.setattr(feature_bindings, "supported_climate_modes", [])
-    feature = CloudClimateFeature(stove, *power)
+    feature = cloud_climate(stove)
     item = MczClimateEntity(
         coordinator, stove.UniqueCode, feature, CLIMATE_PRESENTATION
     )
@@ -2891,7 +3353,7 @@ def test_climate_missing_values_clear_state(entities, stove, monkeypatch):
     assert item.preset_mode is None
     # 3. Without a thermostat binding, no target reading or target control is advertised.
     monkeypatch.setattr(feature_bindings, "supported_room_thermostats", [])
-    feature = CloudClimateFeature.discover(stove)
+    feature = cloud_climate(stove)
     assert feature is not None
     assert feature.capabilities.target_temperature_range is None
     assert feature.state.target_temperature is None
@@ -3300,7 +3762,7 @@ async def test_generation_one_date_time_optional_components(
             date_config,
             lambda: dt_util.DEFAULT_TIME_ZONE,
         ),
-        get_entity_description(feature_bindings.supported_clocks[1]),
+        get_entity_description(feature_bindings.supported_clocks[1].binding_id),
     )
     # 2. Reading the clock should leave unsupported parts empty.
     assert item.native_value.second == 0

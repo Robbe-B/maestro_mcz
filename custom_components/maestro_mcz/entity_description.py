@@ -27,3 +27,5 @@ class StoveEntityDescription:
     number_mode: NumberMode = NumberMode.AUTO
     step: float | None = None
     raw_text_attribute: str | None = None
+    icon: str | None = None
+    requires_coordinator_success: bool = True

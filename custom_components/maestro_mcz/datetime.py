@@ -7,7 +7,6 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.util import dt as dt_util
 
 from .coordinator import MczAccountCoordinator, MczConfigEntry
 from .device import get_device_info
@@ -95,7 +94,5 @@ def _create_stove_entities(
 ) -> list[MczDateTimeEntity]:
     return [
         MczDateTimeEntity(coordinator, stove.UniqueCode, clock, description)
-        for clock, description in clock_features(
-            coordinator, stove, lambda: dt_util.DEFAULT_TIME_ZONE
-        )
+        for clock, description in clock_features(coordinator, stove)
     ]

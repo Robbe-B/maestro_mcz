@@ -10,7 +10,7 @@ from .binding_types import (
     CloudFeatureBinding,
     CloudSensorReadingBinding,
 )
-from .model_value_reader import get_response_value
+from .model_value_reader import get_response_value, normalize_sensor_value
 
 if TYPE_CHECKING:
     from .stove import CloudStove
@@ -57,6 +57,14 @@ class CloudReading:
         if isinstance(self._binding, CloudSensorReadingBinding):
             return self._stove.get_sensor_value(self._binding)
         return self._raw_value()
+
+    @property
+    def has_value(self) -> bool:
+        """Check discovery eligibility without reporting a value as consumed."""
+        value = self._raw_value()
+        if isinstance(self._binding, CloudSensorReadingBinding):
+            value = normalize_sensor_value(self._binding, value)
+        return self.supported and value is not None
 
 
 class CloudBinaryReading(CloudReading):

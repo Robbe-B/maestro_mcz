@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.const import Platform, UnitOfEnergy
+from homeassistant.components.sensor import SensorEntity
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -18,7 +18,7 @@ from .device import get_device_info
 from .entity import prevent_duplicate_unique_ids
 from .entity_description import StoveEntityDescription
 from .entity_setup import (
-    connection_status,
+    consumption_feature,
     counter_features,
     sensor_features,
     system_info_features,
@@ -32,8 +32,8 @@ PARALLEL_UPDATES = 0
 class MczCounterSensor(CoordinatorEntity[MczCountersCoordinator], SensorEntity):
     """Expose declared lifetime counters from the independent statistics cache.
 
-    Apply catalogue unit divisors through the shared reader and require cloud,
-    not stove, connectivity. The statistics coordinator owns fetching.
+    Apply catalogue unit divisors through the prepared reading. The statistics
+    coordinator owns fetching, independently of live stove controls.
     """
 
     _attr_has_entity_name = True
@@ -65,7 +65,7 @@ class MczCounterSensor(CoordinatorEntity[MczCountersCoordinator], SensorEntity):
         self._attr_device_info = get_device_info(coordinator.stove)
 
     async def async_added_to_hass(self) -> None:
-        """Track cloud availability without requesting the hourly counters again."""
+        """Track account availability without requesting the hourly counters again."""
         await super().async_added_to_hass()
         self.async_on_remove(
             self._account_coordinator.async_add_listener(
@@ -99,24 +99,30 @@ class MczYesterdayConsumptionSensor(
     """
 
     _attr_has_entity_name = True
-    _attr_translation_key = "consumption_yesterday"
-    _attr_device_class = SensorDeviceClass.ENERGY
-    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
-    _attr_suggested_display_precision = 2
 
     def __init__(
         self,
         coordinator: MczConsumptionCoordinator,
         account_coordinator: MczAccountCoordinator,
+        feature: Reading[float],
+        description: StoveEntityDescription,
     ) -> None:
         """Associate history with the same stove as its live controls."""
         super().__init__(coordinator)
         self._account_coordinator = account_coordinator
-        self._attr_unique_id = f"{coordinator.stove.UniqueCode}-consumption_yesterday"
+        self._feature = feature
+        self._description = description
+        self._attr_unique_id = (
+            f"{coordinator.stove.UniqueCode}-{description.identity_suffix}"
+        )
+        self._attr_translation_key = description.translation_key
+        self._attr_device_class = description.sensor_device_class
+        self._attr_native_unit_of_measurement = description.unit
+        self._attr_suggested_display_precision = description.display_precision
         self._attr_device_info = get_device_info(coordinator.stove)
 
     async def async_added_to_hass(self) -> None:
-        """Track cloud availability without requesting dated history again."""
+        """Track account availability without requesting dated history again."""
         await super().async_added_to_hass()
         self.async_on_remove(
             self._account_coordinator.async_add_listener(
@@ -127,27 +133,12 @@ class MczYesterdayConsumptionSensor(
     @property
     def available(self) -> bool:
         """Require yesterday's history, but not a stove currently online."""
-        data = self.coordinator.data
-        return (
-            self._account_coordinator.last_update_success
-            and connection_status(
-                self._account_coordinator,
-                self.coordinator.stove.UniqueCode,
-                "is_integration_connected_to_cloud",
-            )
-            and super().available
-            and data is not None
-            and data.date == self.coordinator.yesterday
-            and data.value is not None
-        )
+        return super().available and self._feature.available
 
     @property
     def native_value(self) -> float | None:
         """Never relabel an older day's estimate as yesterday."""
-        data = self.coordinator.data
-        if data is None or data.date != self.coordinator.yesterday:
-            return None
-        return data.value
+        return self._feature.value
 
     @property
     def extra_state_attributes(self) -> dict[str, str] | None:
@@ -255,15 +246,18 @@ async def async_setup_entry(
         """Add a sensor when a stove first provides a valid yesterday reading."""
         new_entities = []
         for unique_code, history in coordinator.consumption_coordinators.items():
+            feature, description = consumption_feature(history, coordinator)
             if (
                 unique_code not in discovered
                 and history.last_update_success
-                and history.data is not None
-                and history.data.date == history.yesterday
-                and history.data.value is not None
+                and feature.value is not None
             ):
                 discovered.add(unique_code)
-                new_entities.append(MczYesterdayConsumptionSensor(history, coordinator))
+                new_entities.append(
+                    MczYesterdayConsumptionSensor(
+                        history, coordinator, feature, description
+                    )
+                )
         if new_entities:
             async_add_entities(new_entities)
 

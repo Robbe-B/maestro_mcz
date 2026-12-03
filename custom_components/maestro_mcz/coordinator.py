@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, tzinfo
+from functools import partial
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
@@ -21,7 +22,12 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .const import DEFAULT_POLLING_INTERVAL, DOMAIN
+from .const import (
+    CONF_BLE_ASSOCIATIONS,
+    DEFAULT_POLLING_INTERVAL,
+    DOMAIN,
+    MOCKED_FOLDER,
+)
 from .device import get_device_info
 from .maestro.cloud.account import MaestroAccount
 from .maestro.cloud.controller.controller import (
@@ -29,27 +35,49 @@ from .maestro.cloud.controller.controller import (
     MaestroConnectionException,
 )
 from .maestro.cloud.controller.controller_interface import MaestroControllerInterface
+from .maestro.cloud.counters import resolve_counters
+from .maestro.cloud.model_features import decode_model_features, get_cloud_features
+from .maestro.cloud.model_matching import BleModelEligibility, get_ble_model_eligibility
 from .maestro.cloud.model_metadata import SavedModelDefinition, SavedModelError
 from .maestro.cloud.responses.counters import Counters
 from .maestro.cloud.stove import CloudStove
+from .maestro.connection import TransportConnectionStatus
 from .maestro.features.errors import FeatureUnavailable
 from .maestro.stove import MaestroStove
-from .model_entities import SavedModelEntities
 
 _LOGGER = logging.getLogger(__name__)
 CONSUMPTION_UPDATE_INTERVAL = timedelta(hours=1)
 COUNTERS_UPDATE_INTERVAL = timedelta(hours=1)
 
 
-def _create_stove(cloud_stove: CloudStove) -> MaestroStove:
-    """Share identity and connection status without exposing Cloud responses."""
-    return MaestroStove(lambda: cloud_stove.identity, lambda: cloud_stove.is_connected)
+def _create_stove(
+    cloud_stove: CloudStove, ble_associated: Callable[[], bool]
+) -> MaestroStove:
+    """Inject Cloud-resolved operations below the physical stove's generic boundary."""
+    return MaestroStove(
+        lambda: cloud_stove.identity,
+        lambda: cloud_stove.is_connected,
+        cloud=TransportConnectionStatus(
+            configured=lambda: True,
+            connected=lambda: cloud_stove.is_connected,
+            service_connected=lambda: cloud_stove.is_integration_connected_to_cloud,
+            stove_connected=lambda: cloud_stove.is_stove_connected_to_cloud,
+        ),
+        ble=TransportConnectionStatus(configured=ble_associated),
+        features=get_cloud_features(cloud_stove, lambda: dt_util.DEFAULT_TIME_ZONE),
+    )
 
 
 def _create_saved_model_stove(saved: SavedModelDefinition) -> MaestroStove:
     """Keep confirmed identity and model name without implying a connection."""
     identity = replace(saved.request.identity, model_name=saved.model.model_name)
-    return MaestroStove(lambda: identity, lambda: False)
+    return MaestroStove(
+        lambda: identity,
+        lambda: False,
+        features=decode_model_features(
+            saved.model, saved.request.sensor_set_type_id
+        ).features,
+    )
 
 
 @dataclass(frozen=True)
@@ -100,13 +128,35 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         }
         if len(self.saved_models) != len(saved_models):
             raise SavedModelError("Multiple saved models were supplied for one stove")
-        self._model_entities: dict[str, SavedModelEntities] = {}
         for code, saved in self.saved_models.items():
+            if self.has_cloud_stove(code):
+                continue
             self._stoves[code] = _create_saved_model_stove(saved)
         self.consumption_coordinators: dict[str, MczConsumptionCoordinator] = {}
         self.counters_coordinators: dict[str, MczCountersCoordinator] = {}
         self._command_refresh_task: asyncio.Task[None] | None = None
         self._commands_stopped = False
+
+    def _has_ble_association(self, stove: CloudStove) -> bool:
+        """Require saved physical/model confirmation for this live Cloud stove."""
+        entry = self.config_entry
+        if (
+            entry is None
+            or MOCKED_FOLDER in entry.data
+            or not self.has_cloud_stove(stove.UniqueCode)
+        ):
+            return False
+        association = entry.data.get(CONF_BLE_ASSOCIATIONS, {}).get(stove.UniqueCode)
+        if not association:
+            return False
+        return (
+            get_ble_model_eligibility(stove.Model, stove.ModelId, stove.SensorSetTypeId)
+            is BleModelEligibility.CONFIRMED
+            and bool(association.get("address"))
+            and association.get("serial_number") == stove.UniqueCode
+            and association.get("model_id") == stove.ModelId
+            and association.get("sensor_set_type_id") == stove.SensorSetTypeId
+        )
 
     async def _async_setup(self) -> None:
         """Set up the coordinator."""
@@ -119,6 +169,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             return
         try:
             await self._account.async_initialize()
+            _ = self.stoves
         except MaestroAuthenticationException as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
@@ -144,6 +195,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
 
         try:
             await self._account.async_refresh()
+            _ = self.stoves
         except MaestroAuthenticationException as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
@@ -238,7 +290,6 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             if code not in cloud_stoves and code in self._cloud_stoves:
                 del self._cloud_stoves[code]
                 self._stoves[code] = _create_saved_model_stove(saved_definition)
-                self._model_entities.pop(code, None)
         for code, cloud_stove in cloud_stoves.items():
             if (saved := self.saved_models.get(code)) is not None and (
                 saved.request.model_id != cloud_stove.ModelId
@@ -249,8 +300,16 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 )
             if self._cloud_stoves.get(code) is not cloud_stove:
                 self._cloud_stoves[code] = cloud_stove
-                self._stoves[code] = _create_stove(cloud_stove)
-                self._model_entities.pop(code, None)
+                self._stoves[code] = _create_stove(
+                    cloud_stove, partial(self._has_ble_association, cloud_stove)
+                )
+            elif (
+                cloud_stove._model_features is not None
+                and self._stoves[code].features is cloud_stove._model_features.features
+            ):
+                self._stoves[code].features = get_cloud_features(
+                    cloud_stove, lambda: dt_util.DEFAULT_TIME_ZONE
+                )
         return {
             code: self._stoves[code]
             for code in dict.fromkeys((*cloud_stoves, *self.saved_models))
@@ -260,21 +319,8 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         """Whether this physical stove has a configured Cloud implementation."""
         return self._account is not None and unique_code in self._account.stoves
 
-    def saved_model_entities(self, unique_code: str) -> SavedModelEntities | None:
-        """Use metadata-only operations only when no Cloud implementation is configured."""
-        if self.has_cloud_stove(unique_code):
-            return None
-        saved = self.saved_models.get(unique_code)
-        if saved is None:
-            return None
-        if unique_code not in self._model_entities:
-            self._model_entities[unique_code] = SavedModelEntities(
-                saved, self.stoves[unique_code]
-            )
-        return self._model_entities[unique_code]
-
     def cloud_stove(self, unique_code: str) -> CloudStove:
-        """Supply the Cloud assembly boundary, not individual entity implementations."""
+        """Supply runtime wiring and raw Cloud diagnostics, never entity composition."""
         if self._account is None:
             raise FeatureUnavailable("No Cloud account is configured for this stove")
         return self._account.stoves[unique_code]
@@ -312,6 +358,9 @@ class MczCountersCoordinator(DataUpdateCoordinator[CountersData]):
         )
         self._controller = controller
         self.stove = stove
+        self.features = resolve_counters(
+            stove, lambda: self.data.values if self.data is not None else None
+        )
 
     async def _async_update_data(self) -> CountersData:
         """Keep optional statistics failures separate from account controls."""

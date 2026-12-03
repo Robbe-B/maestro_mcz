@@ -3,7 +3,7 @@
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from ...const import M1_BOARD_TYPES
 from ..features.errors import FeatureUnavailable
@@ -31,6 +31,9 @@ from .responses.model import (
 from .responses.state import State as StateResponse
 from .responses.status import Status as StatusResponse
 from .responses.stove_info import StoveInfo
+
+if TYPE_CHECKING:
+    from .model_features import CloudModelFeatures
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -196,6 +199,7 @@ class CloudStove:
         self._controller: MaestroControllerInterface = controller
         self._on_model_fetched = on_model_fetched
         self._model: Model | None = None
+        self._model_features: CloudModelFeatures | None = None
         self._cloud_provider = CloudStoveProvider(
             controller,
             device_id=self.Id,
@@ -250,6 +254,12 @@ class CloudStove:
         """Return the stove name."""
         assert self._node is not None and self._node.name is not None
         return self._node.name
+
+    @property
+    def mac_address_ble(self) -> str | None:
+        """Return the cached Cloud-reported BLE address, not a verified BLE identity."""
+        assert self._node is not None
+        return self._node.mac_address_ble
 
     @property
     def UniqueCode(self) -> str:

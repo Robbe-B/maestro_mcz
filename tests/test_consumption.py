@@ -18,6 +18,7 @@ from pytest_homeassistant.common import async_fire_time_changed
 from custom_components.maestro_mcz.const import DOMAIN
 from custom_components.maestro_mcz.coordinator import MczConsumptionCoordinator
 from custom_components.maestro_mcz.diagnostics import async_get_config_entry_diagnostics
+from custom_components.maestro_mcz.entity_setup import consumption_feature
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
@@ -110,7 +111,8 @@ def test_history_rejects_invalid_consumption(history_payload, bad_value):
 
 
 @pytest.mark.parametrize(
-    "bad_date", [None, 20261112, "2026112", "2026-11-12", "20260230", "２０２６１１１２"]
+    "bad_date",
+    [None, 20261112, "2026112", "2026-11-12", "20260230", "２０２６１１１２"],
 )
 def test_history_rejects_invalid_dates(history_payload, bad_date):
     """Reject ambiguous dates so consumption cannot silently move to the wrong day."""
@@ -248,7 +250,9 @@ async def test_missing_day_is_not_replaced_by_week_total_or_today(
 
     # 2. Retrieve the response and inspect the optional sensor.
     await history.async_refresh()
-    sensor = MczYesterdayConsumptionSensor(history, coordinator)
+    sensor = MczYesterdayConsumptionSensor(
+        history, coordinator, *consumption_feature(history, coordinator)
+    )
 
     # 3. Neither today's value nor its total is presented as yesterday's consumption.
     assert history.last_update_success
@@ -270,7 +274,9 @@ async def test_zero_history_is_available_while_stove_is_offline(
     await history.async_refresh()
 
     # 2. Create the consumption sensor from its independent coordinator.
-    sensor = MczYesterdayConsumptionSensor(history, coordinator)
+    sensor = MczYesterdayConsumptionSensor(
+        history, coordinator, *consumption_feature(history, coordinator)
+    )
 
     # 3. The estimate is usable and cannot be mistaken for an accumulating meter.
     assert sensor.available
@@ -306,7 +312,9 @@ async def test_midnight_estimate_is_refreshed_when_cloud_history_changes(
         date(2026, 11, 12), 10
     )
     await history.async_refresh()
-    sensor = MczYesterdayConsumptionSensor(history, coordinator)
+    sensor = MczYesterdayConsumptionSensor(
+        history, coordinator, *consumption_feature(history, coordinator)
+    )
     remove_listener = history.async_add_listener(Mock())
     assert sensor.native_value == 10
 
@@ -353,7 +361,9 @@ async def test_daily_refresh_expires_old_day_without_guessing_next_value(
         date(2026, 11, 12), 10
     )
     await history.async_refresh()
-    sensor = MczYesterdayConsumptionSensor(history, coordinator)
+    sensor = MczYesterdayConsumptionSensor(
+        history, coordinator, *consumption_feature(history, coordinator)
+    )
     changed = Mock()
     hass.config_entries.async_update_entry(entry, pref_disable_polling=polling_disabled)
     remove_listener = history.async_add_listener(changed)
@@ -416,7 +426,9 @@ async def test_unknown_snapshot_and_shutdown_do_not_invent_or_poll(
     """Keep an unqueried sensor unavailable and remove all calendar work on shutdown."""
     # 1. No response has ever established a consumption reading.
     history = consumption_factory("Europe/Brussels")
-    sensor = MczYesterdayConsumptionSensor(history, coordinator)
+    sensor = MczYesterdayConsumptionSensor(
+        history, coordinator, *consumption_feature(history, coordinator)
+    )
     assert not sensor.available
     assert sensor.native_value is None
     assert sensor.extra_state_attributes is None
@@ -444,7 +456,8 @@ async def test_real_platform_discovers_history_later_and_keeps_one_entity(
     model.model_name = model_name
     if not has_ping:
         model.model_configurations = [
-            group for group in model.model_configurations
+            group
+            for group in model.model_configurations
             if group.configuration_name != "cod_for_spe_mqtt"
         ]
     for group in model.model_configurations:
@@ -455,7 +468,9 @@ async def test_real_platform_discovers_history_later_and_keeps_one_entity(
         "Failed to retrieve consumption history"
     )
     with (
-        patch("custom_components.maestro_mcz.MaestroController", return_value=controller),
+        patch(
+            "custom_components.maestro_mcz.MaestroController", return_value=controller
+        ),
         patch("custom_components.maestro_mcz._has_mocked_folder", return_value=None),
     ):
         setup_succeeded = await hass.config_entries.async_setup(entry.entry_id)
@@ -595,7 +610,9 @@ async def test_history_availability_follows_cloud_without_extra_requests(
 
 
 @pytest.mark.parametrize("include_newer_stove", [False, True], ids=["m1-only", "mixed"])
-@pytest.mark.parametrize("power_sensor", ["m1_stato_stufa", "com_on_off", "unrecognized"])
+@pytest.mark.parametrize(
+    "power_sensor", ["m1_stato_stufa", "com_on_off", "unrecognized"]
+)
 async def test_m1_stoves_are_never_queried_for_consumption(
     hass,
     entry,
@@ -615,7 +632,8 @@ async def test_m1_stoves_are_never_queried_for_consumption(
     older_model = deepcopy(newer_model)
     older_model.model_name = "Older example"
     older_model.model_configurations = [
-        group for group in older_model.model_configurations
+        group
+        for group in older_model.model_configurations
         if group.configuration_name != "cod_for_spe_mqtt"
     ]
     for group in older_model.model_configurations:
@@ -668,7 +686,9 @@ async def test_m1_stoves_are_never_queried_for_consumption(
 
     # 2. Load the real platforms and check which stove receives a history sensor.
     with (
-        patch("custom_components.maestro_mcz.MaestroController", return_value=controller),
+        patch(
+            "custom_components.maestro_mcz.MaestroController", return_value=controller
+        ),
         patch("custom_components.maestro_mcz._has_mocked_folder", return_value=None),
     ):
         setup_succeeded = await hass.config_entries.async_setup(entry.entry_id)
@@ -676,9 +696,12 @@ async def test_m1_stoves_are_never_queried_for_consumption(
     assert setup_succeeded
     registry = er.async_get(hass)
     assert "SERIAL-001" not in entry.runtime_data.coordinator.consumption_coordinators
-    assert registry.async_get_entity_id(
-        "sensor", DOMAIN, "SERIAL-001-consumption_yesterday"
-    ) is None
+    assert (
+        registry.async_get_entity_id(
+            "sensor", DOMAIN, "SERIAL-001-consumption_yesterday"
+        )
+        is None
+    )
     climate_entity = registry.async_get_entity_id("climate", DOMAIN, "SERIAL-001")
     if power_sensor != "unrecognized":
         assert hass.states.get(climate_entity).state == "heat"
@@ -732,7 +755,9 @@ async def test_slow_initial_history_does_not_hold_up_controls(hass, entry, contr
 
     controller.get_consumption_for_stove.side_effect = delayed_history
     with (
-        patch("custom_components.maestro_mcz.MaestroController", return_value=controller),
+        patch(
+            "custom_components.maestro_mcz.MaestroController", return_value=controller
+        ),
         patch("custom_components.maestro_mcz._has_mocked_folder", return_value=None),
     ):
         # 2. Setting up HA must finish even while the optional request is still waiting.
@@ -770,7 +795,9 @@ async def test_history_failure_is_isolated_to_one_stove(
 
     controller.get_consumption_for_stove.side_effect = consumption_for_stove
     with (
-        patch("custom_components.maestro_mcz.MaestroController", return_value=controller),
+        patch(
+            "custom_components.maestro_mcz.MaestroController", return_value=controller
+        ),
         patch("custom_components.maestro_mcz._has_mocked_folder", return_value=None),
     ):
         # 2. Load both devices through the real integration.
@@ -805,7 +832,9 @@ async def test_known_history_refreshes_hourly_but_not_with_live_updates(
         date(2026, 11, 12), consumption
     )
     with (
-        patch("custom_components.maestro_mcz.MaestroController", return_value=controller),
+        patch(
+            "custom_components.maestro_mcz.MaestroController", return_value=controller
+        ),
         patch("custom_components.maestro_mcz._has_mocked_folder", return_value=None),
     ):
         await hass.config_entries.async_setup(entry.entry_id)
@@ -846,7 +875,9 @@ async def test_history_retries_hourly_and_keeps_refreshing_after_recovery(
     """Recover missing or failed history without freezing the first successful estimate."""
     # 1. Yesterday is unpublished or its request fails; keep listening for recovery.
     history = consumption_factory()
-    sensor = MczYesterdayConsumptionSensor(history, coordinator)
+    sensor = MczYesterdayConsumptionSensor(
+        history, coordinator, *consumption_feature(history, coordinator)
+    )
     controller.get_consumption_for_stove.side_effect = initial_error
     await history.async_refresh()
     remove_listener = history.async_add_listener(Mock())

@@ -19,7 +19,7 @@ from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.maestro_mcz import async_remove_config_entry_device
-from custom_components.maestro_mcz.const import DOMAIN
+from custom_components.maestro_mcz.const import CONF_BLE_ASSOCIATIONS, DOMAIN
 from custom_components.maestro_mcz.maestro.ble.controller.mocked_controller import (
     MockedBleController,
     parse_mocked_diagnostics,
@@ -71,7 +71,7 @@ async def test_mocked_and_cloud_share_physical_identity_without_ble_features(sto
     # 3. Identity and provenance survive without creating BLE readings or changing Cloud.
     assert shared_stove.identity == stove.identity
     assert shared_stove.UniqueCode == stove.UniqueCode
-    assert shared_stove.readings == {}
+    assert shared_stove.features.readings == []
     assert result.values == (0x1234, 0xABCD)
     assert stove.is_connected
     assert not shared_stove.is_connected
@@ -80,6 +80,89 @@ async def test_mocked_and_cloud_share_physical_identity_without_ble_features(sto
     assert recording.raw_evidence == ("ffff", "0000")
     assert controller.serial == stove.identity.serial_number
     await controller.async_stop()
+
+
+async def test_saved_bluetooth_link_adds_diagnostic_without_starting_bluetooth(
+    hass, entry, controller
+):
+    """Saving a BLE link must add one honest diagnostic immediately and keep its identity through reload and account removal."""
+    # 1. A working Cloud account starts without a Bluetooth entity or adapter setup.
+    registry = er.async_get(hass)
+    with (
+        patch(
+            "custom_components.maestro_mcz.MaestroController", return_value=controller
+        ),
+        patch("custom_components.maestro_mcz._has_mocked_folder", return_value=None),
+        patch(
+            "homeassistant.components.bluetooth_adapters.async_setup",
+            new_callable=AsyncMock,
+        ) as adapters,
+        patch(
+            "custom_components.maestro_mcz.maestro.ble.controller.controller.MaestroBleController"
+        ) as hardware,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert (
+            registry.async_get_entity_id(
+                "binary_sensor", DOMAIN, "SERIAL-001-BLE_Connection_Status"
+            )
+            is None
+        )
+        # 2. Bluetooth setup saves its validated details, without a Cloud reload.
+        with patch.object(
+            hass.config_entries, "async_reload", new_callable=AsyncMock
+        ) as reload:
+            hass.config_entries.async_update_entry(
+                entry,
+                data={
+                    **entry.data,
+                    CONF_BLE_ASSOCIATIONS: {
+                        "SERIAL-001": {
+                            "address": "AA:BB:CC:DD:EE:FF",
+                            "serial_number": "SERIAL-001",
+                            "model_id": "model-1",
+                            "sensor_set_type_id": "sensors-1",
+                        }
+                    },
+                },
+            )
+            await hass.async_block_till_done(wait_background_tasks=True)
+            reload.assert_not_awaited()
+        entity_id = registry.async_get_entity_id(
+            "binary_sensor", DOMAIN, "SERIAL-001-BLE_Connection_Status"
+        )
+        assert entity_id is not None
+        registered = registry.async_get(entity_id)
+        state = hass.states.get(entity_id)
+        assert state.state == "off"
+        assert state.name == "Living Room Integration to stove BLE connection"
+        assert state.attributes["device_class"] == "connectivity"
+        assert registered.entity_category is EntityCategory.DIAGNOSTIC
+        # 3. Cloud failure does not hide a disconnected Bluetooth link.
+        entry.runtime_data.coordinator.async_set_update_error(
+            MaestroConnectionException("offline")
+        )
+        await hass.async_block_till_done()
+        assert hass.states.get(entity_id).state == "off"
+        registry.async_update_entity(entity_id, name="My Bluetooth link")
+        # 4. Reload keeps the same registry entry and personal name without inventing a connection.
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert registry.async_get(entity_id).id == registered.id
+        assert hass.states.get(entity_id).name == "Living Room My Bluetooth link"
+        assert hass.states.get(entity_id).state == "off"
+        shared = entry.runtime_data.coordinator.stoves["SERIAL-001"]
+        assert shared.ble.configured
+        assert not shared.ble.connected
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+        await hass.config_entries.async_remove(entry.entry_id)
+        await hass.async_block_till_done()
+        assert registry.async_get(entity_id) is None
+        adapters.assert_not_awaited()
+        hardware.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -854,15 +937,15 @@ async def test_translated_names_preserve_registered_ids_custom_names_and_icons(
             "binary_sensor",
             "Cloud_Connection_Status",
             "cloud_connection",
-            "Cloud connection status",
-            "Cloudverbindingsstatus",
+            "Integration to cloud connection",
+            "Verbinding van integratie naar cloud",
         ),
         (
             "binary_sensor",
             "Device_Connection_Status",
             "device_connection",
-            "Device connection status",
-            "Apparaatverbindingsstatus",
+            "Stove to cloud connection",
+            "Verbinding van kachel naar cloud",
         ),
         ("button", "com_reset_allarm", "alarm_reset", "Alarm reset", "Alarm resetten"),
         (

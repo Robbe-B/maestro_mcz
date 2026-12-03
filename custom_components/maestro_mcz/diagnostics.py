@@ -35,20 +35,19 @@ async def async_get_config_entry_diagnostics(
     }
 
     for shared_stove in coordinator.stoves.values():
-        if (
-            metadata := coordinator.saved_model_entities(shared_stove.UniqueCode)
-        ) is not None:
+        if not coordinator.has_cloud_stove(shared_stove.UniqueCode):
+            saved = coordinator.saved_models[shared_stove.UniqueCode]
             diagnostics_data["devices"][shared_stove.Name] = {
                 "model_metadata": {
                     "source": "saved_cloud_model",
-                    "fetched_at": metadata.saved.fetched_at.isoformat(),
-                    "model_id": metadata.saved.request.model_id,
-                    "sensor_set_type_id": metadata.saved.request.sensor_set_type_id,
-                    "model": dataclasses.asdict(metadata.saved.model),
+                    "fetched_at": saved.fetched_at.isoformat(),
+                    "model_id": saved.request.model_id,
+                    "sensor_set_type_id": saved.request.sensor_set_type_id,
+                    "model": dataclasses.asdict(saved.model),
                 },
                 "live_readings_available": False,
                 "live_commands_available": False,
-                "deferred_discovery": dict(metadata.deferred),
+                "deferred_discovery": dict(shared_stove.features.deferred),
             }
             continue
         stove = coordinator.cloud_stove(shared_stove.UniqueCode)

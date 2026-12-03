@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import logging
 import math
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from ..features.types import FeatureDefinition
 from ..features.water_heater import (
+    WaterCapabilities,
     WaterHeaterState,
     WaterHeaterTargetError,
     WaterHeaterTargetErrorKind,
@@ -23,8 +24,6 @@ from .responses.model import SensorConfiguration
 
 if TYPE_CHECKING:
     from .stove import CloudStove
-
-_LOGGER = logging.getLogger(__name__)
 
 
 def _temperature(value: object) -> float | None:
@@ -45,14 +44,14 @@ class CloudWaterHeater:
         stove: CloudStove,
         binding: CloudWaterHeaterBinding,
         configuration: SensorConfiguration,
+        capabilities: Callable[[], WaterCapabilities],
     ) -> None:
         """Match one water heater without confusing control and probe support."""
         self._stove = stove
         self._binding = binding
         self._configuration = configuration
-        self.reading_precision = (
-            0.1 if binding.stove_model_generation is StoveGeneration.M2_PLUS else None
-        )
+        self._capabilities = capabilities
+        self.reading_precision = capabilities().precision
 
     @property
     def definition(self) -> FeatureDefinition:
@@ -98,19 +97,10 @@ class CloudWaterHeater:
 
     def bounds(self) -> tuple[float, float] | None:
         """Let the live heating-flow limit lower, but never raise, model bounds."""
-        control = self._configuration.configuration
-        if (
-            control.min is None
-            or control.max is None
-            or isinstance(control.min, bool)
-            or isinstance(control.max, bool)
-        ):
+        bounds = self._capabilities().bounds
+        if bounds is None:
             return None
-        try:
-            minimum = float(control.min)
-            maximum = float(control.max)
-        except (TypeError, ValueError):
-            return None
+        minimum, maximum = bounds.minimum, bounds.maximum
         if self._binding.maximum_temperature_sensor_get_name is not None:
             live_maximum = get_response_value(
                 self._binding,
@@ -198,23 +188,3 @@ class CloudWaterHeater:
             self._configuration.configuration_id,
             command_value,
         )
-
-
-def discover_water_heaters(stove: CloudStove) -> list[CloudWaterHeater]:
-    """Keep supported read-only water heaters and warn about invalid controls."""
-    water_heaters = []
-    for definition, configuration in (
-        stove.match_supported(feature_bindings.supported_water_heaters) or []
-    ):
-        water_heater = CloudWaterHeater(stove, definition, configuration)
-        if (
-            configuration.configuration.enabled
-            and configuration.configuration.visible
-            and not water_heater._can_set_target()
-        ):
-            _LOGGER.warning(
-                "Hydro control %s has incomplete or invalid command metadata; it is read-only",
-                definition.sensor_get_name,
-            )
-        water_heaters.append(water_heater)
-    return water_heaters

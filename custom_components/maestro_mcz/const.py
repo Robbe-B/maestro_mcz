@@ -1,9 +1,23 @@
 """Constants for the maestro_mcz integration."""
 
+from enum import StrEnum
+
 DOMAIN = "maestro_mcz"
 MANUFACTURER = "MCZ"
 DEFAULT_POLLING_INTERVAL = 10
 MOCKED_FOLDER = "MOCKED_FOLDER"
+PREVIEW_BLE_PAIRING = "bluetooth_pairing"
+CONF_BLE_ASSOCIATIONS = "ble_associations"
+CONF_CONNECTION_PREFERENCE = "connection_preference"
+
+
+class BleConnectionPreference(StrEnum):
+    """Remember the user's requested operation without enabling BLE runtime."""
+
+    CLOUD_WITH_BLE_FAILOVER = "cloud_with_ble_failover"
+    BLE_WITH_CLOUD_FAILOVER = "ble_with_cloud_failover"
+    BLE_ONLY = "ble_only"
+
 
 # M1 board families keyed by their sensor-set identifiers.
 M1_BOARD_TYPES = {

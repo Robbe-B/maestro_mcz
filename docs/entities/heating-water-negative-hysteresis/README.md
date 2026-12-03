@@ -30,7 +30,7 @@ Use the displayed range. M1 adjustments are in whole degrees; M2 uses 0.1-degree
 
 ✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-Available when your model supplies the setting. M1 has no additional
+Available when your model supplies the setting and valid adjustment limits. M1 has no additional
 numbered-installation restriction. M2 needs
 [HYDRO installation configuration](../../troubleshooting.md#hydro-water-controls-and-probes)
 1–6. This setting can exist even if the heating-water target entity is absent. Lost

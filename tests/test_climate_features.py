@@ -1,6 +1,7 @@
 """Verify the semantic climate boundary without exposing Cloud bindings to HA."""
 
 from copy import deepcopy
+from datetime import UTC
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -13,7 +14,9 @@ from custom_components.maestro_mcz.maestro.cloud import (
     binding_types,
     feature_bindings,
 )
-from custom_components.maestro_mcz.maestro.cloud.climate import CloudClimateFeature
+from custom_components.maestro_mcz.maestro.cloud.model_features import (
+    get_cloud_features,
+)
 from custom_components.maestro_mcz.maestro.cloud.responses.model import (
     Configuration,
     ModelConfiguration,
@@ -25,6 +28,13 @@ from custom_components.maestro_mcz.maestro.features.climate import (
     HeatingActivity,
 )
 from custom_components.maestro_mcz.maestro.features.errors import FeatureUnavailable
+
+
+def cloud_climate(stove):
+    """Resolve the same composite used by platforms before any platform is set up."""
+    stove._model_features = None
+    features = get_cloud_features(stove, lambda: UTC)
+    return features.climates[0].operation if features.climates else None
 
 
 async def test_platform_consumes_only_semantic_climate(coordinator, stove):
@@ -122,7 +132,7 @@ async def test_cloud_preserves_legacy_preset_values(
     assert stove.model_generation is binding_types.StoveGeneration.M1
 
     # 2. Discover the composite, then request automatic and Comfort modes.
-    feature = CloudClimateFeature.discover(stove)
+    feature = cloud_climate(stove)
     assert feature is not None
     assert feature.capabilities.presets == (
         "manual",
@@ -156,11 +166,11 @@ async def test_cloud_preset_aliases_do_not_mutate_model(stove, controller):
     # 1. Keep a copy of the stove's raw preset names and mappings.
     configuration = stove.find_group("set_mod")
     original_mappings = deepcopy(configuration.configurations[0].mappings)
-    feature = CloudClimateFeature.discover(stove)
+    feature = cloud_climate(stove)
     assert feature is not None
 
     # 2. Discover again and choose the user-facing alias on the first feature.
-    second_feature = CloudClimateFeature.discover(stove)
+    second_feature = cloud_climate(stove)
     assert await feature.set_preset("auto")
 
     # 3. Both consumers see Auto, without adding aliases to the shared Cloud reply.
@@ -181,7 +191,7 @@ async def test_cloud_power_toggle_and_support_loss(
             "com_on_off", "int", Variants=["on", "off"], Mappings={"on": 7, "off": 4}
         )
     )
-    feature = CloudClimateFeature.discover(stove)
+    feature = cloud_climate(stove)
     assert feature is not None
     assert feature.available
 
@@ -208,7 +218,7 @@ def test_missing_controls_do_not_advertise_optional_capabilities(
     # 1. This stove advertises power but neither optional room-heating control.
     monkeypatch.setattr(feature_bindings, "supported_room_thermostats", [])
     monkeypatch.setattr(feature_bindings, "supported_climate_modes", [])
-    feature = CloudClimateFeature.discover(stove)
+    feature = cloud_climate(stove)
     assert feature is not None
 
     # 2. Build the same composite HA entity from its reduced semantic capabilities.

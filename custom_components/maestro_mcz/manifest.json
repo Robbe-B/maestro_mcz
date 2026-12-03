@@ -1,6 +1,8 @@
 {
   "domain": "maestro_mcz",
   "name": "Maestro MCZ",
+  "after_dependencies": ["bluetooth_adapters"],
+  "bluetooth": [{"local_name": "MCZ_EP*", "connectable": true}],
   "categories": [
     "climate.thermostats_heating"
   ],
@@ -8,11 +10,18 @@
     "@Robbe-B"
   ],
   "config_flow": true,
-  "dependencies": [],
+  "dependencies": ["labs"],
   "documentation": "https://github.com/Robbe-B/maestro_mcz",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/Robbe-B/maestro_mcz/issues",
+  "preview_features": {
+    "bluetooth_pairing": {
+      "feedback_url": "https://github.com/Robbe-B/maestro_mcz/issues",
+      "learn_more_url": "https://github.com/Robbe-B/maestro_mcz/blob/main/docs/configuration.md#bluetooth-discovery-and-pairing-labs",
+      "report_issue_url": "https://github.com/Robbe-B/maestro_mcz/issues"
+    }
+  },
   "requirements": ["bleak-retry-connector>=4.7.1"],
   "version": "1.7.0"
 }

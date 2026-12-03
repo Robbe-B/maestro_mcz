@@ -5,12 +5,26 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from ..features.catalogue import ResolvedFeature
+from ..features.types import Reading
+from . import feature_bindings
 from .binding_types import CloudCounterBinding
 from .model_value_reader import get_counter_value
 from .responses.counters import Counters
 
 if TYPE_CHECKING:
     from .stove import CloudStove
+
+
+def resolve_counters(
+    stove: CloudStove, values: Callable[[], Counters | None]
+) -> list[ResolvedFeature[Reading[float]]]:
+    """Resolve statistics operations without fetching history or live responses."""
+    return [
+        ResolvedFeature(CloudCounterReading(stove, binding, values), binding.binding_id)
+        for binding in feature_bindings.supported_counters
+        if stove.is_feature_supported(binding)
+    ]
 
 
 class CloudCounterReading:

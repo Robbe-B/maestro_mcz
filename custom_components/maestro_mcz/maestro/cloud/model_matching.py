@@ -1,6 +1,7 @@
 """Match feature bindings to the fields and controls in a Cloud model."""
 
 from collections.abc import Sequence
+from enum import Enum, auto
 
 from ...const import M1_BOARD_TYPES
 from .binding_types import CloudFeatureBinding, StoveGeneration
@@ -37,6 +38,37 @@ def get_model_generation(
         if matcher.find_control("PING STOVE", "m1_cod_for_spe_mqtt") is not None:
             return StoveGeneration.M1
     return StoveGeneration.M2_PLUS
+
+
+class BleModelEligibility(Enum):
+    """Distinguish confirmed M2 hardware from Cloud's legacy generation default."""
+
+    INVALID_METADATA = auto()
+    M1_UNSUPPORTED = auto()
+    M2_UNCONFIRMED = auto()
+    CONFIRMED = auto()
+
+
+def get_ble_model_eligibility(
+    model: Model | None, model_id: str, sensor_set_type_id: str
+) -> BleModelEligibility:
+    """Check cached Cloud evidence before offering Bluetooth for a physical stove."""
+    if (
+        model is None
+        or not model_id
+        or not sensor_set_type_id
+        or model.model_id != model_id
+        or model.sensor_set_type_id != sensor_set_type_id
+        or model.model_configurations is None
+        or any(group.configurations is None for group in model.model_configurations)
+    ):
+        return BleModelEligibility.INVALID_METADATA
+    if get_model_generation(model, sensor_set_type_id) is StoveGeneration.M1:
+        return BleModelEligibility.M1_UNSUPPORTED
+    matcher = CloudModelMatcher(model, None, StoveGeneration.M2_PLUS)
+    if matcher.find_control("cod_for_spe_mqtt", "cod_for_spe_mqtt") is None:
+        return BleModelEligibility.M2_UNCONFIRMED
+    return BleModelEligibility.CONFIRMED
 
 
 class CloudModelMatcher:

@@ -47,7 +47,8 @@ presets may not work; use Manual or Auto if that happens.
 ✅ Subject to the conditions below. ❌ BLE is not implemented.
 
 Available when your model provides a power control. A room target and presets appear
-only when supplied by the model. One room target is used; additional room settings do
+only with valid limits or choices. Older M1 stoves also need a recognized firmware
+version before presets can be offered. One room target is used; additional room settings do
 not create extra climate entities.
 
 On HYDRO models, this is still a room-temperature target. The separate

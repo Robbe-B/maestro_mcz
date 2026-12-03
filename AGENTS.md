@@ -115,8 +115,27 @@ Within `custom_components\maestro_mcz\maestro`:
   `features\types.py` and the small family modules declare typed cached readings,
   settings, actions, bounds and composite capabilities. Keep them free of Cloud
   DTOs/addresses, BLE registers, HA enums and mutable live state.
-- `features\installation.py` evaluates normalized installation facts. Bind raw
-  installation fields in Cloud, not in this shared policy.
+- `features\catalogue.py` defines `StoveFeatures`, ordered typed
+  `ResolvedFeature` entries and deferral explanations. Each entry holds its
+  actual operation, not a declaration needing a later registry lookup.
+  Lists preserve alternatives and repeated instances sharing a semantic key.
+  `presentation_key` is an opaque reference into consumer-owned descriptions;
+  optional `identity_suffix` preserves an existing instance's registry identity.
+  Neither is a command address, support rule or HA type.
+- `cloud\model_features.py` interprets the Cloud-origin model once for both fresh
+  and validated saved data. It builds configured feature entries with their
+  limits, options, identities and honest unavailable operations. Cloud setup
+  attaches concrete operations directly to those entries through private command
+  references. `CloudModelFeatures` holds only that parsing/binding state; it is
+  not a second feature API. Do not reintroduce declaration/operation catalogues,
+  numbered joins, feature-source layers or transport factories.
+- `features\installation.py` keeps confirmed installation facts and support
+  checks; family modules keep their own capabilities. Raw installation fields
+  stay in Cloud. Equal models and confirmed facts must yield equal model-derived
+  identities, options and static bounds regardless of transport. A declared
+  control, an observed value, current permission and implemented writes are not
+  interchangeable. Missing required limits/options defer the control; never
+  invent generic bounds, probes, firmware or operating modes. Preserve valid zero.
 - `cloud\binding_types.py` declares Cloud binding types.
   `cloud\feature_bindings.py` holds ordered supported/legacy alternatives, aliases,
   command groups and generation-specific access rules. These are server model
@@ -124,6 +143,10 @@ Within `custom_components\maestro_mcz\maestro`:
 - `cloud\model_matching.py` matches those bindings to the server's model.
   Preserve first-match priority, M2-before-M1 aliases, group case/whitespace
   handling, and sensor case handling without trimming sensor names.
+  Its `get_ble_model_eligibility`/`BleModelEligibility` policy is shared by
+  onboarding and cached association eligibility: require matching model/sensor
+  metadata and affirmative M2 evidence. The legacy `get_model_generation`
+  fallback to M2_PLUS is not proof of BLE support.
 - `cloud\model_value_reader.py` reads the declared field from the selected cached
   State/Status response; it does not fetch HTTP responses.
 
@@ -140,10 +163,59 @@ Use the shared discovery guard for entity unique IDs within each platform.
 Keep the first definition and warn about later collisions, including across
 deferred discovery batches. Identical IDs on different platforms are allowed.
 
-# Live communication
+# Stove and transport ownership
+
+The implemented dependency direction is:
+
+```text
+Home Assistant platforms
+  -> entity_setup.py: prepared operations + HA descriptions/lifecycle policy
+    -> MaestroStove: physical identity + configured features
+      -> feature operation -> its transport's controller
+         Cloud today; BLE runtime and other transports are not implemented
+
+Fresh OR validated saved Cloud model
+  -> cloud/model_features.py -> the stove's configured feature entries
+     Cloud implementations attach through private command references
+     Missing implementation leaves explicit unavailable operations
+
+Separate, explicit BLE onboarding check (not a stove runtime connection):
+  -> ble/controller/controller.py identification helpers -> MczBleClient -> GATT
+Mocked BLE register access (not attached to the stove runtime):
+  -> MockedBleController -> diagnostics recordings (no physical client)
+```
+
+Real and mocked controllers are alternatives, not successive layers. Mocked BLE
+reads diagnostics recordings without using the physical client. Runtime BLE
+features and an ongoing hardware controller are not implemented or connected
+to the stove. No diagram arrow grants runtime BLE support or failover.
 
 `maestro\stove.py` contains `MaestroStove`: one physical identity and typed
-resolved feature access. It does not construct transports, fetch models, expose
+configured features. `stove.features` is the single feature-access API and owns
+the interpreted model controls, available observations and deferral reasons.
+Reading it does not rebuild or fetch anything. Runtime composition in
+`coordinator.py` supplies and updates these features before platform setup and
+after cached model/fact changes. Preserve operation instances across enumeration
+and temporarily missing readings; a genuinely changed model or composite
+capability set requires updated operations, not stale retained metadata.
+The stove imports no concrete transport, Cloud DTO or HA implementation. Keep
+feature contracts generic for future transports such as local WebSockets:
+new implementations must not require changing model-defined controls or HA
+platforms. Do not encode a Cloud-versus-BLE choice in the shared execution API
+or add speculative transport placeholders, routers or registries.
+Its `.cloud` and `.ble` connection views are equal peers
+using `maestro\connection.py`'s `TransportConnectionStatus`: `configured` means
+confirmed configuration, and `connected` means an owned end-to-end live link.
+Composition injects their sources; both slots use exactly the same type and
+neither is implicitly preferred by the facade. `service_connected`
+(HA-to-service) and `stove_connected` (stove-to-service) describe real service
+hops when applicable; direct BLE leaves both `None`, not fabricated false links.
+New transports reuse this boundary, not arbitrary stove flags
+or parallel status providers/registries. Controllers own actual connection
+lifecycle; Cloud's existing per-stove provider retains its service assessments
+because its account controller is shared. Keep real/mocked wire interfaces
+separate; symmetry does not mean HTTP and registers share an API.
+The stove does not construct transports, fetch models, expose
 raw Cloud DTOs, or build HA metadata. `maestro\__init__.py` preserves historical
 Cloud client imports; new code imports the actual owner module directly.
 
@@ -152,8 +224,16 @@ cached State/Status replies, connection tracking, and command dispatch.
 `cloud\stove.py` owns Cloud model loading, retained device
 metadata and compatibility accessors for the historical client API. Cloud
 feature modules (`readings`, `settings`, `climate`, `fan`, `water_heater`, `clock`, `actions`) interpret
-raw values, resolve command capabilities and encode writes. Keep sentinels,
+raw values, check current permissions and encode writes; static model capability
+interpretation belongs in `cloud\model_features.py`. Keep sentinels,
 legacy presets, payload types and calendar encoding out of HA platforms.
+`cloud\model_features.py` also attaches existing Cloud operations and adds genuine
+Cloud-only readings. Private command-to-entry references retain operations when
+installation facts change; there is no parallel operation registry. Keep cached
+reading, changing-metadata and timezone callbacks where genuinely needed, not
+callback chains for assembling catalogues. Model-update metadata uses the same
+decoder helpers; execution classes must not derive separate ranges/options.
+Runtime injects the timezone; platforms do not construct clocks.
 `cloud\controller\controller.py` owns account authentication, HTTP requests,
 and retries. Its interface and saved-report client live alongside it in
 `cloud\controller`. Import directly from those modules; the controller package's
@@ -173,7 +253,33 @@ catch-all name for temperature controls.
 
 Home Assistant setup constructs the runtime. `entity_setup.py` pairs
 feature operations with `entity_descriptions.py`/`entity_description.py` metadata;
-platform classes consume those semantic operations, not Cloud DTOs/addresses.
+it reads `MaestroStove.features`, attaches HA presentation/lifecycle rules and
+owns configuration-driven feature discovery. It must not import Cloud/BLE
+implementations or bindings, match model addresses, construct transport features,
+or populate stove registries as a side effect of platform enumeration.
+`entity_descriptions.py` joins opaque presentation references without Cloud
+types, command metadata or alias interpretation. Platform files consume only prepared
+semantic operations and HA descriptions: no Cloud/BLE imports, transport-name
+branches, connection-field dispatch or association-entry listeners. Adding a
+transport must not require transport-specific changes in any platform.
+`features\types.py`'s immutable `CachedReading` adapts already-owned cached state
+without fetching. `StoveEntityDescription.requires_coordinator_success` defaults
+to `True`; independently observable diagnostics can opt out while their reading
+owns its precise availability. All booleans use `MczBinarySensorEntity`, including
+connection diagnostics supplied by `connection_features`; composition's
+`async_watch_binary_features` supplies newly eligible operations through the same
+platform ID guard. `consumption_feature` prepares dated history and source
+availability; history/counter coordinators retain their independent schedules
+and platform listeners without transport selection.
+The deliberate HA-boundary exceptions are connection availability policy
+(coordinator success combined with the stove's generic connection views) and
+independently scheduled statistics/history. `cloud\counters.py` resolves cached
+counter operations when `MczCountersCoordinator` is constructed; HA composition
+only attaches descriptions. Neither statistics nor feature resolution fetches
+through the live provider or starts requests while enumerating entities.
+Runtime construction, onboarding, model persistence and raw diagnostics export
+may access concrete transport types for their own responsibilities; they must
+not become a second path for entity feature access around `MaestroStove`.
 The semantic key is not the HA registry suffix. Preserve existing entity IDs,
 unique IDs, names, options and states independently of internal binding IDs.
 Climate remains composite; room temperature and room setpoint are distinct.
@@ -189,8 +295,12 @@ constructing model metadata; never use the permissive mocked-response parser
 on unchecked storage data. Preserve the original fetch time and full definitions.
 Snapshots contain no credentials, live readings or installation/probe facts.
 
-`model_entities.py` assembles model-declared controls using shared unavailable
-operations from `features\unavailable.py` and the existing HA descriptions.
+Saved models use the same model-to-feature interpretation, without attaching
+live operations. There is no saved-model-specific feature hierarchy or second
+control-discovery loop. `SavedModelDefinition` retains association and fetch-time
+provenance; diagnostics pair it with the stove's own deferrals, not another
+saved-feature registry.
+Composition injects resolved features into the physical stove before platforms run.
 `async_setup_saved_model_stoves` in the composition root provides explicit,
 account-free setup for these definitions; it does not add a config-flow mode.
 The ordinary platform classes are reused. Metadata does not implement a reading,
@@ -202,7 +312,8 @@ installation facts. A model-only rule, such as M1 heating-water eligibility,
 can establish an unavailable entity without inventing probes. Standalone readings,
 firmware diagnostics and statistics
 also require evidence absent from the model. Fan identities can be created,
-but active speed/preset controls await the operating mode; M1 climate presets
+but mode-dependent active speed/preset controls await confirmed operating mode;
+mode-independent declarations need no guessed mode. M1 climate presets
 also await the bootloader version. Report these limitations and metadata age in
 diagnostics rather than inventing eligibility. A supplied saved definition and
 Cloud implementation share one physical stove; existing Cloud discovery wins
@@ -215,6 +326,13 @@ provider or make BLE emulate Cloud live responses.
 Cloud is the only live runtime transport. Shared feature contracts have working
 Cloud implementations; BLE has parallel controller structure and mocked diagnostics,
 plus an explicit low-level GATT client, but no working hardware controller.
+
+User-confirmed hardware constraint: only M2 stoves support BLE; M1 stoves remain
+Cloud-only. Future BLE association/setup must establish M2 eligibility and the
+physical stove identity. Shared model/feature contracts do not establish BLE
+support for M1. Keep model eligibility at the stove/setup boundary, not in the
+feature-neutral register client. This does not mean every M2 device has been
+tested.
 
 - Keep one physical stove identity and one set of Home Assistant entities,
   preserving unique IDs and existing automation-facing behavior.
@@ -259,9 +377,14 @@ is no verified outbound fragment protocol. Do not invent packet splitting.
 controller lifecycle. `BleRegisterValues` carries unsigned register words,
 their starting address, capture time and origin; it assigns no feature meanings,
 units, scaling or support. BLE has no feature implementations/adapters yet.
-`ble\controller\controller.py` owns `MaestroBleController`, an explicitly
-unimplemented hardware boundary: start, stop and register operations raise
+`ble\controller\controller.py` owns temporary identification and
+`MaestroBleController`, an explicitly unimplemented hardware boundary:
+start, stop and register operations raise
 `NotImplementedError`; it must not claim completed requests or a connection.
+`async_read_serial_number` reads the verified serial register block and decodes
+low-byte-first ASCII. `async_identify_stove` owns explicit connect/identify/disconnect,
+including failed/cancelled setup cleanup; it enables no feature or ongoing session.
+Config flows never own register addresses, word packing or serial decoding.
 `ble\controller\mocked_controller.py` validates
 versioned `maestro_ble_registers` diagnostics against the physical stove identity
 and supplies saved unsigned words through that same controller interface.
@@ -284,13 +407,83 @@ controllers and operation backed by saved diagnostics, for both Cloud and BLE.
 Describe saved files as diagnostics recordings; do not imply their values are live.
 Keep existing serialized/configuration keys unchanged when renaming internal code.
 
-The low-level client is intentionally not called by setup or the real controller.
-Do not enable BLE discovery, pairing, setup-time connections, automatic polling,
-entity writes, onboarding, always-on reconnect or hybrid routing as part of this
-structure. No verified BLE feature-register bindings
-or full diagnostics capture/import UI exist yet. BLE suppresses normal Cloud
-processing/publication while connected, so future hybrid operation must not
-assume simultaneous freshness.
+The low-level client is not called by runtime setup. Discovery/config flows use
+HA-provided connectable devices only for explicit temporary identity checks.
+Native Home Assistant Labs owns the `bluetooth_pairing` preview, declared in the
+manifest and all translations. It is off by default and persists in HA's Labs
+storage. Use `async_is_preview_feature_enabled` and
+`async_subscribe_preview_feature`; no code flag, custom options or parallel
+feature-flag framework. The feature is discovery/identity pairing only, not
+working BLE controls or failover, and physical compatibility remains unverified.
+Enabling reconsiders matching cached advertisements through HA's already-running
+Bluetooth manager. Disabling cancels open BLE flows and awaits temporary-client
+cleanup, without deleting associations or disturbing Cloud operation.
+Subscriptions belong to the component or flow lifecycle and must be released.
+Disabled discovery aborts before a form, Cloud calls, adapter setup or BLE activity.
+The manifest matcher is not the gate. Bluetooth adapters are an optional
+`after_dependencies` ordering hint, set up explicitly only after the enabled
+flow validates M2 metadata and the user requests connection. Do not initialize
+Bluetooth for ordinary Cloud accounts just to support an experiment.
+Labs is a manifest dependency; Bluetooth adapters remain optional and are only
+initialized after model checks and the user's explicit pairing action. Do not
+modify HA-generated Labs files or claim BLE hardware verification.
+
+The flow requires Cloud onboarding first, even for a newly discovered stove.
+One unambiguous cached Cloud BLE-address match may reuse its existing account
+and stove after confirmation, skipping redundant account/stove selection.
+Multiple matching accounts remain a manual choice. Discovery makes no new
+Cloud requests or BLE connections for matching. Revalidate the cached match,
+credentials and current Cloud membership before proceeding, and reject stale
+matches before saving. Address matching never replaces model/serial checks.
+It preserves existing account entry identity/credentials/options and persists
+`ble_associations`, keyed by confirmed Cloud unique code, only after M2 metadata,
+the exact BLE serial and user confirmation agree. No model or feature inference
+may replace physical identification. Failed/cancelled flows must not leave a
+partial account, stored association or temporary BLE connection.
+An association is configuration metadata only: it neither starts a runtime BLE
+controller nor changes Cloud polling, entity availability or commands.
+After identification has disconnected, show the native expanded single-choice
+connection-preference selector: Cloud with BLE failover (default), BLE with Cloud
+failover, or BLE only with Cloud for initial setup. Store its validated
+`connection_preference` alongside that stove's association only on final save.
+Keep the draft within the flow, preserve legacy associations without migration,
+and keep Labs-off cancellation effective on the preference and review screens.
+These are saved intentions, not implemented routing: every choice still uses
+the current Cloud runtime. Say this explicitly in the choice, review and success
+text. Warn that active BLE suppresses normal Cloud traffic, making official-app
+remote status/control unavailable; Cloud-only history/statistics may be missing.
+Cloud-first preserves official-app use except during future BLE failover.
+
+Use the display names **Integration to cloud connection**, **Stove to cloud
+connection**, and **Integration to stove BLE connection**. They distinguish
+the integration's latest authenticated Maestro Cloud update for each stove,
+Maestro's reported stove-to-Cloud link, and an owned direct Bluetooth link.
+Avoid "Home Assistant cloud" names that imply Nabu Casa. Preserve the existing
+Cloud diagnostic unique IDs and translation keys when clarifying display names.
+Only confirmed saved M2 associations expose the Bluetooth diagnostic. All three
+entities read the shared stove's scoped connection views, not concrete transports.
+No runtime BLE connection source is attached today, so it reports disconnected
+even during Cloud outages. Association
+metadata, advertisements and temporary config-flow clients are not connections.
+Do not start a controller, scan or poll merely to populate this diagnostic.
+
+Keep Bluetooth discovery keys on the account entry even though its unique ID
+is the username and the discovery flow uses the BLE address. Permitted device
+removal clears only that stove's association and discovery key, then requests
+targeted rediscovery through HA's already running Bluetooth manager. Account
+removal uses HA's discovery-key lifecycle, with targeted fallback for older
+associations lacking keys. Preserve links owned by other accounts; do not
+initialize Bluetooth or bypass the Labs setting to rediscover.
+
+Describe future operation as **failover**, not concurrent transports:
+the saved preference chooses Cloud-first, BLE-first or BLE-only, with one active
+live path at a time. These preferences do not implement routing. BLE suppresses
+normal Cloud processing/publications while connected; deliberate MQTT or Wi-Fi
+disconnection has not been established. Automatic failover is not implemented.
+Do not enable automatic polling, entity writes, always-on reconnect or failover
+routing as part of association setup. Never resend a potentially executed
+command after a timeout, including over the other transport. No verified BLE
+feature-register bindings or full diagnostics capture/import UI exist yet.
 
 Keep extension points small and evidence-grounded: explicit typed operations
 and errors, no universal action dispatcher, arbitrary feature flags, mutable

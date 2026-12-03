@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from ..features.fan import FanState
+from ..features.fan import FanModes, FanState, select_fan_capabilities
 from ..features.types import FeatureDefinition
-from . import binding_types, feature_bindings
-from .binding_types import ControlValueType
-from .model_matching import CloudModelMatcher, get_control_names
+from . import binding_types
 from .model_value_reader import get_response_value, read_response_value
 from .responses.model import SensorConfiguration, SensorConfigurationMultipleModes
 
@@ -26,12 +25,14 @@ class CloudFan:
         binding: binding_types.CloudFanBinding,
         mode_configurations: SensorConfigurationMultipleModes | None,
         fixed_configuration: SensorConfiguration | None = None,
+        capabilities: Callable[[], FanModes] = tuple,
     ) -> None:
         """Bind the physical fan without carrying Home Assistant presentation."""
         self._stove = stove
         self._binding = binding
         self._mode_configurations = mode_configurations
         self._fixed_configuration = fixed_configuration
+        self._capabilities = capabilities
         self._current_configuration: SensorConfiguration | None = None
         self._is_on: bool | None = None
         self._speed: int | None = None
@@ -103,16 +104,19 @@ class CloudFan:
             and configuration.configuration is not None
             and configuration.configuration.enabled
         ):
-            control = configuration.configuration
-            if control.type == ControlValueType.INT.value:
-                supports_speed = True
-                assert control.max is not None
-                speed_count = int(control.max)
-                if control.variants:
-                    assert control.mappings is not None
-                    presets = tuple(
-                        key for key in control.variants if key in control.mappings
-                    )
+            mode = read_response_value(
+                self._binding.mode_response_source,
+                self._stove.State,
+                self._stove.Status,
+                self._binding.mode_sensor_get_name,
+            )
+            capabilities = select_fan_capabilities(
+                self._capabilities(),
+                mode if isinstance(mode, str) else None,
+            )
+            supports_speed = capabilities.supports_speed
+            speed_count = capabilities.speed_count
+            presets = capabilities.presets
 
             silent = (
                 get_response_value(
@@ -227,71 +231,3 @@ class CloudFan:
             0,
         )
         return True
-
-
-def get_supported_fan_configurations(
-    stove: CloudStove | CloudModelMatcher, fans: list[binding_types.CloudFanBinding]
-) -> (
-    list[tuple[binding_types.CloudFanBinding, SensorConfigurationMultipleModes]] | None
-):
-    """Select each fan's generation-specific mode groups before model matching."""
-    matches = []
-    for fan in fans:
-        if not stove.is_feature_supported(fan):
-            continue
-        for sensor_name in get_control_names(fan):
-            mode_groups = fan.mode_to_configuration_name_mapping
-            if sensor_name == fan.sensor_set_name_m2:
-                generation_groups = fan.mode_to_configuration_name_mapping_m2
-            elif sensor_name == fan.sensor_set_name_m1:
-                generation_groups = fan.mode_to_configuration_name_mapping_m1
-            else:
-                generation_groups = None
-            if generation_groups is not None:
-                mode_groups = generation_groups
-            if mode_groups is None:
-                continue
-            mode_configurations: dict[str, SensorConfiguration] = {}
-            for mode, group in mode_groups.items():
-                configuration = stove.find_control(group, sensor_name)
-                if configuration is not None:
-                    mode_configurations[mode] = configuration
-            if mode_configurations:
-                matches.append(
-                    (fan, SensorConfigurationMultipleModes(mode_configurations))
-                )
-    return matches or None
-
-
-def discover_fans(stove: CloudStove) -> list[CloudFan]:
-    """Prefer enabled fixed groups, then retain mode-group alias priority."""
-    fixed_fans = {
-        fan.sensor_get_name: (fan, configuration)
-        for fan, configuration in (
-            stove.match_supported(feature_bindings.supported_fans) or []
-        )
-        if configuration.configuration is not None
-        and configuration.configuration.enabled
-    }
-    supported_fans = get_supported_fan_configurations(
-        stove,
-        [
-            fan
-            for fan in feature_bindings.supported_fans
-            if (
-                fan.mode_to_configuration_name_mapping is not None
-                or fan.mode_to_configuration_name_mapping_m1 is not None
-                or fan.mode_to_configuration_name_mapping_m2 is not None
-            )
-            and fan.sensor_get_name not in fixed_fans
-        ],
-    )
-    fans = [
-        CloudFan(stove, definition, configuration)
-        for definition, configuration in supported_fans or []
-    ]
-    fans.extend(
-        CloudFan(stove, definition, None, configuration)
-        for definition, configuration in fixed_fans.values()
-    )
-    return fans

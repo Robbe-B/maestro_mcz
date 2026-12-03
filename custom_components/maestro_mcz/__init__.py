@@ -8,14 +8,26 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
+from types import MappingProxyType
 
+from homeassistant.components.labs import (
+    EventLabsUpdatedData,
+    async_is_preview_feature_enabled,
+    async_subscribe_preview_feature,
+)
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
     ConfigEntryState,
     ConfigFlowContext,
 )
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    EVENT_HOMEASSISTANT_STOP,
+    Platform,
+)
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
@@ -25,7 +37,12 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceEntry
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, MOCKED_FOLDER
+from .const import (
+    CONF_BLE_ASSOCIATIONS,
+    DOMAIN,
+    MOCKED_FOLDER,
+    PREVIEW_BLE_PAIRING,
+)
 from .coordinator import (
     MczAccountCoordinator,
     MczConfigEntry,
@@ -61,6 +78,16 @@ PLATFORMS: list[Platform] = [
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the integration from code."""
+
+    async def preview_toggled(event_data: EventLabsUpdatedData) -> None:
+        if event_data["enabled"]:
+            _async_rediscover_ble_preview(hass)
+
+    unsubscribe = async_subscribe_preview_feature(
+        hass, DOMAIN, PREVIEW_BLE_PAIRING, preview_toggled
+    )
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, lambda _: unsubscribe())
+    _async_rediscover_ble_preview(hass)
 
     # create a new hub when there are mocked files
     mocked_folder = await _has_mocked_folder(hass)
@@ -184,6 +211,63 @@ async def async_unload_entry(hass: HomeAssistant, entry: MczConfigEntry) -> bool
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
+@callback
+def _async_rediscover_ble_preview(hass: HomeAssistant) -> None:
+    """Reconsider matching cached advertisements without starting Bluetooth."""
+    if (
+        not async_is_preview_feature_enabled(hass, DOMAIN, PREVIEW_BLE_PAIRING)
+        or "bluetooth" not in hass.config.components
+    ):
+        return
+    from homeassistant.components import bluetooth
+
+    _async_rediscover_ble_addresses(
+        hass,
+        {
+            info.address
+            for info in bluetooth.async_discovered_service_info(hass, connectable=True)
+            if info.name.startswith("MCZ_EP")
+        },
+    )
+
+
+@callback
+def _async_rediscover_ble_addresses(hass: HomeAssistant, addresses: set[str]) -> None:
+    """Release only removed links, using an already running Bluetooth manager."""
+    if (
+        not async_is_preview_feature_enabled(hass, DOMAIN, PREVIEW_BLE_PAIRING)
+        or "bluetooth" not in hass.config.components
+    ):
+        return
+    retained = {
+        association["address"].upper()
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        for association in entry.data.get(CONF_BLE_ASSOCIATIONS, {}).values()
+    }
+    if not (addresses := addresses - retained):
+        return
+    from homeassistant.components import bluetooth
+
+    for address in addresses:
+        bluetooth.async_rediscover_address(hass, address)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: MczConfigEntry) -> None:
+    """Rediscover links saved before HA discovery keys were recorded."""
+    if entry.source == SOURCE_IMPORT or MOCKED_FOLDER in entry.data:
+        return
+    native_addresses = {
+        key.key.upper()
+        for key in entry.discovery_keys.get("bluetooth", ())
+        if key.version == 1 and isinstance(key.key, str)
+    }
+    addresses = {
+        association["address"].upper()
+        for association in entry.data.get(CONF_BLE_ASSOCIATIONS, {}).values()
+    }
+    _async_rediscover_ble_addresses(hass, addresses - native_addresses)
+
+
 async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: MczConfigEntry, device_entry: DeviceEntry
 ) -> bool:
@@ -247,6 +331,46 @@ async def async_remove_config_entry_device(
                 else "device_removal_still_linked"
             ),
         )
+    associations = entry.data.get(CONF_BLE_ASSOCIATIONS, {})
+    removed_addresses = {
+        association["address"].upper()
+        for code, association in associations.items()
+        if code in identifiers
+    }
+    if removed_addresses:
+        remaining = {
+            code: association
+            for code, association in associations.items()
+            if code not in identifiers
+        }
+        released_addresses = removed_addresses - {
+            association["address"].upper() for association in remaining.values()
+        }
+        discovery_keys = MappingProxyType(
+            {
+                domain: tuple(
+                    key
+                    for key in keys
+                    if not (
+                        domain == "bluetooth"
+                        and key.version == 1
+                        and isinstance(key.key, str)
+                        and key.key.upper() in released_addresses
+                    )
+                )
+                for domain, keys in entry.discovery_keys.items()
+            }
+        )
+        hass.config_entries.async_update_entry(
+            entry,
+            data={**entry.data, CONF_BLE_ASSOCIATIONS: remaining},
+            discovery_keys=discovery_keys,
+        )
+        if not mocked:
+            # The device registry removes the device after this hook returns.
+            hass.loop.call_soon(
+                _async_rediscover_ble_addresses, hass, released_addresses
+            )
     hass.config_entries.async_schedule_reload(entry.entry_id)
     return True
 

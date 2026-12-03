@@ -1,39 +1,26 @@
-"""Match supported stove features and prepare Home Assistant entity descriptions.
+"""Attach Home Assistant descriptions and lifecycle policy to resolved features.
 
-This module connects Cloud feature implementations to Home Assistant setup.
-Entity classes receive feature operations, never Cloud model addresses.
+The physical stove already owns resolved operations. This layer joins presentation
+references and adapts cached HA diagnostics, never constructing transport features.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from dataclasses import replace
-from datetime import tzinfo
+from collections.abc import Callable, Iterator, Sequence
 from typing import TYPE_CHECKING
 
 from .entity_description import StoveEntityDescription
-from .entity_descriptions import get_action_description, get_entity_description
-from .maestro.cloud import feature_bindings
-from .maestro.cloud.actions import CloudAction
-from .maestro.cloud.climate import CloudClimateFeature
-from .maestro.cloud.clock import CloudClock
-from .maestro.cloud.counters import CloudCounterReading
-from .maestro.cloud.fan import discover_fans
-from .maestro.cloud.readings import (
-    CloudBinaryReading,
-    CloudDeviceInfoReading,
-    CloudReading,
+from .entity_descriptions import (
+    ENTITY_DESCRIPTIONS,
+    get_entity_description,
 )
-from .maestro.cloud.settings import (
-    CloudBooleanSetting,
-    CloudChoiceSetting,
-    CloudNumericSetting,
-)
-from .maestro.cloud.water_heater import discover_water_heaters
+from .maestro.features.catalogue import ResolvedFeature
 from .maestro.features.climate import ClimateFeature
+from .maestro.features.definitions import FEATURES
 from .maestro.features.fan import Fan
 from .maestro.features.types import (
     Action,
+    CachedReading,
     ChoiceSetting,
     Clock,
     NumericSetting,
@@ -45,215 +32,209 @@ from .maestro.features.water_heater import WaterHeater
 from .maestro.stove import MaestroStove
 
 
+def _present[T](
+    features: Sequence[ResolvedFeature[T]],
+) -> Iterator[tuple[T, StoveEntityDescription]]:
+    """Join opaque presentation references without inspecting transport metadata."""
+    for feature in features:
+        yield (
+            feature.operation,
+            get_entity_description(
+                feature.presentation_key, identity_suffix=feature.identity_suffix
+            ),
+        )
+
+
 def number_features(
     coordinator: MczAccountCoordinator, stove: MaestroStove
 ) -> Iterator[tuple[NumericSetting, StoveEntityDescription]]:
-    if (metadata := coordinator.saved_model_entities(stove.UniqueCode)) is not None:
-        yield from metadata.numbers
-        return
-    cloud_stove = coordinator.cloud_stove(stove.UniqueCode)
-    for binding, command in (
-        cloud_stove.match_supported(feature_bindings.supported_numeric_settings) or ()
-    ):
-        feature = CloudNumericSetting(cloud_stove, binding.feature, binding, command)
-        stove.numeric_settings.setdefault(binding.feature.key, feature)
-        yield feature, get_entity_description(binding)
+    yield from _present(stove.features.numbers)
 
 
 def switch_features(
     coordinator: MczAccountCoordinator, stove: MaestroStove
 ) -> Iterator[tuple[Setting[bool], StoveEntityDescription]]:
-    if (metadata := coordinator.saved_model_entities(stove.UniqueCode)) is not None:
-        yield from metadata.switches
-        return
-    cloud_stove = coordinator.cloud_stove(stove.UniqueCode)
-    for binding, command in (
-        cloud_stove.match_supported(feature_bindings.supported_boolean_settings) or ()
-    ):
-        feature = CloudBooleanSetting(cloud_stove, binding.feature, binding, command)
-        stove.boolean_settings.setdefault(binding.feature.key, feature)
-        yield feature, get_entity_description(binding)
+    yield from _present(stove.features.switches)
 
 
 def choice_features(
     coordinator: MczAccountCoordinator, stove: MaestroStove
 ) -> Iterator[tuple[ChoiceSetting, StoveEntityDescription]]:
-    if (metadata := coordinator.saved_model_entities(stove.UniqueCode)) is not None:
-        yield from metadata.choices
-        return
-    cloud_stove = coordinator.cloud_stove(stove.UniqueCode)
-    for bindings in (
-        feature_bindings.supported_power_levels,
-        feature_bindings.supported_choice_settings,
-    ):
-        for binding, command in cloud_stove.match_supported(bindings) or ():
-            feature = CloudChoiceSetting(cloud_stove, binding.feature, binding, command)
-            stove.choice_settings.setdefault(binding.feature.key, feature)
-            yield feature, get_entity_description(binding)
+    yield from _present(stove.features.choices)
 
 
 def action_features(
     coordinator: MczAccountCoordinator, stove: MaestroStove
 ) -> Iterator[tuple[Action, StoveEntityDescription]]:
-    if (metadata := coordinator.saved_model_entities(stove.UniqueCode)) is not None:
-        yield from metadata.actions
-        return
-    cloud_stove = coordinator.cloud_stove(stove.UniqueCode)
-    for binding, command in (
-        cloud_stove.match_supported(feature_bindings.supported_actions) or ()
-    ):
-        feature = CloudAction(cloud_stove, binding, command)
-        if not feature.supported:
-            continue
-        stove.actions.setdefault(binding.feature.key, feature)
-        yield feature, get_action_description(binding, command)
+    yield from _present(stove.features.actions)
 
 
 def clock_features(
     coordinator: MczAccountCoordinator,
     stove: MaestroStove,
-    timezone: Callable[[], tzinfo],
     *,
     synchronize: bool = False,
 ) -> Iterator[tuple[Clock, StoveEntityDescription]]:
-    if (metadata := coordinator.saved_model_entities(stove.UniqueCode)) is not None:
-        yield from metadata.clock_sync if synchronize else metadata.clocks
-        return
-    cloud_stove = coordinator.cloud_stove(stove.UniqueCode)
-    bindings = (
-        feature_bindings.supported_clock_sync
-        if synchronize
-        else feature_bindings.supported_clocks
+    yield from _present(
+        stove.features.clock_sync if synchronize else stove.features.clocks
     )
-    for binding, command in cloud_stove.match_all(bindings) or ():
-        assert binding.sensor_set_name is not None
-        feature = CloudClock(cloud_stove, binding, command, timezone)
-        stove.clocks.setdefault(binding.feature.key, feature)
-        yield (
-            feature,
-            get_entity_description(binding, identity_suffix=binding.sensor_set_name),
-        )
 
 
 def sensor_features(
     coordinator: MczAccountCoordinator, stove: MaestroStove
 ) -> Iterator[tuple[SensorReading, StoveEntityDescription]]:
-    if not coordinator.has_cloud_stove(stove.UniqueCode):
-        return
-    cloud_stove = coordinator.cloud_stove(stove.UniqueCode)
-    for binding in feature_bindings.supported_sensor_readings:
-        feature = CloudReading(cloud_stove, binding.feature, binding)
-        if feature.supported and feature.value is not None:
-            stove.readings.setdefault(binding.feature.key, feature)
-            yield (feature, get_entity_description(binding))
+    yield from _present(stove.features.readings)
 
 
 def binary_features(
     coordinator: MczAccountCoordinator, stove: MaestroStove
 ) -> Iterator[tuple[Reading[bool], StoveEntityDescription]]:
-    if not coordinator.has_cloud_stove(stove.UniqueCode):
-        return
-    cloud_stove = coordinator.cloud_stove(stove.UniqueCode)
-    for binding in feature_bindings.supported_binary_readings:
-        count = 1
-        if (
-            binding.sensor_set_name_m1 is not None
-            or binding.sensor_set_name_m2 is not None
-        ):
-            count = len(cloud_stove.match_supported([binding]) or ())
-        feature = CloudBinaryReading(cloud_stove, binding.feature, binding)
-        if (
-            feature.supported
-            and feature.enabled
-            and (
-                binding.sensor_get_name in dir(cloud_stove.State)
-                or feature._raw_value() is not None
-            )
-        ):
-            stove.binary_readings.setdefault(binding.feature.key, feature)
-            for _ in range(count):
-                yield (feature, get_entity_description(binding))
+    yield from _present(stove.features.binary_readings)
+    yield from connection_features(coordinator, stove)
+
+
+def connection_features(
+    coordinator: MczAccountCoordinator, stove: MaestroStove
+) -> Iterator[tuple[Reading[bool], StoveEntityDescription]]:
+    """Resolve connection meanings and outage policies before platform presentation."""
+
+    def service_connected() -> bool:
+        return stove.cloud is not None and stove.cloud.service_connected is True
+
+    cloud = stove.cloud
+    if cloud is not None and cloud.configured:
+        yield (
+            CachedReading(
+                FEATURES["integration_cloud_connection"],
+                read=lambda: coordinator.last_update_success and service_connected(),
+                is_available=lambda: True,
+            ),
+            ENTITY_DESCRIPTIONS["integration_cloud_connection"],
+        )
+        yield (
+            CachedReading(
+                FEATURES["stove_cloud_connection"],
+                read=lambda: (
+                    stove.cloud is not None and stove.cloud.stove_connected is True
+                ),
+                is_available=lambda: (
+                    coordinator.last_update_success and service_connected()
+                ),
+            ),
+            ENTITY_DESCRIPTIONS["stove_cloud_connection"],
+        )
+    ble = stove.ble
+    if ble is not None and ble.configured:
+        yield (
+            CachedReading(
+                FEATURES["integration_stove_ble_connection"],
+                read=lambda: stove.ble is not None and stove.ble.connected,
+                is_available=lambda: True,
+            ),
+            ENTITY_DESCRIPTIONS["integration_stove_ble_connection"],
+        )
+
+
+def async_watch_binary_features(
+    entry: MczConfigEntry,
+    async_add_features: Callable[
+        [Sequence[tuple[str, Reading[bool], StoveEntityDescription]]], None
+    ],
+) -> None:
+    """Discover newly resolved binary operations when account configuration changes."""
+    coordinator = entry.runtime_data.coordinator
+    known = {
+        (stove.UniqueCode, feature.definition.key, description.identity_suffix)
+        for stove in coordinator.stoves.values()
+        for feature, description in binary_features(coordinator, stove)
+    }
+
+    async def async_entry_updated(
+        hass: HomeAssistant, updated_entry: MczConfigEntry
+    ) -> None:
+        additions = []
+        for stove in coordinator.stoves.values():
+            for feature, description in binary_features(coordinator, stove):
+                identity = (
+                    stove.UniqueCode,
+                    feature.definition.key,
+                    description.identity_suffix,
+                )
+                if identity not in known:
+                    known.add(identity)
+                    additions.append((stove.UniqueCode, feature, description))
+        if additions:
+            async_add_features(additions)
+
+    entry.async_on_unload(entry.add_update_listener(async_entry_updated))
 
 
 def system_info_features(
     coordinator: MczAccountCoordinator, stove: MaestroStove
 ) -> Iterator[tuple[SensorReading, StoveEntityDescription]]:
-    if not coordinator.has_cloud_stove(stove.UniqueCode):
-        return
-    cloud_stove = coordinator.cloud_stove(stove.UniqueCode)
-    for binding in feature_bindings.supported_device_info_readings:
-        feature = CloudDeviceInfoReading(cloud_stove, binding.feature, binding)
-        if feature.supported and feature.value is not None:
-            stove.readings.setdefault(binding.feature.key, feature)
-            yield (feature, get_entity_description(binding))
+    yield from _present(stove.features.system_info)
 
 
 def climate_features(
     coordinator: MczAccountCoordinator, stove: MaestroStove
 ) -> Iterator[tuple[ClimateFeature, StoveEntityDescription]]:
-    if (metadata := coordinator.saved_model_entities(stove.UniqueCode)) is not None:
-        yield from metadata.climates
-        return
-    cloud_stove = coordinator.cloud_stove(stove.UniqueCode)
-    feature = CloudClimateFeature.discover(cloud_stove)
-    if feature is not None:
-        stove.climate = feature
-        description = get_entity_description(
-            feature._thermostat or feature._power, identity_suffix="climate"
-        )
-        yield feature, replace(description, name=None, translation_key="main_climate")
+    yield from _present(stove.features.climates)
 
 
 def fan_features(
     coordinator: MczAccountCoordinator, stove: MaestroStove
 ) -> Iterator[tuple[Fan, StoveEntityDescription]]:
-    if (metadata := coordinator.saved_model_entities(stove.UniqueCode)) is not None:
-        yield from metadata.fans
-        return
-    cloud_stove = coordinator.cloud_stove(stove.UniqueCode)
-    for feature in discover_fans(cloud_stove):
-        binding = feature._binding
-        stove.fans.setdefault(binding.feature.key, feature)
-        yield (feature, get_entity_description(binding))
+    yield from _present(stove.features.fans)
 
 
 def water_heater_features(
     coordinator: MczAccountCoordinator, stove: MaestroStove
 ) -> Iterator[tuple[WaterHeater, StoveEntityDescription]]:
-    if (metadata := coordinator.saved_model_entities(stove.UniqueCode)) is not None:
-        yield from metadata.water_heaters
-        return
-    cloud_stove = coordinator.cloud_stove(stove.UniqueCode)
-    for feature in discover_water_heaters(cloud_stove):
-        binding = feature._binding
-        stove.water_heaters.setdefault(binding.feature.key, feature)
-        yield (feature, get_entity_description(binding))
+    yield from _present(stove.features.water_heaters)
 
 
 if TYPE_CHECKING:
-    from .coordinator import MczAccountCoordinator, MczCountersCoordinator
+    from homeassistant.core import HomeAssistant
+
+    from .coordinator import (
+        MczAccountCoordinator,
+        MczConfigEntry,
+        MczConsumptionCoordinator,
+        MczCountersCoordinator,
+    )
 
 
 def counter_features(
     coordinator: MczCountersCoordinator,
 ) -> Iterator[tuple[Reading[float], StoveEntityDescription]]:
-    cloud_stove = coordinator.stove
-    for binding in feature_bindings.supported_counters:
-        feature = CloudCounterReading(
-            cloud_stove,
-            binding,
-            lambda: coordinator.data.values if coordinator.data is not None else None,
+    yield from _present(coordinator.features)
+
+
+def consumption_feature(
+    history: MczConsumptionCoordinator, coordinator: MczAccountCoordinator
+) -> tuple[Reading[float], StoveEntityDescription]:
+    """Prepare a dated cached estimate with its source's actual availability."""
+    stove = coordinator.stoves[history.stove.UniqueCode]
+
+    def value() -> float | None:
+        data = history.data
+        return (
+            data.value if data is not None and data.date == history.yesterday else None
         )
-        if feature.supported:
-            yield feature, get_entity_description(binding)
 
+    def available() -> bool:
+        cloud = stove.cloud
+        return (
+            coordinator.last_update_success
+            and cloud is not None
+            and cloud.service_connected is True
+            and history.last_update_success
+            and value() is not None
+        )
 
-def connection_status(
-    coordinator: MczAccountCoordinator, unique_code: str, link: str
-) -> bool:
-    cloud_stove = coordinator.cloud_stove(unique_code)
-    if link == "is_integration_connected_to_cloud":
-        return cloud_stove.is_integration_connected_to_cloud
-    if link == "is_stove_connected_to_cloud":
-        return cloud_stove.is_stove_connected_to_cloud
-    raise ValueError(f"Unknown connection diagnostic: {link}")
+    return (
+        CachedReading(
+            FEATURES["consumption_yesterday"], read=value, is_available=available
+        ),
+        ENTITY_DESCRIPTIONS["consumption_yesterday"],
+    )
