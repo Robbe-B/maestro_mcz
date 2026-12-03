@@ -1,47 +1,29 @@
-"""One physical stove and its resolved semantic features."""
+"""One physical stove, its configured features and connection information."""
 
 from collections.abc import Callable
 
-from .features.climate import ClimateFeature
-from .features.fan import Fan
+from .connection import TransportConnectionStatus
+from .features.catalogue import StoveFeatures
 from .features.identity import StoveIdentity
-from .features.types import (
-    Action,
-    ChoiceSetting,
-    Clock,
-    NumericSetting,
-    Reading,
-    SensorReading,
-    Setting,
-)
-from .features.water_heater import WaterHeater
 
 
 class MaestroStove:
-    """Keep identity and operations independent of discovery and wire protocols.
-
-    Composition registers working operations after resolving a source's actual
-    capabilities. Readings and commands need not use the same implementation.
-    No model snapshot alone grants command support.
-    """
+    """Own configured features without knowing how a transport implements them."""
 
     def __init__(
         self,
         identity: Callable[[], StoveIdentity],
         connected: Callable[[], bool],
+        *,
+        cloud: TransportConnectionStatus | None = None,
+        ble: TransportConnectionStatus | None = None,
+        features: StoveFeatures | None = None,
     ) -> None:
         self._identity = identity
         self._connected = connected
-        self.readings: dict[str, SensorReading] = {}
-        self.binary_readings: dict[str, Reading[bool]] = {}
-        self.numeric_settings: dict[str, NumericSetting] = {}
-        self.boolean_settings: dict[str, Setting[bool]] = {}
-        self.choice_settings: dict[str, ChoiceSetting] = {}
-        self.actions: dict[str, Action] = {}
-        self.clocks: dict[str, Clock] = {}
-        self.climate: ClimateFeature | None = None
-        self.fans: dict[str, Fan] = {}
-        self.water_heaters: dict[str, WaterHeater] = {}
+        self.cloud = cloud
+        self.ble = ble
+        self.features = features if features is not None else StoveFeatures()
 
     @property
     def identity(self) -> StoveIdentity:

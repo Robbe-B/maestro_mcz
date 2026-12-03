@@ -4,13 +4,14 @@ These operations retain static descriptions, never saved observations. Attaching
 a model to a physical stove does not implement either transport's live features.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import ClassVar
 
 from .climate import ClimateCapabilities, ClimateState
 from .errors import FeatureUnavailable
-from .fan import FanState
+from .fan import FanCapabilities, FanState
 from .types import FeatureDefinition, NumericRange
 from .water_heater import WaterHeaterState
 
@@ -55,11 +56,13 @@ class UnavailableClock(UnavailableSetting[datetime]):
     afternoon: ClassVar[bool | None] = None
 
 
+@dataclass(frozen=True)
 class UnavailableAction:
     """A model-declared action without a transport implementation."""
 
-    supported = False
-    available = False
+    definition: FeatureDefinition
+    supported: ClassVar[bool] = False
+    available: ClassVar[bool] = False
 
     async def invoke(self) -> None:
         """Reject the action rather than pretending it was sent."""
@@ -92,12 +95,24 @@ class UnavailableFan:
     """Retain fan identity; do not select an unconfirmed operating-mode control."""
 
     definition: FeatureDefinition
+    capabilities: Callable[[], FanCapabilities] = lambda: FanCapabilities(
+        False, 0, None
+    )
     reading_available: ClassVar[bool] = False
     write_available: ClassVar[bool] = False
 
     def read_state(self) -> FanState:
         """Keep speeds and presets unresolved until the operating mode is known."""
-        return FanState(False, 0, None, None, None, None, None)
+        capabilities = self.capabilities()
+        return FanState(
+            capabilities.supports_speed,
+            capabilities.speed_count,
+            capabilities.presets,
+            None,
+            None,
+            None,
+            None,
+        )
 
     def require_write_support(self) -> None:
         """No advertised fan commands are implemented by saved metadata."""

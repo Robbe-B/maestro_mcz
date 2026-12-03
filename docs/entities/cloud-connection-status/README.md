@@ -1,14 +1,14 @@
-# Cloud connection status
+# Integration to cloud connection
 
 [All entities](../../entities.md#connectivity-and-alarms)
 
 **Read-only connection indicator · AIR and HYDRO**
 
-**Cloud connection status** shows whether the integration considers its Maestro cloud
-connection authenticated and usable. Home Assistant displays **Connected** or
-**Disconnected**.
+**Integration to cloud connection** shows whether this integration's latest update
+for this stove could use the Maestro cloud with your account. Home Assistant
+displays **Connected** or **Disconnected**.
 
-![Home Assistant dark-theme Cloud connection status entity with sample data](overview.png)
+![Home Assistant dark-theme Integration to cloud connection entity with sample data](overview.png)
 
 *Home Assistant dark-theme example with sample data.*
 
@@ -27,6 +27,9 @@ Created for every discovered stove. It remains available during connection failu
 it can report Disconnected.
 
 It does not prove the stove itself is online: also check
-[Device connection status](../device-connection-status/README.md). This is the last
+[Stove to cloud connection](../device-connection-status/README.md). This is the last
 known assessment, not a continuous internet test. See
 [connection troubleshooting](../../troubleshooting.md#entities-are-unavailable-or-values-stop-updating).
+
+It does not describe the
+[Integration to stove BLE connection](../bluetooth-connection/README.md).

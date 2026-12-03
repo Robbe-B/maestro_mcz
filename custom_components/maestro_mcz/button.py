@@ -112,8 +112,6 @@ def _create_stove_entities(
     ]
     entities.extend(
         MczTimeSyncButtonEntity(coordinator, stove.UniqueCode, clock, description)
-        for clock, description in clock_features(
-            coordinator, stove, lambda: dt_util.DEFAULT_TIME_ZONE, synchronize=True
-        )
+        for clock, description in clock_features(coordinator, stove, synchronize=True)
     )
     return entities

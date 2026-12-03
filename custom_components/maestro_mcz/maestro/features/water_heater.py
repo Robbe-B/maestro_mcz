@@ -4,7 +4,15 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
 
-from .types import FeatureDefinition
+from .types import FeatureDefinition, NumericRange
+
+
+@dataclass(frozen=True)
+class WaterCapabilities:
+    """Static water-target metadata, not current permissions or a live cap."""
+
+    bounds: NumericRange | None
+    precision: float | None
 
 
 class WaterHeaterTargetErrorKind(Enum):

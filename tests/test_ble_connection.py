@@ -1,7 +1,7 @@
 """Explicit BLE sessions, bounded exchanges and cleanup without real hardware."""
 
 import asyncio
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from bleak import BleakError
@@ -13,10 +13,91 @@ from custom_components.maestro_mcz.maestro.ble.ble_client import (
     MczBleConnectionError,
     MczBleProtocolError,
 )
+from custom_components.maestro_mcz.maestro.ble.controller import (
+    controller as identity_controller,
+)
 
 READ_REQUEST = bytes.fromhex("010300000001")
 READ_REPLY = bytes.fromhex("010302abcd")
 WRITE_REQUEST = bytes.fromhex("010600001234")
+
+
+@pytest.mark.parametrize(
+    ("raw", "serial"),
+    [(b"SERIAL-001\x00tailxx", "SERIAL-001"), (b" ABC-123        ", "ABC-123")],
+)
+async def test_identity_read_uses_verified_low_byte_first_serial_words(
+    ble_device, raw, serial
+):
+    """Identify a stove without interpreting features, preserving the serial's verified word order."""
+    # 1. Numeric register words encode the first character in their low byte.
+    raw = raw.ljust(16, b"\x00")
+    words = [
+        int.from_bytes(raw[index : index + 2], "little") for index in range(0, 16, 2)
+    ]
+    client = Mock(spec=MczBleClient)
+    client.connect = AsyncMock()
+    client.read_registers = AsyncMock(return_value=words)
+    client.disconnect = AsyncMock()
+    # 2. Run the normal temporary connection owner, including its dedicated serial reader.
+    with patch.object(identity_controller, "MczBleClient", return_value=client):
+        result = await identity_controller.async_identify_stove(ble_device)
+    # 3. Only the identity register block was read and the physical connection was released.
+    assert result == serial
+    client.connect.assert_awaited_once_with(ble_device)
+    client.read_registers.assert_awaited_once_with(0x0ADC, 8)
+    client.disconnect.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "words",
+    [[], [0] * 8, [0xFFFF] * 8, [0x0102] * 8, [True] * 8, [-1] * 8, [0x10000] * 8],
+)
+async def test_invalid_identity_never_survives_as_a_successful_connection(
+    ble_device, words
+):
+    """Missing, malformed, empty or non-ASCII serials must fail visibly and still disconnect."""
+    # 1. The backend supplied unusable identity words.
+    client = Mock(spec=MczBleClient)
+    client.connect = AsyncMock()
+    client.read_registers = AsyncMock(return_value=words)
+    client.disconnect = AsyncMock()
+    # 2. No malformed result can become a plausible physical identity.
+    with (
+        patch.object(identity_controller, "MczBleClient", return_value=client),
+        pytest.raises(MczBleProtocolError, match="serial"),
+    ):
+        await identity_controller.async_identify_stove(ble_device)
+    # 3. Identity failure never leaves a BLE connection suppressing Cloud updates.
+    client.disconnect.assert_awaited_once()
+
+
+@pytest.mark.parametrize("stage", ["connect", "read_registers"])
+async def test_cancelled_identity_check_releases_temporary_client(ble_device, stage):
+    """Cancellation during either connection or serial reading must reach the same cleanup owner."""
+    # 1. Hardware is blocked at one stage of the temporary check.
+    started = asyncio.Event()
+    client = Mock(spec=MczBleClient)
+    client.connect = AsyncMock()
+    client.read_registers = AsyncMock()
+    client.disconnect = AsyncMock()
+
+    async def hang(*args):
+        started.set()
+        await asyncio.Event().wait()
+
+    getattr(client, stage).side_effect = hang
+    # 2. Cancel the actual identity owner, not a flow-level replacement.
+    with patch.object(identity_controller, "MczBleClient", return_value=client):
+        identifying = asyncio.create_task(
+            identity_controller.async_identify_stove(ble_device)
+        )
+        await started.wait()
+        identifying.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await identifying
+    # 3. Cleanup ran even if connect never returned a ready session.
+    client.disconnect.assert_awaited_once()
 
 
 async def test_explicit_connection_uses_retry_connector_and_subscription(

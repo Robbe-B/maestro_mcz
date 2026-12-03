@@ -1,6 +1,98 @@
 {
+  "selector": {
+    "ble_connection_preference": {
+      "options": {
+        "cloud_with_ble_failover": "Cloud avec failover vers BLE",
+        "ble_with_cloud_failover": "BLE avec failover vers le cloud",
+        "ble_only": "BLE uniquement (cloud pour la configuration initiale uniquement)"
+      }
+    }
+  },
+  "preview_features": {
+    "bluetooth_pairing": {
+      "name": "Découverte et association Bluetooth",
+      "description": "Détectez les poêles M2 à proximité et vérifiez leur identité avant d'enregistrer leurs données Bluetooth. Les mesures et commandes utilisent toujours le cloud ; la commande Bluetooth et le basculement automatique ne sont pas disponibles. Désactiver cette fonction arrête la configuration mais conserve les données enregistrées."
+    }
+  },
   "config": {
+    "flow_title": "{name}",
+    "progress": {
+      "ble_identify": "Vérification de {name}. Cela peut prendre un moment. La connexion Bluetooth sera fermée à la fin."
+    },
     "step": {
+      "bluetooth_existing_confirm": {
+        "title": "Configurer le Bluetooth",
+        "description": "Configurez le Bluetooth pour **{name}** avec votre compte Maestro enregistré **{account}**. Inutile de vous reconnecter.\n\nCette configuration expérimentale mémorise la connexion Bluetooth pour plus tard. Les mesures et commandes utilisent toujours le cloud ; le basculement automatique n'est pas encore disponible. Poêles M2 uniquement.",
+        "submit": "Continuer"
+      },
+      "bluetooth_confirm": {
+        "title": "Configurer le Bluetooth",
+        "description": "**{name}** a été trouvé. Utilisez ensuite le compte Maestro de l'application MCZ.\n\nCette configuration expérimentale mémorise la connexion Bluetooth pour plus tard. Les mesures et commandes utilisent toujours le cloud ; le basculement automatique n'est pas encore disponible. Poêles M2 uniquement.",
+        "submit": "Continuer"
+      },
+      "ble_account": {
+        "title": "Choisir votre compte",
+        "menu_options": {
+          "ble_existing_account": "Utiliser un compte enregistré",
+          "ble_cloud": "Se connecter à un autre compte"
+        }
+      },
+      "ble_existing_account": {
+        "title": "Choisir votre compte",
+        "data": {
+          "account": "Compte Maestro"
+        },
+        "data_description": {
+          "account": "Vos identifiants enregistrés seront utilisés."
+        },
+        "description": "Quel compte Maestro enregistré contient ce poêle ?",
+        "submit": "Continuer"
+      },
+      "ble_cloud": {
+        "title": "Se connecter à Maestro",
+        "description": "Utilisez votre compte de l'application MCZ. Votre poêle doit déjà y être ajouté et connecté au Wi-Fi.\n\nRien ne sera ajouté à Home Assistant avant de choisir **Enregistrer** à la fin.",
+        "data": {
+          "username": "Nom d'utilisateur",
+          "password": "Mot de passe"
+        },
+        "data_description": {
+          "username": "Votre nom d'utilisateur dans l'application MCZ.",
+          "password": "Votre mot de passe MCZ, et non celui de Home Assistant."
+        },
+        "submit": "Se connecter"
+      },
+      "ble_stove": {
+        "title": "Choisir votre poêle",
+        "description": "Quel poêle du compte **{account}** souhaitez-vous configurer ?",
+        "data": {
+          "stove": "Poêle"
+        },
+        "data_description": {
+          "stove": "Utilisez le nom du poêle affiché dans l'application MCZ."
+        },
+        "submit": "Continuer"
+      },
+      "ble_pairing_prepare": {
+        "title": "Préparer {name}",
+        "description": "Sur l'écran du poêle, maintenez **+ et - ensemble pendant 5 secondes**, jusqu'au clignotement du voyant Bluetooth.\n\nChoisissez alors **Vérifier le poêle**. Si les boutons ne fonctionnent pas, un redémarrage du poêle active aussi le mode d'appairage.\n\nLes mises à jour cloud peuvent s'interrompre brièvement pendant la vérification. Le Bluetooth est déconnecté ensuite.",
+        "submit": "Vérifier le poêle"
+      },
+      "ble_connection_preference": {
+        "title": "Préférence de connexion pour {name}",
+        "description": "**Une préférence uniquement :** cette version utilise toujours le cloud. La commande BLE et le failover automatique ne sont pas implémentés.\n\nUne connexion BLE active supprime le trafic cloud normal : l'application officielle MCZ ne peut plus afficher l'état actuel ni commander le poêle à distance.\n\nDonner la priorité au cloud offre le plus de fonctions et permet d'utiliser l'application, sauf pendant le failover vers BLE. La priorité à BLE vise une commande locale réactive une fois implémentée. L'historique et les statistiques cloud peuvent être indisponibles sans mises à jour cloud.",
+        "data": {
+          "connection_preference": "Préférence de connexion"
+        },
+        "data_description": {
+          "connection_preference": "Choisissez une option. Elle sera enregistrée uniquement après confirmation sur l'écran suivant."
+        },
+        "submit": "Continuer"
+      },
+      "ble_review": {
+        "title": "Enregistrer les données Bluetooth ?",
+        "description": "Les vérifications ont réussi pour **{name}** dans **{account}**.\n\nAdresse Bluetooth : **{address}**. La connexion Bluetooth est maintenant fermée.\n\nChoisissez **Enregistrer** pour mémoriser ces informations et votre préférence de connexion, ou fermez cette fenêtre pour ne rien modifier.\n\nLes mesures et commandes utilisent toujours le cloud. La commande BLE et le failover automatique ne sont pas implémentés.",
+        "submit": "Enregistrer"
+      },
       "user": {
         "data": {
           "username": "Nom d'utilisateur",
@@ -23,11 +115,29 @@
       }
     },
     "error": {
+      "ble_account_exists": "Ce compte est déjà enregistré. Fermez cette fenêtre, relancez la configuration Bluetooth et choisissez Utiliser un compte enregistré.",
+      "ble_no_stoves": "Aucun poêle trouvé dans ce compte. Ajoutez votre poêle dans l'application MCZ, puis réessayez.",
+      "ble_invalid_metadata": "Impossible de vérifier les informations du poêle auprès de MCZ. Réessayez. Si le problème persiste, vérifiez que le poêle apparaît correctement dans l'application MCZ.",
+      "ble_m1_unsupported": "Il s'agit d'un poêle M1, qui utilise uniquement le cloud. La configuration Bluetooth est réservée aux poêles M2.",
+      "ble_m2_unconfirmed": "Impossible de confirmer la compatibilité Bluetooth de ce poêle. Aucune connexion n'a été établie. Vérifiez le poêle choisi dans l'application MCZ avant de réessayer.",
+      "ble_not_available": "Home Assistant ne peut pas atteindre le poêle en Bluetooth. Vérifiez que votre adaptateur ou proxy Bluetooth fonctionne et se trouve à portée, puis réessayez.",
+      "ble_pairing_failed": "Impossible de vérifier le poêle. Assurez-vous que son voyant Bluetooth clignote et que votre adaptateur ou proxy est à portée, puis réessayez.",
+      "ble_stove_mismatch": "Cet appareil Bluetooth n'est pas le poêle choisi. Fermez la configuration et vérifiez votre choix avant de recommencer.",
+      "ble_in_progress": "Une autre configuration vérifie déjà ce poêle. Terminez-la ou fermez-la d'abord.",
       "cannot_connect": "Impossible de se connecter",
       "invalid_auth": "Authentification non valide",
-      "unknown": "Erreur inattendue"
+      "unknown": "Erreur inattendue",
+      "ble_invalid_auth": "Connexion à Maestro refusée. Vérifiez vos identifiants MCZ. Pour un compte enregistré, mettez à jour ses identifiants dans Home Assistant, puis recommencez.",
+      "ble_cannot_connect": "Maestro est injoignable. Vérifiez votre connexion internet et réessayez. Si l'application MCZ est aussi indisponible, attendez le rétablissement du service."
     },
     "abort": {
+      "ble_match_changed": "Les informations du poêle ou du compte ont changé. Relancez la configuration Bluetooth. Rien n'a été enregistré.",
+      "ble_stove_configured": "Un poêle de ce compte est déjà dans Home Assistant. Recommencez avec son compte Maestro enregistré. Aucun doublon n'a été ajouté.",
+      "ble_disabled": "La découverte Bluetooth expérimentale est désactivée.",
+      "ble_not_connectable": "Home Assistant ne peut pas se connecter à cet appareil Bluetooth. Vérifiez votre adaptateur ou proxy, puis relancez la détection.",
+      "ble_already_associated": "Les informations Bluetooth de ce poêle sont déjà enregistrées. Aucune autre configuration n'est nécessaire.",
+      "ble_account_changed": "Le compte a été modifié ou supprimé. Relancez la configuration Bluetooth. Rien n'a été enregistré.",
+      "ble_associated": "Informations Bluetooth et préférence de connexion enregistrées pour {name} dans {account} ({address}). Les mesures et commandes utilisent toujours le cloud ; la commande BLE et le failover automatique ne sont pas implémentés.",
       "already_configured": "Le compte est déjà configuré",
       "reauth_successful": "Réauthentification réussie",
       "unique_id_mismatch": "Connectez-vous avec le compte Maestro déjà configuré pour cette entrée.",
@@ -107,10 +217,13 @@
         "name": "Niveau de granulés bas"
       },
       "cloud_connection": {
-        "name": "État de la connexion au cloud"
+        "name": "Connexion de l'intégration au cloud"
       },
       "device_connection": {
-        "name": "État de la connexion de l'appareil"
+        "name": "Connexion du poêle au cloud"
+      },
+      "ble_connection": {
+        "name": "Connexion BLE de l'intégration au poêle"
       }
     },
     "button": {

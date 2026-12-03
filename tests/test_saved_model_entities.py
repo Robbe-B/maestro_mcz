@@ -218,23 +218,28 @@ async def test_model_only_entities_reject_commands(
 
 async def test_model_only_operations_reject_direct_commands(metadata_coordinator):
     """Keep the shared operation boundary honest even without HA's service-error mapping."""
-    # 1. Resolve the saved model once to populate the shared stove's typed operations.
-    metadata_coordinator.saved_model_entities("SERIAL-001")
+    # 1. Runtime setup already resolved the unavailable operations before any platform runs.
     stove = metadata_coordinator.stoves["SERIAL-001"]
-    number = next(iter(stove.numeric_settings.values()))
+    number = stove.features.numbers[0].operation
     assert not number.supported
     assert not number.writable
     assert number.value is None
-    fan = next(iter(stove.fans.values()))
-    climate = stove.climate
+    fan = stove.features.fans[0].operation
+    climate = stove.features.climates[0].operation
     assert climate is not None
     # 2. Call each distinct family action directly.
     commands = [
         lambda: number.set_value(10),
-        lambda: next(iter(stove.boolean_settings.values())).set_value(True),
-        lambda: next(iter(stove.choice_settings.values())).set_value("1"),
-        lambda: stove.actions["alarm_reset"].invoke(),
-        lambda: stove.clocks["clock"].set_value(datetime(2026, 1, 2, tzinfo=UTC)),
+        lambda: stove.features.switches[0].operation.set_value(True),
+        lambda: stove.features.choices[0].operation.set_value("1"),
+        lambda: next(
+            item.operation
+            for item in stove.features.actions
+            if item.operation.definition.key == "alarm_reset"
+        ).invoke(),
+        lambda: stove.features.clocks[0].operation.set_value(
+            datetime(2026, 1, 2, tzinfo=UTC)
+        ),
         lambda: climate.set_heating_enabled(True),
         lambda: climate.set_target_temperature(23),
         lambda: climate.set_preset("auto"),
@@ -254,21 +259,25 @@ async def test_model_only_operations_reject_direct_commands(metadata_coordinator
     assert not fan.write_available
 
 
-async def test_hybrid_uses_one_physical_stove_and_unchanged_cloud_entities(
+async def test_failover_metadata_uses_one_physical_stove_and_unchanged_cloud_entities(
     hass, entry, saved_request, coordinator, controller
 ):
     """Adding a saved definition must not duplicate entities or replace working Cloud operations."""
-    # 1. Both transports refer to one exact stove/model/sensor association.
+    # 1. The future failover definition refers to the same stove/model as live Cloud.
     saved = await ModelCache(hass).async_load_model(saved_request)
-    hybrid = MczAccountCoordinator(
-        hass, entry, "Hybrid", entry.runtime_data.account, saved_models=[saved]
+    failover = MczAccountCoordinator(
+        hass,
+        entry,
+        "Failover metadata",
+        entry.runtime_data.account,
+        saved_models=[saved],
     )
     controller.reset_mock()
     # 2. Construct every platform through the same shared discovery functions.
-    assert list(hybrid.stoves) == ["SERIAL-001"]
+    assert list(failover.stoves) == ["SERIAL-001"]
     for platform in PLATFORMS:
         expected = create_entities(platform, coordinator)
-        actual = create_entities(platform, hybrid)
+        actual = create_entities(platform, failover)
         assert [type(entity) for entity in actual] == [
             type(entity) for entity in expected
         ]
@@ -276,28 +285,32 @@ async def test_hybrid_uses_one_physical_stove_and_unchanged_cloud_entities(
             entity.unique_id for entity in expected
         ]
     # 3. No second Cloud fetch occurs and the existing live implementation wins.
-    assert hybrid.saved_model_entities("SERIAL-001") is None
-    assert hybrid.stoves["SERIAL-001"].is_connected
+    assert failover.has_cloud_stove("SERIAL-001")
+    assert failover.stoves["SERIAL-001"].is_connected
     controller.get_stove_model_for_stove.assert_not_called()
     controller.get_stove_state_for_stove.assert_not_called()
-    await hybrid.async_shutdown()
+    await failover.async_shutdown()
 
 
-async def test_hybrid_rejects_conflicting_confirmed_association(
+async def test_failover_metadata_rejects_conflicting_confirmed_association(
     hass, entry, saved_request, coordinator
 ):
     """Never use a stove code alone to combine definitions for different confirmed models."""
     # 1. A supplied definition disagrees with the currently linked model identity.
     saved = await ModelCache(hass).async_load_model(saved_request)
     conflicting = replace(saved, request=replace(saved.request, model_id="other-model"))
-    hybrid = MczAccountCoordinator(
-        hass, entry, "Hybrid", entry.runtime_data.account, saved_models=[conflicting]
+    failover = MczAccountCoordinator(
+        hass,
+        entry,
+        "Failover metadata",
+        entry.runtime_data.account,
+        saved_models=[conflicting],
     )
     # 2. Accessing physical stoves validates the confirmed associations.
     with pytest.raises(SavedModelError, match="conflicts"):
-        _ = hybrid.stoves
-    # 3. No hybrid entities or fallback model have been created.
-    await hybrid.async_shutdown()
+        _ = failover.stoves
+    # 3. No duplicate entities or mismatched fallback model have been created.
+    await failover.async_shutdown()
 
 
 async def test_m1_model_does_not_guess_bootloader_dependent_presets(
@@ -320,7 +333,7 @@ async def test_m1_model_does_not_guess_bootloader_dependent_presets(
     )
     # 2. Create the composite climate through the same ordinary platform factory.
     climate = create_entities("climate", coordinator)[0]
-    metadata = coordinator.saved_model_entities("SERIAL-001")
+    metadata = coordinator.stoves["SERIAL-001"].features
     # 3. Preserve the target and identity, but do not claim unknown legacy mode support.
     assert climate.unique_id == "SERIAL-001"
     assert climate.min_temp == 5
@@ -365,7 +378,7 @@ async def test_m1_model_only_water_rule_does_not_invent_optional_tanks(
     )
     # 2. Use the existing water-heater platform with no fabricated live installation response.
     entities = create_entities("water_heater", coordinator)
-    metadata = coordinator.saved_model_entities("SERIAL-001")
+    metadata = coordinator.stoves["SERIAL-001"].features
     # 3. Model-only eligibility is sufficient only for the inherent HYDRO heating water.
     if "HYDRO" in model_name:
         assert [entity.unique_id for entity in entities] == ["SERIAL-001-set_cald"]
@@ -376,9 +389,11 @@ async def test_m1_model_only_water_rule_does_not_invent_optional_tanks(
         assert water.target_temperature is None
         assert water.current_operation is None
         assert not water.available
-        feature = coordinator.stoves["SERIAL-001"].water_heaters[
-            "heating_water_setpoint"
-        ]
+        feature = next(
+            item.operation
+            for item in coordinator.stoves["SERIAL-001"].features.water_heaters
+            if item.operation.definition.key == "heating_water_setpoint"
+        )
         assert not feature.write_available
         with pytest.raises(FeatureUnavailable):
             await feature.set_target(60)
@@ -472,7 +487,7 @@ async def test_incomplete_control_metadata_never_supplies_default_capabilities(
     assert create_entities("climate", coordinator) == []
     choices = create_entities("select", coordinator)
     buttons = create_entities("button", coordinator)
-    metadata = coordinator.saved_model_entities("SERIAL-001")
+    metadata = coordinator.stoves["SERIAL-001"].features
     # 3. Unconfirmed controls are deferred, not given generic HA ranges or fabricated values.
     assert all(not choice.unique_id.endswith("-toni_buzz") for choice in choices)
     assert all(button.translation_key != "alarm_reset" for button in buttons)
@@ -518,7 +533,7 @@ async def test_model_alone_defers_hydro_and_reports_its_limits(
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
     device = diagnostics["devices"]["Living Room"]
     # 3. Preserve the advertised target while explaining why its entity is deferred.
-    assert not coordinator.stoves["SERIAL-001"].water_heaters
+    assert not coordinator.stoves["SERIAL-001"].features.water_heaters
     assert device["model_metadata"]["fetched_at"] == saved.fetched_at.isoformat()
     saved_snapshot = next(
         envelope["data"]

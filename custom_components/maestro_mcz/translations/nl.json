@@ -1,17 +1,127 @@
 {
+  "selector": {
+    "ble_connection_preference": {
+      "options": {
+        "cloud_with_ble_failover": "Cloud met BLE-failover",
+        "ble_with_cloud_failover": "BLE met Cloud-failover",
+        "ble_only": "Alleen BLE (Cloud alleen voor de eerste instelling)"
+      }
+    }
+  },
+  "preview_features": {
+    "bluetooth_pairing": {
+      "name": "Bluetooth-detectie en koppeling",
+      "description": "Ontdek M2-kachels in de buurt en controleer hun identiteit voordat je Bluetooth-gegevens opslaat. Metingen en bediening blijven via de cloud werken; Bluetooth-bediening en automatisch overschakelen zijn niet beschikbaar. Uitschakelen stopt de instelling maar bewaart opgeslagen gegevens."
+    }
+  },
   "config": {
+    "flow_title": "{name}",
+    "progress": {
+      "ble_identify": "{name} wordt gecontroleerd. Dit kan even duren. De Bluetooth-verbinding wordt na de controle verbroken."
+    },
       "abort": {
-          "already_configured": "Account is al geconfigureerd",
-          "reauth_successful": "Opnieuw aanmelden is geslaagd",
-          "unique_id_mismatch": "Meld je aan met het Maestro-account dat al voor deze integratie is ingesteld.",
-          "reauth_not_supported": "Opgeslagen diagnoserapporten gebruiken geen cloudwachtwoord. Opnieuw aanmelden is niet mogelijk."
+        "ble_match_changed": "De kachel- of accountgegevens zijn gewijzigd. Start de Bluetooth-instelling opnieuw. Er is niets opgeslagen.",
+        "ble_stove_configured": "Een kachel van dit account staat al in Home Assistant. Start opnieuw en kies het opgeslagen Maestro-account. Er is geen dubbele kachel toegevoegd.",
+        "ble_disabled": "Experimentele Bluetooth-detectie is uitgeschakeld.",
+        "ble_not_connectable": "Home Assistant kan geen verbinding maken met dit Bluetooth-apparaat. Controleer je adapter of proxy en laat het apparaat opnieuw zoeken.",
+        "ble_already_associated": "De Bluetooth-gegevens voor deze kachel zijn al opgeslagen. Je hoeft niets meer in te stellen.",
+        "ble_account_changed": "Het account is gewijzigd of verwijderd. Start de Bluetooth-instelling opnieuw. Er is niets opgeslagen.",
+        "ble_associated": "Bluetooth-gegevens en verbindingsvoorkeur opgeslagen voor {name} in {account} ({address}). Metingen en bediening blijven via de cloud werken; BLE-bediening en automatische failover zijn niet beschikbaar.",
+        "already_configured": "Account is al geconfigureerd",
+        "reauth_successful": "Opnieuw aanmelden is geslaagd",
+        "unique_id_mismatch": "Meld je aan met het Maestro-account dat al voor deze integratie is ingesteld.",
+        "reauth_not_supported": "Opgeslagen diagnoserapporten gebruiken geen cloudwachtwoord. Opnieuw aanmelden is niet mogelijk."
       },
       "error": {
-          "cannot_connect": "Verbinding mislukt",
-          "invalid_auth": "Foutieve inloggegevens",
-          "unknown": "Onverwachte fout"
+        "ble_account_exists": "Dit account is al opgeslagen. Sluit dit venster, start de Bluetooth-instelling opnieuw en kies Een opgeslagen account gebruiken.",
+        "ble_no_stoves": "Geen kachels gevonden in dit account. Voeg je kachel toe in de MCZ-app en probeer opnieuw.",
+        "ble_invalid_metadata": "De kachelgegevens van MCZ konden niet worden gecontroleerd. Probeer opnieuw. Blijft dit mislukken? Controleer of de kachel juist in de MCZ-app staat.",
+        "ble_m1_unsupported": "Dit is een M1-kachel. Die werkt alleen via de cloud. Bluetooth instellen kan alleen bij M2-kachels.",
+        "ble_m2_unconfirmed": "Het is niet bevestigd dat deze kachel Bluetooth ondersteunt. Er is geen verbinding gemaakt. Controleer de gekozen kachel in de MCZ-app en probeer opnieuw.",
+        "ble_not_available": "Home Assistant kan de kachel niet via Bluetooth bereiken. Controleer of je Bluetooth-adapter of proxy werkt en binnen bereik is, en probeer opnieuw.",
+        "ble_pairing_failed": "De kachel kon niet worden gecontroleerd. Zorg dat het Bluetooth-lampje knippert en je adapter of proxy binnen bereik is, en probeer opnieuw.",
+        "ble_stove_mismatch": "Dit Bluetooth-apparaat is niet de gekozen kachel. Sluit de instelling en controleer welke kachel je hebt gekozen voordat je opnieuw begint.",
+        "ble_in_progress": "Een andere instelling controleert deze kachel al. Rond die eerst af of sluit die.",
+        "cannot_connect": "Verbinding mislukt",
+        "invalid_auth": "Foutieve inloggegevens",
+        "unknown": "Onverwachte fout",
+        "ble_invalid_auth": "Inloggen bij Maestro is mislukt. Controleer je inloggegevens voor de MCZ-app. Gebruik je een opgeslagen account? Werk de inloggegevens bij in Home Assistant en start deze instelling opnieuw.",
+        "ble_cannot_connect": "Maestro is niet bereikbaar. Controleer je internetverbinding en probeer opnieuw. Werkt de MCZ-app ook niet? Wacht dan tot de dienst weer beschikbaar is."
       },
       "step": {
+        "bluetooth_existing_confirm": {
+          "title": "Bluetooth instellen",
+          "description": "Stel Bluetooth in voor **{name}** met je opgeslagen Maestro-account **{account}**. Je hoeft niet opnieuw in te loggen.\n\nDeze experimentele instelling onthoudt de Bluetooth-verbinding voor later. Metingen en bediening blijven via de cloud werken; automatisch overschakelen is nog niet beschikbaar. Alleen voor M2-kachels.",
+          "submit": "Doorgaan"
+        },
+        "bluetooth_confirm": {
+          "title": "Bluetooth instellen",
+          "description": "**{name}** gevonden. Gebruik hierna het Maestro-account uit de MCZ-app.\n\nDeze experimentele instelling onthoudt de Bluetooth-verbinding voor later. Metingen en bediening blijven via de cloud werken; automatisch overschakelen is nog niet beschikbaar. Alleen voor M2-kachels.",
+          "submit": "Doorgaan"
+        },
+        "ble_account": {
+          "title": "Kies je account",
+          "menu_options": {
+            "ble_existing_account": "Een opgeslagen account gebruiken",
+            "ble_cloud": "Inloggen met een ander account"
+          }
+        },
+        "ble_existing_account": {
+          "title": "Kies je account",
+          "data": {
+            "account": "Maestro-account"
+          },
+          "data_description": {
+            "account": "Je opgeslagen inloggegevens worden gebruikt."
+          },
+          "description": "Bij welk opgeslagen Maestro-account hoort deze kachel?",
+          "submit": "Doorgaan"
+        },
+        "ble_cloud": {
+          "title": "Inloggen bij Maestro",
+          "description": "Gebruik het account waarmee je inlogt in de MCZ-app. Je kachel moet daar al zijn toegevoegd en met wifi zijn verbonden.\n\nEr wordt pas iets aan Home Assistant toegevoegd als je aan het einde **Opslaan** kiest.",
+          "data": {
+            "password": "Wachtwoord",
+            "username": "Gebruikersnaam"
+          },
+          "data_description": {
+            "username": "Je gebruikersnaam voor de MCZ-app.",
+            "password": "Je wachtwoord voor de MCZ-app, niet je Home Assistant-wachtwoord."
+          },
+          "submit": "Inloggen"
+        },
+        "ble_stove": {
+          "title": "Kies je kachel",
+          "description": "Welke kachel van **{account}** wil je instellen?",
+          "data": {
+            "stove": "Kachel"
+          },
+          "data_description": {
+            "stove": "Gebruik de kachelnaam uit de MCZ-app."
+          },
+          "submit": "Doorgaan"
+        },
+        "ble_pairing_prepare": {
+          "title": "Bereid {name} voor",
+          "description": "Houd op het display van de kachel **+ en - tegelijk 5 seconden ingedrukt**, totdat het Bluetooth-lampje knippert.\n\nKies dan **Kachel controleren**. Als de knoppen niet werken, opent een herstart van de kachel ook de koppelmodus.\n\nCloudupdates kunnen tijdens de controle even pauzeren. Daarna wordt de Bluetooth-verbinding verbroken.",
+          "submit": "Kachel controleren"
+        },
+        "ble_connection_preference": {
+          "title": "Verbindingsvoorkeur voor {name}",
+          "description": "**Alleen een voorkeur:** deze versie blijft de cloud gebruiken. BLE-bediening en automatische failover zijn niet beschikbaar.\n\nEen actieve BLE-verbinding onderdrukt het normale cloudverkeer: de officiële MCZ-app kan dan geen actuele status tonen of de kachel op afstand bedienen.\n\nCloud als eerste keuze biedt de meeste functies en houdt de app bruikbaar, behalve tijdens BLE-failover. BLE als eerste keuze is bedoeld voor snelle lokale bediening zodra die beschikbaar is. Geschiedenis en statistieken via de cloud zijn mogelijk niet beschikbaar zonder cloudupdates.",
+          "data": {
+            "connection_preference": "Verbindingsvoorkeur"
+          },
+          "data_description": {
+            "connection_preference": "Kies één optie. Deze wordt pas opgeslagen na je bevestiging op het volgende scherm."
+          },
+          "submit": "Doorgaan"
+        },
+        "ble_review": {
+          "title": "Bluetooth-gegevens opslaan?",
+          "description": "De controles voor **{name}** in **{account}** zijn geslaagd.\n\nBluetooth-adres: **{address}**. De Bluetooth-verbinding is nu verbroken.\n\nKies **Opslaan** om deze gegevens en je verbindingsvoorkeur te onthouden, of sluit dit venster om niets te wijzigen.\n\nMetingen en bediening blijven via de cloud werken. BLE-bediening en automatische failover zijn niet beschikbaar.",
+          "submit": "Opslaan"
+        },
           "user": {
               "data": {
                   "password": "Wachtwoord",
@@ -107,10 +217,13 @@
         "name": "Pelletniveau laag"
       },
       "cloud_connection": {
-        "name": "Cloudverbindingsstatus"
+        "name": "Verbinding van integratie naar cloud"
       },
       "device_connection": {
-        "name": "Apparaatverbindingsstatus"
+        "name": "Verbinding van kachel naar cloud"
+      },
+      "ble_connection": {
+        "name": "BLE-verbinding van integratie naar kachel"
       }
     },
     "button": {

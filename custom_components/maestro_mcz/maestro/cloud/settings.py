@@ -2,45 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from ..features.errors import FeatureUnavailable
 from ..features.types import FeatureDefinition, FeatureValue, NumericRange
 from .binding_types import (
     CloudChoiceSettingBinding,
     CloudFeatureBinding,
-    ControlValueType,
 )
 from .readings import CloudReading
 from .responses.model import SensorConfiguration
 
 if TYPE_CHECKING:
     from .stove import CloudStove
-
-
-def get_numeric_bounds(command: SensorConfiguration) -> NumericRange | None:
-    """Read advertised number bounds independently of any live controller."""
-    control = command.configuration
-    if control.type not in {ControlValueType.INT.value, ControlValueType.DOUBLE.value}:
-        return None
-    return NumericRange(
-        float(control.min or 0),
-        float(control.max or 100),
-        control.type == ControlValueType.INT.value,
-    )
-
-
-def get_choice_options(
-    binding: CloudChoiceSettingBinding, command: SensorConfiguration
-) -> tuple[str, ...]:
-    """Apply the same stable option names to live and metadata-only entities."""
-    control = command.configuration
-    if control.type != ControlValueType.INT.value or not control.min or not control.max:
-        return ()
-    aliases = binding.value_mappings or {}
-    return tuple(
-        aliases.get(str(value), str(value))
-        for value in range(int(control.min), int(control.max) + 1)
-    )
 
 
 class CloudSetting(CloudReading):
@@ -83,6 +58,17 @@ class CloudBooleanSetting(CloudSetting):
 class CloudNumericSetting(CloudSetting):
     """Preserve advertised number bounds and whole-number command conversion."""
 
+    def __init__(
+        self,
+        stove: CloudStove,
+        definition: FeatureDefinition,
+        binding: CloudFeatureBinding,
+        command: SensorConfiguration,
+        bounds: Callable[[], NumericRange | None],
+    ) -> None:
+        super().__init__(stove, definition, binding, command)
+        self._bounds = bounds
+
     @property
     def value(self) -> float | None:
         value = super().value
@@ -91,15 +77,32 @@ class CloudNumericSetting(CloudSetting):
 
     @property
     def bounds(self) -> NumericRange | None:
-        return get_numeric_bounds(self._command)
+        return self._bounds()
+
+    @property
+    def writable(self) -> bool:
+        return super().writable and self.bounds is not None
 
     async def set_value(self, value: float) -> None:
         bounds = self.bounds
-        await self._send(int(value) if bounds is not None and bounds.integer else value)
+        if bounds is None:
+            raise FeatureUnavailable("The model does not declare valid numeric limits")
+        await self._send(int(value) if bounds.integer else value)
 
 
 class CloudChoiceSetting(CloudSetting):
     """Keep option encoding and advertised variants local to Cloud."""
+
+    def __init__(
+        self,
+        stove: CloudStove,
+        definition: FeatureDefinition,
+        binding: CloudChoiceSettingBinding,
+        command: SensorConfiguration,
+        options: Callable[[], tuple[str, ...]],
+    ) -> None:
+        super().__init__(stove, definition, binding, command)
+        self._options = options
 
     @property
     def _mappings(self) -> dict[str, int | str]:
@@ -112,9 +115,11 @@ class CloudChoiceSetting(CloudSetting):
 
     @property
     def options(self) -> tuple[str, ...]:
-        binding = self._binding
-        assert isinstance(binding, CloudChoiceSettingBinding)
-        return get_choice_options(binding, self._command)
+        return self._options()
+
+    @property
+    def writable(self) -> bool:
+        return super().writable and bool(self.options)
 
     @property
     def value(self) -> str | None:
@@ -127,6 +132,8 @@ class CloudChoiceSetting(CloudSetting):
         return text
 
     async def set_value(self, value: str) -> None:
+        if not self.options:
+            raise FeatureUnavailable("The model does not declare usable options")
         mappings = self._mappings
         encoded = next(
             (key for key, option in mappings.items() if option == value), value

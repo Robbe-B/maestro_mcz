@@ -1,4 +1,4 @@
-"""Home Assistant entity descriptions for each supported Cloud binding."""
+"""Home Assistant presentation and registry identities for prepared stove features."""
 
 from dataclasses import replace
 
@@ -8,21 +8,19 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.const import (
     REVOLUTIONS_PER_MINUTE,
     EntityCategory,
+    UnitOfEnergy,
     UnitOfTemperature,
     UnitOfTime,
 )
 
 from .entity_description import StoveEntityDescription
-from .maestro.cloud.binding_types import CloudFeatureBinding
-from .maestro.cloud.model_matching import get_control_names
-from .maestro.cloud.responses.model import SensorConfiguration
 
 
 def get_entity_description(
-    binding: CloudFeatureBinding, *, identity_suffix: str | None = None
+    presentation_key: str, *, identity_suffix: str | None = None
 ) -> StoveEntityDescription:
     """Keep registry compatibility separate from semantic keys and command encoding."""
-    description = ENTITY_DESCRIPTIONS[binding.binding_id]
+    description = ENTITY_DESCRIPTIONS[presentation_key]
     return (
         replace(description, identity_suffix=identity_suffix)
         if identity_suffix is not None
@@ -30,24 +28,45 @@ def get_entity_description(
     )
 
 
-def get_action_description(
-    binding: CloudFeatureBinding, command: SensorConfiguration
-) -> StoveEntityDescription:
-    """Preserve the original declared command alias in action registry identities."""
-    actual_name = command.configuration.sensor_name
-    assert actual_name is not None
-    suffix = next(
-        (
-            name
-            for name in get_control_names(binding)
-            if name.casefold() == actual_name.casefold()
-        ),
-        actual_name,
-    )
-    return get_entity_description(binding, identity_suffix=suffix)
-
-
 ENTITY_DESCRIPTIONS = {
+    "main_climate": StoveEntityDescription(
+        identity_suffix="climate",
+        name=None,
+        translation_key="main_climate",
+    ),
+    "integration_cloud_connection": StoveEntityDescription(
+        identity_suffix="Cloud_Connection_Status",
+        name=None,
+        translation_key="cloud_connection",
+        category=EntityCategory.DIAGNOSTIC,
+        binary_device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        requires_coordinator_success=False,
+    ),
+    "stove_cloud_connection": StoveEntityDescription(
+        identity_suffix="Device_Connection_Status",
+        name=None,
+        translation_key="device_connection",
+        category=EntityCategory.DIAGNOSTIC,
+        binary_device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        requires_coordinator_success=False,
+    ),
+    "integration_stove_ble_connection": StoveEntityDescription(
+        identity_suffix="BLE_Connection_Status",
+        name=None,
+        translation_key="ble_connection",
+        category=EntityCategory.DIAGNOSTIC,
+        binary_device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        icon="mdi:bluetooth",
+        requires_coordinator_success=False,
+    ),
+    "consumption_yesterday": StoveEntityDescription(
+        identity_suffix="consumption_yesterday",
+        name=None,
+        translation_key="consumption_yesterday",
+        sensor_device_class=SensorDeviceClass.ENERGY,
+        unit=UnitOfEnergy.KILO_WATT_HOUR,
+        display_precision=2,
+    ),
     "current_state": StoveEntityDescription(
         identity_suffix="state",
         name="Current state",

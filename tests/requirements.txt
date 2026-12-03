@@ -1,3 +1,7 @@
 pytest-homeassistant==2026.11.0
 pytest-cov==7.1.0
 mypy==1.19.1
+# Home Assistant Bluetooth flow imports include USB and Supervisor clients.
+aiousbwatcher==1.1.2
+serialx==1.15.1
+aiohasupervisor==0.8.1

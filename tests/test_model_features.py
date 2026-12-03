@@ -1,0 +1,422 @@
+"""Scenarios for one physical stove's model features across execution backends."""
+
+from copy import deepcopy
+from dataclasses import dataclass, replace
+from datetime import UTC
+
+import pytest
+
+from custom_components.maestro_mcz.entity_setup import number_features
+from custom_components.maestro_mcz.maestro.cloud import feature_bindings
+from custom_components.maestro_mcz.maestro.cloud.binding_types import (
+    CloudInstallationRule,
+    StoveGeneration,
+)
+from custom_components.maestro_mcz.maestro.cloud.model_features import (
+    decode_model_features,
+    get_cloud_features,
+    installation_facts,
+)
+from custom_components.maestro_mcz.maestro.features.catalogue import (
+    ResolvedFeature,
+    StoveFeatures,
+)
+from custom_components.maestro_mcz.maestro.features.definitions import FEATURES
+from custom_components.maestro_mcz.maestro.features.errors import FeatureUnavailable
+from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
+from custom_components.maestro_mcz.maestro.features.installation import (
+    InstallationSupport,
+)
+from custom_components.maestro_mcz.maestro.features.types import (
+    FeatureDefinition,
+    NumericRange,
+)
+from custom_components.maestro_mcz.maestro.stove import MaestroStove
+
+
+@dataclass
+class MemoryNumber:
+    """A real in-memory operation with no account, controller or transport DTO."""
+
+    definition: FeatureDefinition
+    bounds: NumericRange
+    value: float | None = None
+    supported: bool = True
+    available: bool = True
+    writable: bool = True
+
+    async def set_value(self, value: float) -> None:
+        """Store a supported write and explicitly reject read-only use."""
+        if not self.writable:
+            raise FeatureUnavailable("This in-memory setting is read-only")
+        self.value = value
+
+
+async def test_common_source_uses_neutral_operations_before_platform_setup():
+    """Keep distinct instances and presentation identical without emulating Cloud."""
+    # 1. Two controls share a meaning but have distinct occurrences and identities.
+    meaning = FEATURES["ignition_delay"]
+    bounds = NumericRange(0, 120, True)
+    first = MemoryNumber(meaning, bounds, 10)
+    second = MemoryNumber(meaning, bounds, 20, writable=False)
+    configured = StoveFeatures(
+        numbers=[
+            ResolvedFeature(first, "ignition_delay", "first"),
+            ResolvedFeature(second, "ignition_delay", "second"),
+        ]
+    )
+    stove = MaestroStove(
+        lambda: StoveIdentity("neutral-stove", "Stove", None),
+        lambda: True,
+        features=configured,
+    )
+
+    # 2. Access the stove, then use ordinary HA composition without a Cloud account.
+    initial = stove.features
+    presented = list(number_features(None, stove))
+    await initial.numbers[0].operation.set_value(30)
+    with pytest.raises(FeatureUnavailable):
+        await initial.numbers[1].operation.set_value(40)
+
+    # 3. Consumers receive the same instances; write support does not follow readings.
+    assert initial.numbers[0].operation is first
+    assert stove.features.numbers[0].operation is first
+    assert stove.features.numbers[1].operation is second
+    assert presented[0][0] is first
+    assert presented[1][0] is second
+    assert [description.identity_suffix for _, description in presented] == [
+        "first",
+        "second",
+    ]
+    assert first.value == 30
+    assert second.value == 20
+    assert second.available
+    assert not second.writable
+    assert stove.features is configured
+
+
+def test_fresh_and_saved_model_interpretation_has_backend_independent_metadata(stove):
+    """Equal model and confirmed facts must not create different entity definitions."""
+    # 1. A persisted copy has exactly the same model data, not saved live responses.
+    saved = decode_model_features(
+        deepcopy(stove.Model),
+        stove.SensorSetTypeId,
+        facts=installation_facts(stove),
+        operating_mode=lambda: "manual",
+    )
+
+    # 2. Resolve with real Cloud operations and with no reading/write implementation.
+    cloud_features = get_cloud_features(stove, lambda: UTC)
+    saved_features = saved.features
+
+    # 3. Every model family keeps its identity and static metadata; values stay unknown.
+    for family in (
+        "numbers",
+        "switches",
+        "choices",
+        "actions",
+        "clocks",
+        "clock_sync",
+        "climates",
+        "fans",
+        "water_heaters",
+    ):
+        live = getattr(cloud_features, family)
+        unavailable = getattr(saved_features, family)
+        assert [(item.presentation_key, item.identity_suffix) for item in live] == [
+            (item.presentation_key, item.identity_suffix) for item in unavailable
+        ]
+    assert saved_features.numbers
+    for live, unavailable in zip(
+        cloud_features.numbers, saved_features.numbers, strict=True
+    ):
+        assert live.operation.bounds == unavailable.operation.bounds
+        assert unavailable.operation.value is None
+        assert not unavailable.operation.writable
+    for live, unavailable in zip(
+        cloud_features.choices, saved_features.choices, strict=True
+    ):
+        assert live.operation.options == unavailable.operation.options
+    assert (
+        cloud_features.climates[0].operation.capabilities
+        == saved_features.climates[0].operation.capabilities
+    )
+    assert saved_features.fans[0].operation.read_state().speed_count == 5
+    assert not saved_features.fans[0].operation.write_available
+    assert not saved_features.readings
+    assert not saved_features.system_info
+
+
+@pytest.mark.parametrize(
+    "minimum,maximum,present",
+    [
+        (None, "120", False),
+        ("0", None, False),
+        ("bad", "120", False),
+        ("nan", "120", False),
+        ("0", "inf", False),
+        ("120", "0", False),
+        ("0", "0", True),
+    ],
+)
+def test_missing_numeric_limits_never_gain_cloud_only_defaults(
+    stove,
+    minimum,
+    maximum,
+    present,
+):
+    """Defer incomplete controls consistently while retaining a real zero-width range."""
+    # 1. One model number has missing, invalid or explicitly zero bounds.
+    command = stove.find_control("Start&Stop", "rit_usc_standby")
+    command.configuration.min = minimum
+    command.configuration.max = maximum
+    model = decode_model_features(deepcopy(stove.Model), stove.SensorSetTypeId)
+
+    # 2. Both model origins pass through the same shared source.
+    live = get_cloud_features(stove, lambda: UTC)
+    saved = model.features
+    live_numbers = live.numbers
+    saved_numbers = saved.numbers
+
+    # 3. Neither path fabricates limits; a declared zero remains a valid limit.
+    assert (
+        any(item.presentation_key == "ignition_delay" for item in live_numbers)
+        is present
+    )
+    assert (
+        any(item.presentation_key == "ignition_delay" for item in saved_numbers)
+        is present
+    )
+    assert ("ignition_delay" in live.deferred) is not present
+    assert ("ignition_delay" in saved.deferred) is not present
+    if present:
+        number = next(
+            item.operation
+            for item in live_numbers
+            if item.presentation_key == "ignition_delay"
+        )
+        assert number.bounds == NumericRange(0, 0, True)
+
+
+def test_missing_installation_facts_defer_without_replacing_recovered_operation(
+    stove, monkeypatch
+):
+    """Unknown installation data is not unsupported equipment or a fresh reading."""
+    # 1. The model requires a confirmed installation; no such observation exists yet.
+    binding = replace(
+        feature_bindings.supported_numeric_settings[0],
+        installation_rule=CloudInstallationRule(
+            InstallationSupport("Synthetic", frozenset({1, 2})),
+            StoveGeneration.M2_PLUS,
+            "conf_imp",
+        ),
+    )
+    monkeypatch.setattr(feature_bindings, "supported_numeric_settings", [binding])
+    stove.State.conf_imp = None
+    initial_features = get_cloud_features(stove, lambda: UTC)
+    assert not initial_features.numbers
+    assert "ignition_delay" in initial_features.deferred
+
+    # 2. Confirm support, lose the observation, then confirm the same installation again.
+    stove.State.conf_imp = 1
+    initial = get_cloud_features(stove, lambda: UTC).numbers[0].operation
+    stove.State.conf_imp = None
+    assert not get_cloud_features(stove, lambda: UTC).numbers
+    stove.State.conf_imp = 1
+    restored = get_cloud_features(stove, lambda: UTC).numbers[0].operation
+
+    # 3. The declaration recovers, but absent execution never becomes a live value.
+    assert restored is initial
+    assert restored.value == 15
+    assert restored.available
+    stove.State.conf_imp = 255
+    unsupported = get_cloud_features(stove, lambda: UTC)
+    assert not unsupported.numbers
+    assert "ignition_delay" not in unsupported.deferred
+
+
+def test_known_fan_mode_changes_capabilities_not_availability(stove):
+    """Confirmed mode facts may select advertised speeds without inventing fan activity."""
+    # 1. The model has different capabilities for manual and automatic operation.
+    mode = None
+    manual = stove.find_control("Manuale", "set_vent_v1").configuration
+    manual.variants = ["auto"]
+    manual.mappings = {"auto": 6}
+    configured = decode_model_features(
+        stove.Model, stove.SensorSetTypeId, operating_mode=lambda: mode
+    )
+    operation = configured.features.fans[0].operation
+    assert operation.read_state().speed_count == 0
+
+    # 2. Supply a real operating-mode fact without attaching a transport.
+    mode = "manual"
+    state = operation.read_state()
+
+    # 3. Static controls can be described, but observations and writes remain unavailable.
+    assert configured.features.fans[0].operation is operation
+    assert state.speed_count == 5
+    assert state.presets == ("auto",)
+    assert state.speed is None
+    assert state.is_on is None
+    assert not operation.reading_available
+    assert not operation.write_available
+    mode = "auto"
+    assert operation.read_state().speed_count == 0
+
+
+def test_incomplete_water_target_does_not_create_an_unimplemented_control(
+    stove, monkeypatch
+):
+    """A model without target limits does not justify an unavailable water control."""
+    # 1. Water-target identity exists, but its required numeric limits are absent.
+    binding = replace(
+        feature_bindings.supported_water_heaters[0],
+        sensor_set_name="rit_usc_standby",
+        sensor_set_config_name="Start&Stop",
+        installation_rule=None,
+        stove_model_generation=None,
+    )
+    monkeypatch.setattr(feature_bindings, "supported_water_heaters", [binding])
+    stove.find_control("Start&Stop", "rit_usc_standby").configuration.min = None
+
+    # 2. Resolve without any independently implemented water readings.
+    features = decode_model_features(stove.Model, stove.SensorSetTypeId).features
+
+    # 3. Keep the missing-information explanation, not a fictional water entity.
+    assert not features.water_heaters
+    assert "heating_water_setpoint" in features.deferred
+
+
+def test_fixed_fan_priority_respects_support_and_keeps_mode_alias_instances(
+    stove, monkeypatch
+):
+    """An unsupported fixed alternative must not hide valid mode-dependent controls."""
+    # 1. Two mode aliases and one conditional fixed alternative describe one fan slot.
+    binding = feature_bindings.supported_fans[0]
+    first = replace(binding, binding_id="first")
+    second = replace(binding, binding_id="second")
+    fixed_binding = replace(
+        binding,
+        binding_id="fixed",
+        sensor_set_config_name="Manuale",
+        mode_to_configuration_name_mapping_m1=None,
+        mode_to_configuration_name_mapping_m2=None,
+        installation_rule=CloudInstallationRule(
+            InstallationSupport("Synthetic", frozenset({1})),
+            StoveGeneration.M2_PLUS,
+            "conf_imp",
+        ),
+    )
+    monkeypatch.setattr(
+        feature_bindings, "supported_fans", [first, second, fixed_binding]
+    )
+    stove.State.conf_imp = 255
+    initial = get_cloud_features(stove, lambda: UTC).fans
+    assert [item.presentation_key for item in initial] == ["first", "second"]
+
+    # 2. Confirm the fixed alternative, then return to the mode-only installation.
+    stove.State.conf_imp = 1
+    fixed = get_cloud_features(stove, lambda: UTC).fans
+    assert [item.presentation_key for item in fixed] == ["fixed"]
+    assert fixed[0].operation.read_state().speed_count == 5
+    stove.State.conf_imp = 255
+    restored = get_cloud_features(stove, lambda: UTC).fans
+
+    # 3. Fixed priority is conditional; neither alias is lost or replaced on recovery.
+    assert len(restored) == 2
+    assert restored[0].operation is initial[0].operation
+    assert restored[1].operation is initial[1].operation
+
+
+@pytest.mark.parametrize("mapping", [None, {}, {"reset": "invalid"}, {"reset": True}])
+def test_incomplete_action_mapping_is_deferred_on_both_paths(stove, mapping):
+    """A missing or invalid reset value must not crash discovery or invent a command."""
+    # 1. A numeric reset is advertised without a usable command value.
+    binding, command = stove.match_supported(feature_bindings.supported_actions)[0]
+    command.configuration.type = "int"
+    command.configuration.variants = ["reset"]
+    command.configuration.mappings = mapping
+    saved = decode_model_features(deepcopy(stove.Model), stove.SensorSetTypeId).features
+
+    # 2. Resolve with and without a Cloud implementation.
+    cloud_features = get_cloud_features(stove, lambda: UTC)
+    live_actions = cloud_features.actions
+    saved_actions = saved.actions
+
+    # 3. Neither origin exposes a reset that has no safe model-declared value.
+    assert all(item.presentation_key != binding.binding_id for item in live_actions)
+    assert all(item.presentation_key != binding.binding_id for item in saved_actions)
+    assert binding.feature.key in cloud_features.deferred
+    assert binding.feature.key in saved.deferred
+
+
+async def test_bound_settings_reject_lost_metadata_without_a_wire_command(
+    stove, controller
+):
+    """Already-created settings must not write after their required metadata becomes invalid."""
+    # 1. Hold the same numeric and choice operations already handed to entities.
+    features = get_cloud_features(stove, lambda: UTC)
+    number = features.numbers[0].operation
+    choice = features.choices[0].operation
+    number_control = stove.match_supported(feature_bindings.supported_numeric_settings)[
+        0
+    ][1].configuration
+    choice_control = stove.match_supported(feature_bindings.supported_power_levels)[0][
+        1
+    ].configuration
+
+    # 2. Required limits disappear while these operation instances are still in use.
+    number_control.min = None
+    choice_control.max = None
+    assert not number.writable
+    assert not choice.writable
+    with pytest.raises(FeatureUnavailable):
+        await number.set_value(20)
+    with pytest.raises(FeatureUnavailable):
+        await choice.set_value("1")
+
+    # 3. Missing metadata rejects the command explicitly, not through an invented default.
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+
+
+def test_configured_entries_are_the_entries_bound_and_owned_by_the_stove(
+    stove, controller
+):
+    """Keep one control entry from model interpretation through ordinary stove access."""
+    # 1. Prepare Cloud operations before any HA platform is created.
+    calls_before_setup = list(controller.mock_calls)
+    configured = get_cloud_features(stove, lambda: UTC)
+    shared = MaestroStove(
+        lambda: stove.identity, lambda: stove.is_connected, features=configured
+    )
+    number = configured.numbers[0]
+
+    # 2. Read the stove repeatedly and reconcile an unchanged cached model.
+    first_read = shared.features
+    second_read = shared.features
+    repeated_setup = get_cloud_features(stove, lambda: UTC)
+
+    # 3. No numbered join, extra wrapper or fetch stands between the operation and HA.
+    assert first_read is second_read
+    assert repeated_setup is configured
+    assert stove._model_features.numbers[0].feature is number
+    assert shared.features.numbers[0] is number
+    assert controller.mock_calls == calls_before_setup
+
+
+def test_model_loading_replaces_initial_empty_configuration(stove):
+    """A stove created before its model arrives must gain controls on the next setup update."""
+    # 1. Account discovery knows the stove before the initial model request completes.
+    model = stove.Model
+    stove._model = None
+    empty = get_cloud_features(stove, lambda: UTC)
+    assert not empty.numbers
+    assert get_cloud_features(stove, lambda: UTC) is empty
+
+    # 2. The normal model request completes; no saved fallback or platform parsing is needed.
+    stove._model = model
+    configured = get_cloud_features(stove, lambda: UTC)
+
+    # 3. The next runtime update supplies actual controls, with no invented old values.
+    assert configured.numbers
+    assert configured is not empty

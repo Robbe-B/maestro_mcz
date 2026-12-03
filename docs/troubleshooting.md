@@ -45,7 +45,13 @@ Your account, devices, and entities are kept; you do not need to remove and re-a
 
 ## Entities are unavailable or values stop updating
 
-Check **Cloud connection status** and **Device connection status**, then compare with the official app.
+Check **Integration to cloud connection** and **Stove to cloud connection**, then compare with the official app.
+
+After experimental Bluetooth setup, **Integration to stove BLE connection** stays
+**Disconnected**: setup remembers the link but does not keep a connection open.
+It does not replace either cloud indicator or provide automatic failover.
+For discovery and pairing, use the [Labs setting](configuration.md#bluetooth-discovery-and-pairing-labs).
+Turning it off keeps saved Bluetooth details and the connection indicator.
 
 | Observation | Interpretation and next step |
 |---|---|
@@ -68,6 +74,12 @@ and whether the feature applies to your model and operating mode.
 [Date & time](entities/date-time/README.md) is intentionally disabled by default.
 The [entity index](entities.md) links to a support table and model or equipment
 conditions for each feature. BLE is not implemented.
+
+Controls need valid adjustment limits or choices from the stove. If these are
+missing, the integration leaves the affected control out instead of guessing.
+An older stove's climate presets also need a recognized firmware version;
+power and a valid room target can still be available without presets.
+Check the integration logs and include reviewed diagnostics when reporting this.
 
 The integration does not expose every app feature. In particular, the
 [Timer switch](entities/timer/README.md) does not provide schedule editing.

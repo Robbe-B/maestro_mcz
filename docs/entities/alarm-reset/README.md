@@ -35,5 +35,5 @@ as a reference and follow [alarm troubleshooting](../../troubleshooting.md#stove
 
 ✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-Available when your model provides a remote-reset setting. Some alarms require physical
+Available when your model provides a usable remote-reset setting. Some alarms require physical
 intervention and a reset on the stove's panel; the integration cannot bypass this.

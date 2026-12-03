@@ -33,5 +33,5 @@ the stove uses it to resume heating.
 
 ✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-Available when your model provides this setting. The choices or limits shown in Home
-Assistant come from your stove.
+Available when your model provides this setting and valid adjustment limits.
+The displayed limits come from your stove.

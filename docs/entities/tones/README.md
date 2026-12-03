@@ -26,5 +26,5 @@ silence fans or bypass safety alarms.
 
 ✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-Available when your model provides this setting. The choices or limits shown in Home
-Assistant come from your stove.
+Available when your model provides this setting and usable choices.
+The displayed choices come from your stove.

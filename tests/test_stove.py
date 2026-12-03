@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock, call, patch
 import pytest
 from homeassistant.exceptions import HomeAssistantError
 
-from custom_components.maestro_mcz.const import DOMAIN
+from custom_components.maestro_mcz.const import DOMAIN, M1_BOARD_TYPES
 from custom_components.maestro_mcz.coordinator import MczAccountCoordinator
 from custom_components.maestro_mcz.device import get_device_info
 from custom_components.maestro_mcz.entity_description import StoveEntityDescription
@@ -33,8 +33,13 @@ from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroConnectionException,
     MaestroController,
 )
-from custom_components.maestro_mcz.maestro.cloud.fan import (
+from custom_components.maestro_mcz.maestro.cloud.model_features import (
     get_supported_fan_configurations,
+)
+from custom_components.maestro_mcz.maestro.cloud.model_matching import (
+    BleModelEligibility,
+    get_ble_model_eligibility,
+    get_model_generation,
 )
 from custom_components.maestro_mcz.maestro.cloud.model_value_reader import (
     get_response_value,
@@ -49,6 +54,50 @@ from custom_components.maestro_mcz.maestro.cloud.responses.model import (
 )
 from custom_components.maestro_mcz.maestro.cloud.responses.status import Status
 from custom_components.maestro_mcz.maestro.features.definitions import FEATURES
+
+
+@pytest.mark.parametrize(
+    "kind,expected",
+    [
+        ("m2", BleModelEligibility.CONFIRMED),
+        ("m1", BleModelEligibility.M1_UNSUPPORTED),
+        ("unknown", BleModelEligibility.M2_UNCONFIRMED),
+        ("wrong_model", BleModelEligibility.INVALID_METADATA),
+        ("wrong_sensor_set", BleModelEligibility.INVALID_METADATA),
+        ("missing_model", BleModelEligibility.INVALID_METADATA),
+        ("missing_controls", BleModelEligibility.INVALID_METADATA),
+        ("incomplete_group", BleModelEligibility.INVALID_METADATA),
+    ],
+)
+def test_ble_model_eligibility_requires_positive_cloud_evidence(
+    model_payload, kind, expected
+):
+    """Bluetooth setup and saved-link diagnostics must agree on confirmed M2 evidence without changing Cloud's permissive legacy default."""
+    # 1. Vary only the evidence used to identify this otherwise matching Cloud model.
+    sensor_set_id = model_payload["SensorSetTypeId"]
+    if kind == "m1":
+        sensor_set_id = next(iter(M1_BOARD_TYPES))
+        model_payload["SensorSetTypeId"] = sensor_set_id
+    elif kind == "unknown":
+        model_payload["ModelConfigurations"] = []
+    elif kind == "wrong_model":
+        model_payload["ModelId"] = "different-model"
+    elif kind == "wrong_sensor_set":
+        model_payload["SensorSetTypeId"] = "different-sensor-set"
+    model = None if kind == "missing_model" else Model(model_payload)
+    if kind == "missing_controls":
+        model.model_configurations = None
+    elif kind == "incomplete_group":
+        model.model_configurations[0].configurations = None
+    # 2. Evaluate the shared, cached policy without any Cloud request or BLE activity.
+    eligibility = get_ble_model_eligibility(model, "model-1", sensor_set_id)
+    # 3. Unknown models stay ineligible for Bluetooth even though legacy Cloud discovery defaults to M2+.
+    assert eligibility is expected
+    if kind in {"unknown", "missing_model"}:
+        assert (
+            get_model_generation(model, sensor_set_id)
+            is binding_types.StoveGeneration.M2_PLUS
+        )
 
 
 async def test_cloud_provider_uses_only_live_device_operations(controller):

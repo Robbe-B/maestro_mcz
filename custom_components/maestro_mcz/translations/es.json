@@ -1,6 +1,98 @@
 {
+  "selector": {
+    "ble_connection_preference": {
+      "options": {
+        "cloud_with_ble_failover": "Nube con failover a BLE",
+        "ble_with_cloud_failover": "BLE con failover a la nube",
+        "ble_only": "Solo BLE (nube solo para la configuración inicial)"
+      }
+    }
+  },
+  "preview_features": {
+    "bluetooth_pairing": {
+      "name": "Descubrimiento y vinculación Bluetooth",
+      "description": "Descubre estufas M2 cercanas y comprueba su identidad antes de guardar sus datos Bluetooth. Las lecturas y los controles siguen usando la nube; el control Bluetooth y el cambio automático de conexión no están disponibles. Desactivar esta función detiene la configuración, pero conserva los datos guardados."
+    }
+  },
   "config": {
+    "flow_title": "{name}",
+    "progress": {
+      "ble_identify": "Comprobando {name}. Puede tardar un momento. La conexión Bluetooth se cerrará al terminar."
+    },
     "step": {
+      "bluetooth_existing_confirm": {
+        "title": "Configurar Bluetooth",
+        "description": "Configura Bluetooth para **{name}** con tu cuenta Maestro guardada **{account}**. No necesitas iniciar sesión de nuevo.\n\nEsta configuración experimental recuerda la conexión Bluetooth para más adelante. Las lecturas y los controles siguen usando la nube; el cambio automático aún no está disponible. Solo para estufas M2.",
+        "submit": "Continuar"
+      },
+      "bluetooth_confirm": {
+        "title": "Configurar Bluetooth",
+        "description": "Se ha encontrado **{name}**. Ahora usa la cuenta Maestro de la aplicación MCZ.\n\nEsta configuración experimental recuerda la conexión Bluetooth para más adelante. Las lecturas y los controles siguen usando la nube; el cambio automático aún no está disponible. Solo para estufas M2.",
+        "submit": "Continuar"
+      },
+      "ble_account": {
+        "title": "Elige tu cuenta",
+        "menu_options": {
+          "ble_existing_account": "Usar una cuenta guardada",
+          "ble_cloud": "Iniciar sesión con otra cuenta"
+        }
+      },
+      "ble_existing_account": {
+        "title": "Elige tu cuenta",
+        "data": {
+          "account": "Cuenta Maestro"
+        },
+        "data_description": {
+          "account": "Se usarán tus datos de acceso guardados."
+        },
+        "description": "¿Qué cuenta Maestro guardada contiene esta estufa?",
+        "submit": "Continuar"
+      },
+      "ble_cloud": {
+        "title": "Iniciar sesión en Maestro",
+        "description": "Usa la cuenta con la que accedes a la aplicación MCZ. La estufa ya debe estar añadida allí y conectada al Wi-Fi.\n\nNo se añadirá nada a Home Assistant hasta que elijas **Guardar** al final.",
+        "data": {
+          "username": "Nombre de usuario",
+          "password": "Contraseña"
+        },
+        "data_description": {
+          "username": "Tu nombre de usuario de la aplicación MCZ.",
+          "password": "Tu contraseña de MCZ, no la de Home Assistant."
+        },
+        "submit": "Iniciar sesión"
+      },
+      "ble_stove": {
+        "title": "Elige tu estufa",
+        "description": "¿Qué estufa de **{account}** quieres configurar?",
+        "data": {
+          "stove": "Estufa"
+        },
+        "data_description": {
+          "stove": "Usa el nombre de la estufa que aparece en la aplicación MCZ."
+        },
+        "submit": "Continuar"
+      },
+      "ble_pairing_prepare": {
+        "title": "Prepara {name}",
+        "description": "En la pantalla de la estufa, mantén pulsados **+ y - a la vez durante 5 segundos**, hasta que parpadee el indicador Bluetooth.\n\nDespués elige **Comprobar estufa**. Si los botones no funcionan, reiniciar la estufa también activa el modo de emparejamiento.\n\nLas actualizaciones de la nube pueden detenerse brevemente durante la comprobación. El Bluetooth se desconecta al terminar.",
+        "submit": "Comprobar estufa"
+      },
+      "ble_connection_preference": {
+        "title": "Preferencia de conexión para {name}",
+        "description": "**Solo una preferencia:** esta versión sigue usando la nube. El control BLE y el failover automático no están implementados.\n\nUna conexión BLE activa suprime el tráfico normal de la nube: la aplicación oficial MCZ no puede mostrar el estado actual ni controlar la estufa a distancia.\n\nPriorizar la nube ofrece más funciones y permite usar la aplicación, salvo durante el failover a BLE. Priorizar BLE está pensado para un control local ágil cuando esté implementado. El historial y las estadísticas de la nube pueden no estar disponibles sin actualizaciones de la nube.",
+        "data": {
+          "connection_preference": "Preferencia de conexión"
+        },
+        "data_description": {
+          "connection_preference": "Elige una opción. Solo se guardará al confirmar en la siguiente pantalla."
+        },
+        "submit": "Continuar"
+      },
+      "ble_review": {
+        "title": "¿Guardar los datos Bluetooth?",
+        "description": "Las comprobaciones de **{name}** en **{account}** se han completado correctamente.\n\nDirección Bluetooth: **{address}**. La conexión Bluetooth ya está cerrada.\n\nElige **Guardar** para recordar estos datos y tu preferencia de conexión o cierra esta ventana para no cambiar nada.\n\nLas lecturas y los controles siguen usando la nube. El control BLE y el failover automático no están implementados.",
+        "submit": "Guardar"
+      },
       "user": {
         "data": {
           "username": "Nombre de usuario",
@@ -23,11 +115,29 @@
       }
     },
     "error": {
+      "ble_account_exists": "Esta cuenta ya está guardada. Cierra la ventana, reinicia la configuración Bluetooth y elige Usar una cuenta guardada.",
+      "ble_no_stoves": "No se encontraron estufas en esta cuenta. Añade tu estufa en la aplicación MCZ e inténtalo de nuevo.",
+      "ble_invalid_metadata": "No se pudieron comprobar los datos de la estufa con MCZ. Inténtalo de nuevo. Si el problema continúa, comprueba que la estufa aparezca correctamente en la aplicación MCZ.",
+      "ble_m1_unsupported": "Esta es una estufa M1, que solo usa la nube. La configuración Bluetooth solo está disponible para estufas M2.",
+      "ble_m2_unconfirmed": "No se pudo confirmar que esta estufa admita Bluetooth. No se ha abierto ninguna conexión. Comprueba la estufa elegida en la aplicación MCZ antes de volver a intentarlo.",
+      "ble_not_available": "Home Assistant no puede acceder a la estufa por Bluetooth. Comprueba que tu adaptador o proxy Bluetooth funcione y esté dentro del alcance, e inténtalo de nuevo.",
+      "ble_pairing_failed": "No se pudo comprobar la estufa. Asegúrate de que parpadee su indicador Bluetooth y de que el adaptador o proxy esté dentro del alcance, e inténtalo de nuevo.",
+      "ble_stove_mismatch": "Este dispositivo Bluetooth no es la estufa elegida. Cierra la configuración y comprueba tu elección antes de empezar de nuevo.",
+      "ble_in_progress": "Otra configuración ya está comprobando esta estufa. Termínala o ciérrala primero.",
       "cannot_connect": "No se ha podido conectar",
       "invalid_auth": "Autenticación no válida",
-      "unknown": "Error inesperado"
+      "unknown": "Error inesperado",
+      "ble_invalid_auth": "No se pudo iniciar sesión en Maestro. Comprueba tus datos de acceso de MCZ. Para una cuenta guardada, actualízalos en Home Assistant y reinicia esta configuración.",
+      "ble_cannot_connect": "No se pudo acceder a Maestro. Comprueba tu conexión a internet e inténtalo de nuevo. Si tampoco funciona la aplicación MCZ, espera a que se restablezca el servicio."
     },
     "abort": {
+      "ble_match_changed": "Los datos de la estufa o de la cuenta han cambiado. Reinicia la configuración Bluetooth. No se ha guardado nada.",
+      "ble_stove_configured": "Una estufa de esta cuenta ya está en Home Assistant. Empieza de nuevo con su cuenta Maestro guardada. No se ha añadido ningún duplicado.",
+      "ble_disabled": "El descubrimiento Bluetooth experimental está desactivado.",
+      "ble_not_connectable": "Home Assistant no puede conectarse a este dispositivo Bluetooth. Comprueba tu adaptador o proxy y repite la búsqueda.",
+      "ble_already_associated": "Los datos Bluetooth de esta estufa ya están guardados. No necesitas configurar nada más.",
+      "ble_account_changed": "La cuenta ha cambiado o se ha eliminado. Reinicia la configuración Bluetooth. No se ha guardado nada.",
+      "ble_associated": "Datos Bluetooth y preferencia de conexión guardados para {name} en {account} ({address}). Las lecturas y los controles siguen usando la nube; el control BLE y el failover automático no están implementados.",
       "already_configured": "La cuenta ya está configurada",
       "reauth_successful": "La nueva autenticación se ha completado correctamente",
       "unique_id_mismatch": "Inicia sesión con la cuenta Maestro que ya está configurada para esta entrada.",
@@ -107,10 +217,13 @@
         "name": "Nivel bajo de pellets"
       },
       "cloud_connection": {
-        "name": "Estado de conexión con la nube"
+        "name": "Conexión de la integración con la nube"
       },
       "device_connection": {
-        "name": "Estado de conexión del dispositivo"
+        "name": "Conexión de la estufa con la nube"
+      },
+      "ble_connection": {
+        "name": "Conexión BLE de la integración con la estufa"
       }
     },
     "button": {

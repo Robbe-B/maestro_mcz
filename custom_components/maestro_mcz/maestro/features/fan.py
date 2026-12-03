@@ -7,6 +7,31 @@ from .types import FeatureDefinition
 
 
 @dataclass(frozen=True)
+class FanCapabilities:
+    """Static speed and preset declarations for one operating mode."""
+
+    supports_speed: bool
+    speed_count: int
+    presets: tuple[str, ...] | None
+
+
+type FanModes = tuple[tuple[str | None, FanCapabilities], ...]
+
+
+def select_fan_capabilities(
+    modes: FanModes,
+    mode: str | None,
+) -> FanCapabilities:
+    """Prefer a mode-independent declaration, otherwise require the observed mode."""
+    capabilities = dict(modes)
+    return (
+        capabilities.get(None)
+        or capabilities.get(mode)
+        or FanCapabilities(False, 0, None)
+    )
+
+
+@dataclass(frozen=True)
 class FanState:
     """Describe the active fan range and its last interpretable reading."""
 

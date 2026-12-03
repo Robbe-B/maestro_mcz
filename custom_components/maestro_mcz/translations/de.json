@@ -1,6 +1,98 @@
 {
+  "selector": {
+    "ble_connection_preference": {
+      "options": {
+        "cloud_with_ble_failover": "Cloud mit BLE-Failover",
+        "ble_with_cloud_failover": "BLE mit Cloud-Failover",
+        "ble_only": "Nur BLE (Cloud nur für die Ersteinrichtung)"
+      }
+    }
+  },
+  "preview_features": {
+    "bluetooth_pairing": {
+      "name": "Bluetooth-Erkennung und Kopplung",
+      "description": "Erkenne M2-Öfen in der Nähe und prüfe ihre Identität, bevor Bluetooth-Daten gespeichert werden. Messwerte und Steuerung laufen weiterhin über die Cloud; Bluetooth-Steuerung und automatische Umschaltung sind nicht verfügbar. Ausschalten beendet die Einrichtung, behält aber gespeicherte Daten."
+    }
+  },
   "config": {
+    "flow_title": "{name}",
+    "progress": {
+      "ble_identify": "{name} wird geprüft. Dies kann einen Moment dauern. Die Bluetooth-Verbindung wird nach der Prüfung getrennt."
+    },
     "step": {
+      "bluetooth_existing_confirm": {
+        "title": "Bluetooth einrichten",
+        "description": "Richte Bluetooth für **{name}** mit deinem gespeicherten Maestro-Konto **{account}** ein. Du musst dich nicht erneut anmelden.\n\nDiese experimentelle Einrichtung merkt sich die Bluetooth-Verbindung für später. Messwerte und Steuerung nutzen weiterhin die Cloud; ein automatischer Wechsel ist noch nicht verfügbar. Nur für M2-Öfen.",
+        "submit": "Weiter"
+      },
+      "bluetooth_confirm": {
+        "title": "Bluetooth einrichten",
+        "description": "**{name}** wurde gefunden. Verwende als Nächstes das Maestro-Konto aus der MCZ-App.\n\nDiese experimentelle Einrichtung merkt sich die Bluetooth-Verbindung für später. Messwerte und Steuerung nutzen weiterhin die Cloud; ein automatischer Wechsel ist noch nicht verfügbar. Nur für M2-Öfen.",
+        "submit": "Weiter"
+      },
+      "ble_account": {
+        "title": "Konto auswählen",
+        "menu_options": {
+          "ble_existing_account": "Gespeichertes Konto verwenden",
+          "ble_cloud": "Mit anderem Konto anmelden"
+        }
+      },
+      "ble_existing_account": {
+        "title": "Konto auswählen",
+        "data": {
+          "account": "Maestro-Konto"
+        },
+        "data_description": {
+          "account": "Deine gespeicherten Anmeldedaten werden verwendet."
+        },
+        "description": "Zu welchem gespeicherten Maestro-Konto gehört dieser Ofen?",
+        "submit": "Weiter"
+      },
+      "ble_cloud": {
+        "title": "Bei Maestro anmelden",
+        "description": "Verwende das Konto aus der MCZ-App. Dein Ofen muss dort bereits hinzugefügt und mit WLAN verbunden sein.\n\nErst wenn du am Ende **Speichern** wählst, wird etwas zu Home Assistant hinzugefügt.",
+        "data": {
+          "username": "Benutzername",
+          "password": "Passwort"
+        },
+        "data_description": {
+          "username": "Dein Benutzername für die MCZ-App.",
+          "password": "Dein Passwort für die MCZ-App, nicht für Home Assistant."
+        },
+        "submit": "Anmelden"
+      },
+      "ble_stove": {
+        "title": "Ofen auswählen",
+        "description": "Welchen Ofen aus **{account}** möchtest du einrichten?",
+        "data": {
+          "stove": "Ofen"
+        },
+        "data_description": {
+          "stove": "Verwende den Ofennamen aus der MCZ-App."
+        },
+        "submit": "Weiter"
+      },
+      "ble_pairing_prepare": {
+        "title": "{name} vorbereiten",
+        "description": "Halte am Ofendisplay **+ und - gleichzeitig 5 Sekunden gedrückt**, bis die Bluetooth-Anzeige blinkt.\n\nWähle dann **Ofen prüfen**. Falls die Tasten nicht funktionieren, aktiviert auch ein Neustart des Ofens den Kopplungsmodus.\n\nCloud-Aktualisierungen können während der Prüfung kurz pausieren. Danach wird Bluetooth getrennt.",
+        "submit": "Ofen prüfen"
+      },
+      "ble_connection_preference": {
+        "title": "Verbindungspräferenz für {name}",
+        "description": "**Nur eine Präferenz:** Diese Version nutzt weiterhin die Cloud. BLE-Steuerung und automatisches Failover sind nicht implementiert.\n\nEine aktive BLE-Verbindung unterdrückt den normalen Cloud-Datenverkehr: Die offizielle MCZ-App kann dann weder den aktuellen Status anzeigen noch den Ofen fernsteuern.\n\nCloud als erste Wahl bietet die meisten Funktionen und hält die App nutzbar, außer während eines BLE-Failovers. BLE als erste Wahl ist für schnelle lokale Steuerung vorgesehen, sobald diese verfügbar ist. Cloud-Verlauf und Statistiken sind ohne Cloud-Updates möglicherweise nicht verfügbar.",
+        "data": {
+          "connection_preference": "Verbindungspräferenz"
+        },
+        "data_description": {
+          "connection_preference": "Wähle eine Option. Sie wird erst nach der Bestätigung auf dem nächsten Bildschirm gespeichert."
+        },
+        "submit": "Weiter"
+      },
+      "ble_review": {
+        "title": "Bluetooth-Daten speichern?",
+        "description": "Die Prüfungen für **{name}** in **{account}** waren erfolgreich.\n\nBluetooth-Adresse: **{address}**. Die Bluetooth-Verbindung ist jetzt getrennt.\n\nWähle **Speichern**, um diese Daten und deine Verbindungspräferenz zu behalten, oder schließe das Fenster, um nichts zu ändern.\n\nMesswerte und Steuerung nutzen weiterhin die Cloud. BLE-Steuerung und automatisches Failover sind nicht implementiert.",
+        "submit": "Speichern"
+      },
       "user": {
         "data": {
           "username": "Benutzername",
@@ -23,11 +115,29 @@
       }
     },
     "error": {
+      "ble_account_exists": "Dieses Konto ist bereits gespeichert. Schließe das Fenster, starte die Bluetooth-Einrichtung neu und wähle Gespeichertes Konto verwenden.",
+      "ble_no_stoves": "In diesem Konto wurden keine Öfen gefunden. Füge deinen Ofen in der MCZ-App hinzu und versuche es erneut.",
+      "ble_invalid_metadata": "Die Ofendaten von MCZ konnten nicht geprüft werden. Versuche es erneut. Falls der Fehler bleibt, prüfe, ob der Ofen korrekt in der MCZ-App angezeigt wird.",
+      "ble_m1_unsupported": "Dies ist ein M1-Ofen, der nur die Cloud unterstützt. Bluetooth kann nur für M2-Öfen eingerichtet werden.",
+      "ble_m2_unconfirmed": "Die Bluetooth-Unterstützung dieses Ofens konnte nicht bestätigt werden. Es wurde keine Verbindung hergestellt. Prüfe den ausgewählten Ofen in der MCZ-App und versuche es erneut.",
+      "ble_not_available": "Home Assistant erreicht den Ofen nicht über Bluetooth. Prüfe, ob dein Bluetooth-Adapter oder Proxy funktioniert und in Reichweite ist, und versuche es erneut.",
+      "ble_pairing_failed": "Der Ofen konnte nicht geprüft werden. Stelle sicher, dass seine Bluetooth-Anzeige blinkt und dein Adapter oder Proxy in Reichweite ist, und versuche es erneut.",
+      "ble_stove_mismatch": "Dieses Bluetooth-Gerät ist nicht der ausgewählte Ofen. Schließe die Einrichtung und prüfe deine Ofenauswahl, bevor du neu beginnst.",
+      "ble_in_progress": "Eine andere Einrichtung prüft diesen Ofen bereits. Schließe sie zuerst ab oder beende sie.",
       "cannot_connect": "Verbindung fehlgeschlagen",
       "invalid_auth": "Ungültige Authentifizierung",
-      "unknown": "Unerwarteter Fehler"
+      "unknown": "Unerwarteter Fehler",
+      "ble_invalid_auth": "Anmeldung bei Maestro fehlgeschlagen. Prüfe deine Anmeldedaten für die MCZ-App. Bei einem gespeicherten Konto: Aktualisiere die Anmeldung in Home Assistant und starte die Einrichtung neu.",
+      "ble_cannot_connect": "Maestro ist nicht erreichbar. Prüfe deine Internetverbindung und versuche es erneut. Wenn auch die MCZ-App nicht funktioniert, warte, bis der Dienst wieder verfügbar ist."
     },
     "abort": {
+      "ble_match_changed": "Die Ofen- oder Kontodaten haben sich geändert. Starte die Bluetooth-Einrichtung neu. Es wurde nichts gespeichert.",
+      "ble_stove_configured": "Ein Ofen dieses Kontos ist bereits in Home Assistant. Starte neu und wähle sein gespeichertes Maestro-Konto. Es wurde kein Duplikat hinzugefügt.",
+      "ble_disabled": "Experimentelle Bluetooth-Erkennung ist deaktiviert.",
+      "ble_not_connectable": "Home Assistant kann keine Verbindung zu diesem Bluetooth-Gerät herstellen. Prüfe deinen Adapter oder Proxy und starte die Erkennung erneut.",
+      "ble_already_associated": "Die Bluetooth-Daten für diesen Ofen sind bereits gespeichert. Es ist keine weitere Einrichtung nötig.",
+      "ble_account_changed": "Das Konto wurde geändert oder entfernt. Starte die Bluetooth-Einrichtung neu. Es wurde nichts gespeichert.",
+      "ble_associated": "Bluetooth-Daten und Verbindungspräferenz für {name} in {account} ({address}) gespeichert. Messwerte und Steuerung nutzen weiterhin die Cloud; BLE-Steuerung und automatisches Failover sind nicht implementiert.",
       "already_configured": "Das Konto ist bereits konfiguriert",
       "reauth_successful": "Erneute Authentifizierung erfolgreich",
       "unique_id_mismatch": "Melde dich mit dem Maestro-Konto an, das bereits für diesen Eintrag konfiguriert ist.",
@@ -107,10 +217,13 @@
         "name": "Pelletfüllstand niedrig"
       },
       "cloud_connection": {
-        "name": "Cloud-Verbindungsstatus"
+        "name": "Verbindung der Integration zur Cloud"
       },
       "device_connection": {
-        "name": "Geräteverbindungsstatus"
+        "name": "Verbindung des Ofens zur Cloud"
+      },
+      "ble_connection": {
+        "name": "BLE-Verbindung der Integration zum Ofen"
       }
     },
     "button": {

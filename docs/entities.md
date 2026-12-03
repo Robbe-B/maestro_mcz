@@ -32,6 +32,8 @@ All current features need the Maestro cloud.
 
 Model-specific choices, limits and required equipment are explained on each
 page. An app feature does not guarantee a corresponding Home Assistant entity.
+Controls with missing adjustment limits or choices are left out rather than
+given guessed settings. See [missing-control help](troubleshooting.md#devices-or-entities-are-missing).
 
 > [!NOTE]
 > Images show the real Home Assistant dark-theme interface with **sample data**,
@@ -149,12 +151,16 @@ estimate, not a live meter or electricity measurement.
 
 | Entity | Purpose |
 |---|---|
-| [Cloud connection status](entities/cloud-connection-status/README.md) | Integration-to-cloud connection |
-| [Device connection status](entities/device-connection-status/README.md) | Stove-to-cloud connection |
+| [Integration to cloud connection](entities/cloud-connection-status/README.md) | Latest integration-to-Maestro-cloud update for this stove |
+| [Stove to cloud connection](entities/device-connection-status/README.md) | Stove-to-cloud connection reported by Maestro |
+| [Integration to stove BLE connection](entities/bluetooth-connection/README.md) | Direct Bluetooth link after confirmed M2 setup; currently disconnected |
 | [Alarm](entities/alarm/README.md) | Current error indication |
 | [Last alarm code](entities/last-alarm-code/README.md) | Last reported alarm code |
 | [Pellet level low](entities/pellet-level-low/README.md) | Hopper-probe warning |
 | [Alarm reset](entities/alarm-reset/README.md) | Remote reset request, where permitted |
+
+Bluetooth pairing is an opt-in [Labs feature](configuration.md#bluetooth-discovery-and-pairing-labs);
+it does not enable BLE readings or controls.
 
 ## Stove clock
 
