@@ -327,15 +327,20 @@ async def test_reauth_skips_saved_diagnostic_accounts(hass, source, extra_data):
 
 @pytest.mark.parametrize("polling_interval", [None, 60])
 async def test_polling_options_not_offered(hass, entry, polling_interval):
-    """Hide refresh settings for new and existing accounts so polling stays consistent."""
+    """Offer connection settings without reviving the removed account polling control."""
     # 1. Keep a new account's defaults or an interval saved by an older installation.
     if polling_interval is not None:
         hass.config_entries.async_update_entry(
             entry, options={"polling_interval": polling_interval}
         )
 
-    # 2. Ask whether Home Assistant should offer an integration options form.
+    before_options = dict(entry.options)
+    # 2. Native options are supported, but this account has no paired stove.
     supports_options = MCZConfigFlow.async_supports_options_flow(entry)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
 
-    # 3. Neither account should offer the removed polling setting.
-    assert supports_options is False
+    # 3. Explain that pairing is needed, without offering or rewriting polling settings.
+    assert supports_options is True
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "ble_no_associations"
+    assert dict(entry.options) == before_options

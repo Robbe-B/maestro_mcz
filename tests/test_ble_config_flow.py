@@ -1,4 +1,4 @@
-"""Configure experimental Bluetooth associations without enabling live BLE features."""
+"""Configure verified Bluetooth associations without connecting before confirmation."""
 
 import asyncio
 from copy import deepcopy
@@ -126,9 +126,9 @@ async def prepare_pairing(hass, discovery, *, entry=None):
 
 
 async def identify_and_continue(
-    hass, prepare, *, preference=BleConnectionPreference.CLOUD_WITH_BLE_FAILOVER
+    hass, prepare, *, preference=BleConnectionPreference.CLOUD_ONLY
 ):
-    """Finish identification and choose Cloud-first, or stop at the choice when None."""
+    """Finish identification and choose Cloud only, or stop at the choice when None."""
     progress = await hass.config_entries.flow.async_configure(prepare["flow_id"], {})
     assert progress["type"] is FlowResultType.SHOW_PROGRESS
     await hass.async_block_till_done()
@@ -729,7 +729,7 @@ async def test_new_stove_requires_cloud_before_ble_and_final_confirmation(
                 "serial_number": SERIAL,
                 "model_id": "model-1",
                 "sensor_set_type_id": "sensors-1",
-                CONF_CONNECTION_PREFERENCE: "cloud_with_ble_failover",
+                CONF_CONNECTION_PREFERENCE: "cloud_only",
             },
         },
     }
@@ -739,7 +739,7 @@ async def test_new_stove_requires_cloud_before_ble_and_final_confirmation(
 async def test_existing_account_keeps_identity_credentials_options_and_other_associations(
     hass, entry, discovery, ble_flow
 ):
-    """Add an inert association to the existing account without duplicating entities or reloading Cloud."""
+    """Pairing must preserve other account edits made while its confirmation screen was open."""
     # 1. The account already has custom settings and another stove association.
     other = {"OTHER": {"address": "11:22:33:44:55:66"}}
     hass.config_entries.async_update_entry(
@@ -756,6 +756,20 @@ async def test_existing_account_keeps_identity_credentials_options_and_other_ass
         prepare = await prepare_pairing(hass, discovery, entry=entry)
         review = await identify_and_continue(hass, prepare)
         assert entry.data == before
+        concurrent_key = DiscoveryKey(
+            domain="bluetooth", key="11:22:33:44:55:66", version=1
+        )
+        current_data = deepcopy(dict(entry.data))
+        current_data[CONF_BLE_ASSOCIATIONS]["OTHER"][CONF_CONNECTION_PREFERENCE] = (
+            "ble_only"
+        )
+        current_data["stove_metadata"] = {"OTHER": {"name": "New stove name"}}
+        hass.config_entries.async_update_entry(
+            entry,
+            data=current_data,
+            options={"existing": 42, "concurrent": "keep"},
+            discovery_keys={"bluetooth": (concurrent_key,)},
+        )
         result = await hass.config_entries.flow.async_configure(review["flow_id"], {})
         await hass.async_block_till_done()
     # 3. Only this stove's association changed; there is still one account and no runtime takeover.
@@ -763,13 +777,18 @@ async def test_existing_account_keeps_identity_credentials_options_and_other_ass
     assert hass.config_entries.async_entries(DOMAIN) == [entry]
     assert entry.unique_id == "test-user"
     assert entry.title == "Family account"
-    assert entry.options == {"existing": 42}
+    assert entry.options == {"existing": 42, "concurrent": "keep"}
     assert entry.data["password"] == "test-password"
     assert entry.data["unrelated"] == "keep"
-    assert entry.data[CONF_BLE_ASSOCIATIONS]["OTHER"] == other["OTHER"]
+    assert entry.data[CONF_BLE_ASSOCIATIONS]["OTHER"] == {
+        **other["OTHER"],
+        CONF_CONNECTION_PREFERENCE: "ble_only",
+    }
+    assert entry.data["stove_metadata"] == current_data["stove_metadata"]
+    assert concurrent_key in entry.discovery_keys["bluetooth"]
     assert entry.data[CONF_BLE_ASSOCIATIONS][SERIAL]["serial_number"] == SERIAL
     assert entry.data[CONF_BLE_ASSOCIATIONS][SERIAL][CONF_CONNECTION_PREFERENCE] == (
-        "cloud_with_ble_failover"
+        "cloud_only"
     )
     reload.assert_not_awaited()
 
@@ -1230,12 +1249,12 @@ async def test_cloud_reauthentication_preserves_ble_association(hass, entry, ble
     ble_flow.identify.assert_not_awaited()
 
 
-@pytest.mark.parametrize("preference", [None, "ble_only"])
+@pytest.mark.parametrize("preference", [None, "cloud_only"])
 async def test_saved_association_does_not_start_ble_during_setup_reload_or_unload(
     hass, entry, controller, enabled_ble_preview, preference
 ):
-    """Legacy pairings and BLE-only preferences keep Cloud operation until BLE runtime exists."""
-    # 1. A saved pairing either predates preferences or requests future BLE-only operation.
+    """Legacy pairings and explicit Cloud-only choices must not start experimental BLE."""
+    # 1. A saved pairing either predates preferences or explicitly requests Cloud only.
     association = {
         "address": ADDRESS,
         "serial_number": SERIAL,
@@ -1285,7 +1304,7 @@ async def test_saved_association_does_not_start_ble_during_setup_reload_or_unloa
         )
         assert hass.states.get(diagnostic).state == "off"
         assert await hass.config_entries.async_unload(entry.entry_id)
-    # 3. Cloud remains the only runtime; no temporary hardware or Bluetooth adapter setup began.
+    # 3. Cloud remains active; no temporary hardware or Bluetooth adapter setup began.
     controller.get_stove_state_for_stove.assert_awaited()
     identify.assert_not_called()
     client.assert_not_called()
@@ -1295,6 +1314,7 @@ async def test_saved_association_does_not_start_ble_during_setup_reload_or_unloa
 @pytest.mark.parametrize(
     ("use_existing", "preference"),
     [
+        (False, "cloud_only"),
         (False, "cloud_with_ble_failover"),
         (True, "ble_with_cloud_failover"),
         (False, "ble_only"),
@@ -1315,11 +1335,12 @@ async def test_connection_preferences_save_only_with_final_confirmation(
     choice = await identify_and_continue(hass, prepared, preference=None)
     assert choice["step_id"] == "ble_connection_preference"
     schema = choice["data_schema"]
-    assert schema({})[CONF_CONNECTION_PREFERENCE] == "cloud_with_ble_failover"
+    assert schema({})[CONF_CONNECTION_PREFERENCE] == "cloud_only"
     selector = next(iter(schema.schema.values()))
     assert selector.config["mode"] == "list"
     assert not selector.config["multiple"]
     assert selector.config["options"] == [
+        "cloud_only",
         "cloud_with_ble_failover",
         "ble_with_cloud_failover",
         "ble_only",
@@ -1327,9 +1348,7 @@ async def test_connection_preferences_save_only_with_final_confirmation(
 
     # 2. Accept the default or choose another preference, but do not save yet.
     selected = (
-        {}
-        if preference == "cloud_with_ble_failover"
-        else {CONF_CONNECTION_PREFERENCE: preference}
+        {} if preference == "cloud_only" else {CONF_CONNECTION_PREFERENCE: preference}
     )
     review = await hass.config_entries.flow.async_configure(choice["flow_id"], selected)
     assert review["step_id"] == "ble_review"
@@ -1350,6 +1369,7 @@ async def test_connection_preferences_save_only_with_final_confirmation(
         assert entry.data["password"] == "test-password"
     else:
         assert saved["type"] is FlowResultType.CREATE_ENTRY
+        assert saved["description"] == "ble_associated"
         account = saved["result"]
         assert account.unique_id == "new-user"
         assert len(hass.config_entries.async_entries(DOMAIN)) == len(before) + 1

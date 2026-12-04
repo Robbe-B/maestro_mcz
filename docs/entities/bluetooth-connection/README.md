@@ -12,19 +12,28 @@ and saved the link for an M2 stove.
 
 *Home Assistant dark-theme example with sample data.*
 
-The current integration does not keep a Bluetooth connection open, so this
-indicator shows **Disconnected**. Saving Bluetooth details, seeing a nearby
-stove or completing the setup check does not mean it is connected.
+The screenshot shows an inactive connection. **Connected** means the integration
+owns a live Bluetooth link for the experimental read-only pilot.
+Saving Bluetooth details, seeing a nearby stove or completing the setup check
+does not mean it is connected.
 It stays available when the cloud fails so you can still see this distinction.
 Start pairing through [Bluetooth discovery and pairing in Labs](../../configuration.md#bluetooth-discovery-and-pairing-labs).
 Turning Labs off keeps this indicator and its saved setup details.
+It disconnects BLE; modes allowing Cloud can return after safe cleanup, while
+BLE only remains unavailable without Cloud fallback.
 
-| Generation | Connection indicator | Live BLE readings and controls |
+| Generation | Connection indicator | BLE pilot |
 |---|---|---|
 | M1 | ❌ | ❌ |
-| M2 | ✅ After confirmed Bluetooth setup | ❌ |
+| M2 | ✅ After confirmed Bluetooth setup | ✅ Ambient temperature only, with Labs enabled |
 
-Live BLE readings, controls and automatic failover are not implemented.
+Only the standalone [Ambient temperature](../ambient-temperature/README.md)
+sensor works while BLE is active. All other stove readings and commands are
+unavailable; Cloud updates, history and statistics pause, and the official app
+loses remote status and control. A Connected indicator does not establish that
+every reading is supported or fresh. Hardware compatibility is unverified.
+See [connection modes and recovery checks](../../configuration.md#pilot-timing-and-recovery).
+
 The [Integration to cloud connection](../cloud-connection-status/README.md)
 and [Stove to cloud connection](../device-connection-status/README.md)
 indicators describe the separate cloud links.

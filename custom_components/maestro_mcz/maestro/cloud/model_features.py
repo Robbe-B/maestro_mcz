@@ -92,7 +92,7 @@ def get_numeric_bounds(command: SensorConfiguration) -> NumericRange | None:
         return None
     try:
         minimum, maximum = float(control.min), float(control.max)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return None
     if not isfinite(minimum) or not isfinite(maximum) or minimum > maximum:
         return None

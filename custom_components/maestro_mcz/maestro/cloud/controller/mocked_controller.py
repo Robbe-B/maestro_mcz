@@ -8,8 +8,9 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
+from ...diagnostics_formats import parse_diagnostics_file
 from ..requests.activate_program import ProgramCommand
-from ..response_types import JsonObject
+from ..response_types import JsonObject, require_json_object
 from ..responses.consumption import ConsumptionHistory
 from ..responses.counters import Counters
 from ..responses.model import Model
@@ -22,15 +23,64 @@ from .controller_interface import MaestroControllerInterface
 _LOGGER = logging.getLogger(__name__)
 
 
+def _normalize_mocked_report(report: object) -> JsonObject:
+    """Adapt versioned exports to the historical, private Cloud replay shape.
+
+    Accept Home Assistant's ``data`` envelope or a recognized direct payload.
+    Cloud-less devices have no HTTP replies to replay and are explicitly skipped.
+    Redacted physical identities are never restored; replay keeps its existing
+    synthetic identity based on the saved name and Cloud/model IDs.
+    """
+    parsed = parse_diagnostics_file(report)
+    if parsed.schema_version == 0:
+        legacy = require_json_object(report)
+        return legacy if "data" in legacy else {"data": legacy}
+    normalized_devices: JsonObject = {}
+    for display_name, device in parsed.devices.items():
+        if device["cloud"] is None:
+            _LOGGER.warning(
+                "Skipping diagnostics device %s: no Cloud snapshot to replay",
+                display_name,
+            )
+            continue
+        cloud = require_json_object(device["cloud"])
+        identity = require_json_object(device.get("identity"))
+        model = require_json_object(device.get("model"))
+        stove_data = {
+            "Id": cloud.get("device_id"),
+            "Name": identity.get("name"),
+            "ModelId": model.get("model_id"),
+            "SensorSetTypeId": model.get("sensor_set_type_id"),
+            "Model": model.get("definition"),
+            "State": cloud.get("State"),
+            "Status": cloud.get("Status"),
+        }
+        for field in ("Id", "Name", "ModelId", "SensorSetTypeId"):
+            if not isinstance(stove_data[field], str) or not stove_data[field]:
+                raise ValueError(
+                    f"Cloud diagnostics device {display_name!r} requires {field}"
+                )
+        for field in ("Model", "State", "Status"):
+            if stove_data[field] is not None:
+                require_json_object(stove_data[field])
+        normalized_devices[display_name] = {
+            "coordinator.stove_data": stove_data,
+            "consumption": cloud.get("consumption"),
+            "counters": cloud.get("counters"),
+        }
+    return {"data": {"devices": normalized_devices}}
+
+
 def _load_mocked_file(file_path: str) -> JsonObject:
-    """Read saved diagnostics and normalize legacy firmware values."""
+    """Read diagnostics and convert only exact integer firmware to legacy text."""
     with open(file_path) as file:
-        data: JsonObject = json.load(file)
+        data = _normalize_mocked_report(json.load(file))
     for device in data["data"]["devices"].values():
-        saved_status = device["coordinator.stove_data"]["Status"]
-        firmware = saved_status.get("sm_vs_app")
-        if type(firmware) is int:
-            saved_status["sm_vs_app"] = str(firmware)
+        saved_status = device["coordinator.stove_data"].get("Status")
+        if saved_status is not None:
+            firmware = saved_status.get("sm_vs_app")
+            if type(firmware) is int:
+                saved_status["sm_vs_app"] = str(firmware)
     return data
 
 
@@ -112,10 +162,23 @@ class MockedController(MaestroControllerInterface):
                         maestro_stove_data.node = node
                         maestro_stove_data.access_control = AccessControl(None, True)
 
-                        model = Model(stove_data["Model"], True)
-                        state = State(stove_data["State"], True)
-                        status = Status(stove_data["Status"], True)
-                        status.sm_sn = maestro_stove_data.node.unique_code
+                        model = (
+                            Model(stove_data["Model"], True)
+                            if stove_data.get("Model") is not None
+                            else None
+                        )
+                        state = (
+                            State(stove_data["State"], True)
+                            if stove_data.get("State") is not None
+                            else None
+                        )
+                        status = (
+                            Status(stove_data["Status"], True)
+                            if stove_data.get("Status") is not None
+                            else None
+                        )
+                        if status is not None:
+                            status.sm_sn = maestro_stove_data.node.unique_code
                         self._mocked_stoves[(node.id, node.name)] = MockedStove(
                             maestro_stove_data,
                             model,
@@ -213,7 +276,7 @@ class MockedController(MaestroControllerInterface):
         if stove is None or stove.consumption is None:
             return ConsumptionHistory(days=(), total=0, vs_previous_interval=None)
         if not isinstance(stove.consumption, dict):
-            raise ValueError("Consumption diagnostics must be an object")
+            raise TypeError("Consumption diagnostics must be an object")
         value = stove.consumption.get("value")
         if value is None:
             return ConsumptionHistory(days=(), total=0, vs_previous_interval=None)
@@ -243,18 +306,18 @@ class MockedStove:
     """Keep one mocked device's parsed replies and optional saved statistics."""
 
     stove_info: StoveInfo
-    model: Model
-    state: State
-    status: Status
+    model: Model | None
+    state: State | None
+    status: Status | None
     consumption: object | None = None
     counters: object | None = None
 
     def __init__(
         self,
         stove_info: StoveInfo,
-        model: Model,
-        state: State,
-        status: Status,
+        model: Model | None,
+        state: State | None,
+        status: Status | None,
         consumption: object | None = None,
         counters: object | None = None,
     ) -> None:

@@ -61,6 +61,11 @@ class CachedReading[T]:
     def value(self) -> T | None:
         return self.read()
 
+    @property
+    def raw_text(self) -> str | None:
+        value = self.value
+        return value if isinstance(value, str) else None
+
 
 class Setting[T](Reading[T], Protocol):
     """A reading with independently resolved command support."""

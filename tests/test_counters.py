@@ -700,7 +700,7 @@ async def test_diagnostics_and_mocked_preserve_counters(
 
     # 2. Save the normal diagnostics download and read it with the mocked controller.
     report = await async_get_config_entry_diagnostics(hass, entry)
-    statistics = report["devices"]["Living Room"]["counters"]
+    statistics = report["devices"]["Living Room"]["cloud"]["counters"]
     assert "SERIAL-001" not in json.dumps(report)
     assert statistics["last_update_success"] is (snapshot != "failed")
     (tmp_path / "report.json").write_text(

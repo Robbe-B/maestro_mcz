@@ -36,7 +36,10 @@ Home Assistant  <-->  Maestro cloud service  <-->  Your stove
 Home Assistant periodically retrieves cloud data and sends supported commands through the same service. A working connection on one side does not guarantee a working connection on the other; the integration provides separate [cloud and device connection indicators](entities.md#connectivity-and-alarms).
 
 > [!NOTE]
-> This setup requires an internet connection and the Maestro cloud; it does not provide Bluetooth or offline control. Available features may differ by installed version. See [Configuration](configuration.md#polling-interval) for polling intervals.
+> Initial setup and all controls require the Maestro cloud. The optional
+> [read-only Bluetooth pilot](configuration.md#bluetooth-discovery-and-pairing-labs)
+> only supports Ambient temperature on verified M2 stoves; it offers no offline
+> controls. See [Configuration](configuration.md#polling-interval) for polling intervals.
 
 ## What to expect
 

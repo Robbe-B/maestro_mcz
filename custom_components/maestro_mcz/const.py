@@ -9,11 +9,13 @@ MOCKED_FOLDER = "MOCKED_FOLDER"
 PREVIEW_BLE_PAIRING = "bluetooth_pairing"
 CONF_BLE_ASSOCIATIONS = "ble_associations"
 CONF_CONNECTION_PREFERENCE = "connection_preference"
+CONF_STOVE_METADATA = "stove_metadata"
 
 
 class BleConnectionPreference(StrEnum):
-    """Remember the user's requested operation without enabling BLE runtime."""
+    """Per-stove live connection policy; Cloud-only preserves existing behavior."""
 
+    CLOUD_ONLY = "cloud_only"
     CLOUD_WITH_BLE_FAILOVER = "cloud_with_ble_failover"
     BLE_WITH_CLOUD_FAILOVER = "ble_with_cloud_failover"
     BLE_ONLY = "ble_only"

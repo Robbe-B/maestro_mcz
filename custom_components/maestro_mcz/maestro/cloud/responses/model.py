@@ -19,8 +19,8 @@ class Configuration:
     variants: list[str] | None = None
     sensor_id: str | None = None
     enabled: bool | None = None
-    min: str | None = None
-    max: str | None = None
+    min: str | int | float | None = None
+    max: str | int | float | None = None
     mappings: dict[str, int | str] | None = None
 
     def __init__(self, json: JsonObject, from_mocked_response: bool = False) -> None:

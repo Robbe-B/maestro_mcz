@@ -450,8 +450,9 @@ async def test_model_only_binding_aliases_preserve_priority_and_button_ids(
     await coordinator.async_shutdown()
 
 
+@pytest.mark.parametrize("missing", [None, "", " "])
 async def test_incomplete_control_metadata_never_supplies_default_capabilities(
-    hass, entry, hass_storage, model_payload
+    hass, entry, hass_storage, model_payload, missing
 ):
     """Nullable model fields cannot justify invented bounds, options or action values."""
     # 1. The full model schema is intact, but several concrete controls lack useful details.
@@ -460,12 +461,12 @@ async def test_incomplete_control_metadata_never_supplies_default_capabilities(
         for group in model_payload["ModelConfigurations"]
     }
     number = groups["Start&Stop"]["Configurations"][1]
-    number["Min"] = None
+    number["Min"] = missing
     choice = groups["Toni"]["Configurations"][0]
-    choice["Min"] = None
+    choice["Min"] = missing
     action = groups["Reset Allarme"]["Configurations"][0]
     action["Type"] = "int"
-    action["Variants"] = None
+    action["Variants"] = None if missing is None else []
     model_payload["ModelConfigurations"] = [
         group
         for group in model_payload["ModelConfigurations"]
@@ -493,6 +494,9 @@ async def test_incomplete_control_metadata_never_supplies_default_capabilities(
     assert all(button.translation_key != "alarm_reset" for button in buttons)
     assert "tones" in metadata.deferred
     assert "alarm_reset" in metadata.deferred
+    assert choices
+    assert metadata.switches
+    assert metadata.clocks
     await coordinator.async_shutdown()
 
 
@@ -534,16 +538,17 @@ async def test_model_alone_defers_hydro_and_reports_its_limits(
     device = diagnostics["devices"]["Living Room"]
     # 3. Preserve the advertised target while explaining why its entity is deferred.
     assert not coordinator.stoves["SERIAL-001"].features.water_heaters
-    assert device["model_metadata"]["fetched_at"] == saved.fetched_at.isoformat()
+    assert device["model"]["fetched_at"] == saved.fetched_at.isoformat()
     saved_snapshot = next(
         envelope["data"]
         for key, envelope in hass_storage.items()
         if key.startswith("maestro_mcz.model_definition.")
     )
-    assert device["model_metadata"]["model"] == saved_snapshot["model"]
-    assert device["live_readings_available"] is False
-    assert device["live_commands_available"] is False
-    assert "domestic_hot_water_setpoint" in device["deferred_discovery"]
-    assert "sensor_readings" in device["deferred_discovery"]
-    assert "room_fan_1" in device["deferred_discovery"]
+    assert device["model"]["definition"] == saved_snapshot["model"]
+    assert device["cloud"] is None
+    assert device["ble"]["snapshot"] is None
+    assert device["connection"]["active_transport"] is None
+    assert "domestic_hot_water_setpoint" in device["model"]["deferred_features"]
+    assert "sensor_readings" in device["model"]["deferred_features"]
+    assert "room_fan_1" in device["model"]["deferred_features"]
     await coordinator.async_shutdown()

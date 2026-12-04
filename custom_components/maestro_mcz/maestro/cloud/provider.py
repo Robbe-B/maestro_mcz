@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 
+from ..features.errors import FeatureUnavailable
 from .controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
@@ -51,6 +52,26 @@ class CloudStoveProvider:
         self._status: Status | None = None
         self._is_cloud_connected = False
         self._is_stove_connected = False
+        self.enabled = True
+        self.live_enabled = True
+
+    def set_enabled(self, enabled: bool, *, observations_only: bool = False) -> None:
+        """Gate this stove only; a resumed path must obtain a new successful reply."""
+        if enabled != self.enabled:
+            self._is_cloud_connected = False
+            self._is_stove_connected = False
+        self.enabled = enabled
+        self.live_enabled = enabled and not observations_only
+
+    def invalidate_connection(self) -> None:
+        """Invalidate account-wide failed observations without changing request policy."""
+        self._is_cloud_connected = False
+        self._is_stove_connected = False
+
+    @property
+    def observed_connected(self) -> bool:
+        """Last complete service/stove observation, including a Cloud recovery check."""
+        return self._is_cloud_connected and self._is_stove_connected
 
     @property
     def state(self) -> State | None:
@@ -72,7 +93,7 @@ class CloudStoveProvider:
     @property
     def is_cloud_connected(self) -> bool:
         """Return the cloud connection flag maintained during live refreshes."""
-        return self._is_cloud_connected
+        return self.live_enabled and self._is_cloud_connected
 
     @property
     def is_stove_connected(self) -> bool:
@@ -81,7 +102,7 @@ class CloudStoveProvider:
         This is separate from reaching the cloud: the service can respond while
         the physical stove is disconnected.
         """
-        return self._is_stove_connected
+        return self.live_enabled and self._is_stove_connected
 
     async def async_ping(self, m1_ping: SensorConfiguration | None) -> None:
         """Ask the cloud to refresh the stove's readings before fetching them.
@@ -89,6 +110,8 @@ class CloudStoveProvider:
         M1 needs two model-defined read requests. Without that M1 binding,
         use the dedicated cloud ping and do not send a configuration command.
         """
+        if not self.enabled:
+            raise FeatureUnavailable("Cloud is inactive for this stove")
         if m1_ping is not None:
             try:
                 await self.async_ping_m1_configuration(m1_ping)
@@ -241,6 +264,8 @@ class CloudStoveProvider:
         The controller owns retries and calls the callback after acceptance;
         this provider adds no retry loop or alternative connection.
         """
+        if not self.live_enabled:
+            raise FeatureUnavailable("Cloud commands are inactive for this stove")
         await self._controller.activate_program_with_commands_for_stove(
             self._device_id,
             self._model_id,

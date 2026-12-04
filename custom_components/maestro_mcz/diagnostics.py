@@ -1,99 +1,275 @@
-"""Export cached account/coordinator snapshots for Home Assistant diagnostics.
+"""Export organized cached evidence without requests or connection changes.
 
-Own export layout and configured-field redaction, without refreshing devices,
-sending commands or changing the cached objects used by entity platforms.
+Shared configuration, failover decisions and each transport's own observations
+have separate homes. Historical file compatibility belongs to input readers,
+not duplicated legacy paths in new exports.
 """
 
 from __future__ import annotations
 
 import dataclasses
+from datetime import datetime
 from typing import Any
 
-from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
-from .coordinator import MczAccountCoordinator, MczConfigEntry
+from .const import (
+    CONF_BLE_ASSOCIATIONS,
+    CONF_CONNECTION_PREFERENCE,
+    CONF_STOVE_METADATA,
+    MOCKED_FOLDER,
+)
+from .coordinator import MczAccountCoordinator, MczConfigEntry, StoveTransportState
+from .maestro.ble.data import SERIAL_REGISTER, SERIAL_WORD_COUNT
+from .maestro.diagnostics_formats import CURRENT_DIAGNOSTICS_VERSION
+from .maestro.stove import MaestroStove
 
-CONFIG_FIELDS_TO_REDACT = [CONF_USERNAME, CONF_PASSWORD]
+CONFIG_FIELDS_TO_REDACT = [
+    CONF_USERNAME,
+    CONF_PASSWORD,
+    CONF_STOVE_METADATA,
+    CONF_BLE_ASSOCIATIONS,
+    MOCKED_FOLDER,
+]
 DATA_FIELDS_TO_REDACT = ["UniqueCode", "sm_sn", "ssid_wifi", "pwd_wifi", "mac_wifi"]
-OPTION_FIELDS_TO_REDACT: list[str] = []
+
+
+def _connection_diagnostics(
+    coordinator: MczAccountCoordinator,
+    config_entry: MczConfigEntry,
+    stove: MaestroStove,
+    state: StoveTransportState | None,
+    now: float,
+) -> dict[str, Any]:
+    """Keep policy and provisional recovery evidence out of measured BLE data."""
+    code = stove.UniqueCode
+    association = config_entry.data.get(CONF_BLE_ASSOCIATIONS, {}).get(code, {})
+    ble_connected = stove.ble is not None and stove.ble.connected
+    cloud_connected = stove.cloud is not None and stove.cloud.connected
+    return {
+        "selected_preference": coordinator.selected_mode(code).value,
+        "preference_source": "saved"
+        if CONF_CONNECTION_PREFERENCE in association
+        else "default",
+        "effective_mode": state.effective.value
+        if state is not None
+        else coordinator.selected_mode(code).value,
+        "active_transport": "ble"
+        if ble_connected
+        else "cloud"
+        if cloud_connected
+        else None,
+        "connection_phase": state.phase if state is not None else "cloud",
+        "transition_reason": state.reason if state is not None else None,
+        "last_transition": state.changed_at.isoformat()
+        if state is not None and state.changed_at is not None
+        else None,
+        "cloud_check_remaining_seconds": max(0, state.cloud_check_deadline - now)
+        if state is not None and state.phase == "checking_cloud"
+        else None,
+        "retry_in_seconds": max(0, state.retry_at - now) if state is not None else None,
+        "cloud_retry_in_seconds": max(0, coordinator.cloud_retry_at - now),
+        "cloud_reauthentication_pending": coordinator.cloud_auth_failed,
+        "recovery_observation": {
+            "candidate_source": "cloud.Status.last_stdt",
+            "before_disconnect": state.baseline if state is not None else None,
+            "last_observed": state.marker if state is not None else None,
+            "advances": state.advances if state is not None else 0,
+            "unchanged_for_seconds": max(0, now - state.marker_seen_at)
+            if state is not None and state.marker_seen_at
+            else None,
+        },
+        "provisional_rules": {
+            "cloud_staleness": "A failed/offline update or 60 seconds without LastSTDT advancing starts BLE failover. Unchanged does not prove a stale stove.",
+            "cloud_recovery": "Release BLE; require connected status and two LastSTDT advances beyond the retained baseline. Heuristic, not verified stove freshness.",
+            "ble_source_validity": "Standalone room word 806, signed 16-bit / 10. Firmware sentinel/source validity unverified; not a thermostat probe.",
+        },
+    }
+
+
+def _ble_diagnostics(
+    stove: MaestroStove, state: StoveTransportState | None, captured_at: datetime
+) -> dict[str, Any]:
+    """Serialize actual measurement blocks, not identity exchanges or policy state."""
+    snapshot = None
+    if state is not None and state.controller is not None:
+        data = state.controller.data
+        if data.captured_at is not None:
+            room = data.room_temperature_registers
+            snapshot = {
+                "captured_at": data.captured_at.isoformat(),
+                "age_seconds": (captured_at - data.captured_at).total_seconds(),
+                "available": room is not None
+                and state.reading is not None
+                and state.reading.reading == room
+                and state.reading.available,
+                "registers": [
+                    {
+                        "address": block.address,
+                        # A future wider capture must not reveal the serial words.
+                        "values": REDACTED
+                        if block.address < SERIAL_REGISTER + SERIAL_WORD_COUNT
+                        and block.address + len(block.values) > SERIAL_REGISTER
+                        else list(block.values),
+                        "captured_at": block.captured_at.isoformat(),
+                        "origin": block.origin,
+                    }
+                    for block in data.registers
+                ],
+                "state": {
+                    "room_temperature": {
+                        "value": data.room_temperature,
+                        "captured_at": room.captured_at.isoformat(),
+                        "origin": room.origin,
+                    }
+                    if room is not None
+                    else None
+                },
+            }
+    return {
+        "connection": {
+            "configured": stove.ble is not None and stove.ble.configured,
+            "connected": stove.ble is not None and stove.ble.connected,
+            "client_owned": state.owns_ble if state is not None else False,
+        },
+        "snapshot": snapshot,
+    }
+
+
+def _cloud_diagnostics(
+    coordinator: MczAccountCoordinator, shared_stove: MaestroStove
+) -> dict[str, Any] | None:
+    """Keep original Cloud reply fields and independently scheduled statistics."""
+    code = shared_stove.UniqueCode
+    if not coordinator.has_cloud_stove(code):
+        return None
+    stove = coordinator.cloud_stove(code)
+    link = shared_stove.cloud
+    cloud: dict[str, Any] = {
+        "device_id": stove.Id,
+        "connection": {
+            "configured": link is not None and link.configured,
+            "connected": link is not None and link.connected,
+            "service_connected": link.service_connected if link is not None else None,
+            "stove_connected": link.stove_connected if link is not None else None,
+            "last_observed_connected": stove.cloud_observed_connected,
+        },
+        "State": dataclasses.asdict(stove.State) if stove.State is not None else None,
+        "Status": dataclasses.asdict(stove.Status)
+        if stove.Status is not None
+        else None,
+        "consumption": None,
+        "counters": None,
+    }
+    history = coordinator.consumption_coordinators.get(code)
+    if history is not None:
+        data = history.data
+        cloud["consumption"] = {
+            "last_update_success": history.last_update_success,
+            "consumption_date": data.date.isoformat() if data is not None else None,
+            "value": data.value if data is not None else None,
+            "last_successful_update": data.last_updated.isoformat()
+            if data is not None
+            else None,
+        }
+    counters = coordinator.counters_coordinators.get(code)
+    if counters is not None:
+        counter_data = counters.data
+        cloud["counters"] = {
+            "last_update_success": counters.last_update_success,
+            "values": dataclasses.asdict(counter_data.values)
+            if counter_data is not None
+            else None,
+            "last_successful_update": counter_data.last_updated.isoformat()
+            if counter_data is not None
+            else None,
+        }
+    return async_redact_data(cloud, DATA_FIELDS_TO_REDACT)
 
 
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, config_entry: MczConfigEntry
 ) -> dict[str, Any]:
-    """Return diagnostics for a config entry."""
+    """Return one consistently ordered snapshot, including saved-only stoves."""
     coordinator: MczAccountCoordinator = config_entry.runtime_data.coordinator
-
-    diagnostics_data: dict[str, Any] = {
-        "config_entry_data": async_redact_data(
-            dict(config_entry.data), CONFIG_FIELDS_TO_REDACT
-        ),
-        "devices": {},
-        "options": async_redact_data(config_entry.options, OPTION_FIELDS_TO_REDACT),
-    }
-
-    for shared_stove in coordinator.stoves.values():
-        if not coordinator.has_cloud_stove(shared_stove.UniqueCode):
-            saved = coordinator.saved_models[shared_stove.UniqueCode]
-            diagnostics_data["devices"][shared_stove.Name] = {
-                "model_metadata": {
-                    "source": "saved_cloud_model",
-                    "fetched_at": saved.fetched_at.isoformat(),
-                    "model_id": saved.request.model_id,
-                    "sensor_set_type_id": saved.request.sensor_set_type_id,
-                    "model": dataclasses.asdict(saved.model),
-                },
-                "live_readings_available": False,
-                "live_commands_available": False,
-                "deferred_discovery": dict(shared_stove.features.deferred),
-            }
-            continue
-        stove = coordinator.cloud_stove(shared_stove.UniqueCode)
-        assert stove.State is not None
-        assert stove.Status is not None
-        assert stove.Model is not None
-        diagnostics_data["devices"][stove.Name] = async_redact_data(
-            {
-                "coordinator.stove_data": {
-                    "Id": stove.Id,
-                    "ModelId": stove.ModelId,
-                    "SensorSetTypeId": stove.SensorSetTypeId,
-                    "Name": stove.Name,
-                    "UniqueCode": stove.UniqueCode,
-                    "State": dataclasses.asdict(stove.State),
-                    "Status": dataclasses.asdict(stove.Status),
-                    "Model": dataclasses.asdict(stove.Model),
-                },
-            },
-            DATA_FIELDS_TO_REDACT,
+    captured_at = dt_util.utcnow()
+    now = hass.loop.time()
+    devices: dict[str, Any] = {}
+    for stove in coordinator.stoves.values():
+        code = stove.UniqueCode
+        state = coordinator.transports.get(code)
+        cloud_stove = (
+            coordinator.cloud_stove(code) if coordinator.has_cloud_stove(code) else None
         )
-        history = coordinator.consumption_coordinators.get(stove.UniqueCode)
-        if history is not None:
-            data = history.data
-            diagnostics_data["devices"][stove.Name]["consumption"] = {
-                "last_update_success": history.last_update_success,
-                "consumption_date": data.date.isoformat() if data is not None else None,
-                "value": data.value if data is not None else None,
-                "last_successful_update": (
-                    data.last_updated.isoformat() if data is not None else None
-                ),
-            }
-        counters = coordinator.counters_coordinators.get(stove.UniqueCode)
-        if counters is not None:
-            counter_data = counters.data
-            diagnostics_data["devices"][stove.Name]["counters"] = {
-                "last_update_success": counters.last_update_success,
-                "values": (
-                    dataclasses.asdict(counter_data.values)
-                    if counter_data is not None
-                    else None
-                ),
-                "last_successful_update": (
-                    counter_data.last_updated.isoformat()
-                    if counter_data is not None
-                    else None
-                ),
-            }
-    return diagnostics_data
+        saved = (
+            cloud_stove.saved_model
+            if cloud_stove is not None
+            else coordinator.saved_models.get(code)
+        )
+        model = cloud_stove.Model if cloud_stove is not None else None
+        if model is None and saved is not None:
+            model = saved.model
+        identity = stove.identity
+        # Names are display labels, not unique identities. Do not lose same-name stoves.
+        label = stove.Name
+        suffix = 2
+        while label in devices:
+            label = f"{stove.Name} ({suffix})"
+            suffix += 1
+        devices[label] = {
+            "identity": {
+                "name": identity.name,
+                "unique_code": REDACTED,
+                "serial_number": REDACTED
+                if identity.serial_number is not None
+                else None,
+                "model_name": identity.model_name,
+            },
+            "model": {
+                "model_id": cloud_stove.ModelId
+                if cloud_stove is not None
+                else saved.request.model_id
+                if saved is not None
+                else None,
+                "sensor_set_type_id": cloud_stove.SensorSetTypeId
+                if cloud_stove is not None
+                else saved.request.sensor_set_type_id
+                if saved is not None
+                else None,
+                "source": "saved_cloud_model"
+                if saved is not None
+                else "cloud"
+                if model is not None
+                else None,
+                "fetched_at": saved.fetched_at.isoformat()
+                if saved is not None
+                else None,
+                "definition": async_redact_data(
+                    dataclasses.asdict(model), DATA_FIELDS_TO_REDACT
+                )
+                if model is not None
+                else None,
+                "deferred_features": dict(stove.features.deferred),
+            },
+            "connection": _connection_diagnostics(
+                coordinator, config_entry, stove, state, now
+            ),
+            "cloud": _cloud_diagnostics(coordinator, stove),
+            "ble": _ble_diagnostics(stove, state, captured_at),
+        }
+    return {
+        "schema_version": CURRENT_DIAGNOSTICS_VERSION,
+        "captured_at": captured_at.isoformat(),
+        "configuration": {
+            "entry": async_redact_data(
+                dict(config_entry.data), CONFIG_FIELDS_TO_REDACT
+            ),
+            "options": async_redact_data(
+                dict(config_entry.options), CONFIG_FIELDS_TO_REDACT
+            ),
+        },
+        "devices": devices,
+    }

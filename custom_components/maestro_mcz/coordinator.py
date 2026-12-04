@@ -10,6 +10,12 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, tzinfo
 from functools import partial
 
+from bleak.exc import BleakError
+from homeassistant.components.labs import (
+    EventLabsUpdatedData,
+    async_is_preview_feature_enabled,
+    async_subscribe_preview_feature,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import (
@@ -20,15 +26,23 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_BLE_ASSOCIATIONS,
+    CONF_CONNECTION_PREFERENCE,
+    CONF_STOVE_METADATA,
     DEFAULT_POLLING_INTERVAL,
     DOMAIN,
     MOCKED_FOLDER,
+    PREVIEW_BLE_PAIRING,
+    BleConnectionPreference,
 )
 from .device import get_device_info
+from .maestro.ble.ble_client import MczBleConnectionError, MczBleProtocolError
+from .maestro.ble.controller.controller import MaestroBleController
+from .maestro.ble.readings import BleRoomTemperature
 from .maestro.cloud.account import MaestroAccount
 from .maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
@@ -42,38 +56,79 @@ from .maestro.cloud.model_metadata import SavedModelDefinition, SavedModelError
 from .maestro.cloud.responses.counters import Counters
 from .maestro.cloud.stove import CloudStove
 from .maestro.connection import TransportConnectionStatus
+from .maestro.features.catalogue import ResolvedFeature
+from .maestro.features.definitions import FEATURES
 from .maestro.features.errors import FeatureUnavailable
+from .maestro.features.types import CachedReading, FeatureValue, SensorReading
 from .maestro.stove import MaestroStove
+from .transport_failover import TransportFailover
 
 _LOGGER = logging.getLogger(__name__)
 CONSUMPTION_UPDATE_INTERVAL = timedelta(hours=1)
 COUNTERS_UPDATE_INTERVAL = timedelta(hours=1)
 
 
+@dataclass
+class StoveTransportState(TransportFailover):
+    """Composition resources for one optional policy, not another stove or catalogue."""
+
+    controller: MaestroBleController | None = None
+    reading: BleRoomTemperature | None = None
+    operation: CachedReading[FeatureValue] | None = None
+    cloud_reading: SensorReading | None = None
+    task: asyncio.Task[None] | None = None
+    owns_ble: bool = False
+
+
 def _create_stove(
-    cloud_stove: CloudStove, ble_associated: Callable[[], bool]
+    cloud_stove: CloudStove,
+    ble_associated: Callable[[], bool],
+    ble_connected: Callable[[], bool],
 ) -> MaestroStove:
     """Inject Cloud-resolved operations below the physical stove's generic boundary."""
     return MaestroStove(
         lambda: cloud_stove.identity,
-        lambda: cloud_stove.is_connected,
+        lambda: cloud_stove.is_connected or ble_connected(),
         cloud=TransportConnectionStatus(
             configured=lambda: True,
             connected=lambda: cloud_stove.is_connected,
             service_connected=lambda: cloud_stove.is_integration_connected_to_cloud,
             stove_connected=lambda: cloud_stove.is_stove_connected_to_cloud,
         ),
-        ble=TransportConnectionStatus(configured=ble_associated),
+        ble=TransportConnectionStatus(
+            configured=ble_associated, connected=ble_connected
+        ),
         features=get_cloud_features(cloud_stove, lambda: dt_util.DEFAULT_TIME_ZONE),
     )
 
 
-def _create_saved_model_stove(saved: SavedModelDefinition) -> MaestroStove:
+def _create_saved_model_stove(
+    saved: SavedModelDefinition,
+    ble_associated: Callable[[], bool] | None = None,
+    ble_connected: Callable[[], bool] | None = None,
+) -> MaestroStove:
     """Keep confirmed identity and model name without implying a connection."""
     identity = replace(saved.request.identity, model_name=saved.model.model_name)
     return MaestroStove(
         lambda: identity,
-        lambda: False,
+        ble_connected or (lambda: False),
+        cloud=(
+            TransportConnectionStatus(
+                configured=lambda: True,
+                connected=lambda: False,
+                service_connected=lambda: False,
+                stove_connected=lambda: False,
+            )
+            if ble_associated is not None
+            else None
+        ),
+        ble=(
+            TransportConnectionStatus(
+                configured=ble_associated, connected=ble_connected
+            )
+            if ble_associated is not None
+            else None
+        ),
         features=decode_model_features(
             saved.model, saved.request.sensor_set_type_id
         ).features,
@@ -131,11 +186,383 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         for code, saved in self.saved_models.items():
             if self.has_cloud_stove(code):
                 continue
-            self._stoves[code] = _create_saved_model_stove(saved)
+            paired = code in config_entry.data.get(CONF_BLE_ASSOCIATIONS, {})
+            self._stoves[code] = _create_saved_model_stove(
+                saved,
+                partial(self._ble_eligible, code) if paired else None,
+                partial(self._ble_connected, code) if paired else None,
+            )
         self.consumption_coordinators: dict[str, MczConsumptionCoordinator] = {}
         self.counters_coordinators: dict[str, MczCountersCoordinator] = {}
         self._command_refresh_task: asyncio.Task[None] | None = None
         self._commands_stopped = False
+        self.transports: dict[str, StoveTransportState] = {}
+        self._transport_lock = asyncio.Lock()
+        self._transports_stopped = False
+        self.cloud_retry_at = 0.0
+        self.cloud_auth_failed = False
+
+    def selected_mode(self, code: str) -> BleConnectionPreference:
+        assert self.config_entry is not None
+        return BleConnectionPreference(
+            self.config_entry.data.get(CONF_BLE_ASSOCIATIONS, {})
+            .get(code, {})
+            .get(CONF_CONNECTION_PREFERENCE, BleConnectionPreference.CLOUD_ONLY)
+        )
+
+    def _ble_eligible(self, code: str) -> bool:
+        if self._account is not None and code in self._account.stoves:
+            return self._has_ble_association(self._account.stoves[code])
+        assert self.config_entry is not None
+        association = self.config_entry.data.get(CONF_BLE_ASSOCIATIONS, {}).get(
+            code, {}
+        )
+        saved = self.saved_models.get(code)
+        return (
+            saved is not None
+            and MOCKED_FOLDER not in self.config_entry.data
+            and bool(association.get("address"))
+            and association.get("serial_number") == code
+            and association.get("model_id") == saved.request.model_id
+            and association.get("sensor_set_type_id")
+            == saved.request.sensor_set_type_id
+            and get_ble_model_eligibility(
+                saved.model, saved.request.model_id, saved.request.sensor_set_type_id
+            )
+            is BleModelEligibility.CONFIRMED
+        )
+
+    def _ble_connected(self, code: str) -> bool:
+        state = self.transports.get(code)
+        return (
+            state is not None
+            and state.controller is not None
+            and state.controller.is_connected
+        )
+
+    def _effective_mode(self, code: str) -> BleConnectionPreference:
+        return TransportFailover.effective_mode(
+            self.selected_mode(code),
+            eligible=self._ble_eligible(code),
+            enabled=not self._transports_stopped
+            and async_is_preview_feature_enabled(
+                self.hass, DOMAIN, PREVIEW_BLE_PAIRING
+            ),
+        )
+
+    def _cloud_permission(self, code: str, enabled: bool) -> None:
+        if self.has_cloud_stove(code):
+            self.cloud_stove(code).set_cloud_enabled(
+                enabled
+                and not self.cloud_auth_failed
+                and self.hass.loop.time() >= self.cloud_retry_at
+            )
+
+    async def async_setup_transports(self) -> None:
+        """Bind native lifecycle once; Labs does not become a second setting store."""
+        assert self.config_entry is not None
+
+        async def labs_changed(event: EventLabsUpdatedData) -> None:
+            await self.async_reconcile_transports(reset=True)
+            await self.async_request_refresh()
+
+        async def entry_changed(hass: HomeAssistant, entry: MczConfigEntry) -> None:
+            if self._account is not None and entry.data.get(CONF_BLE_ASSOCIATIONS):
+                membership = {
+                    code: {
+                        "name": stove.Name,
+                        "model_id": stove.ModelId,
+                        "sensor_set_type_id": stove.SensorSetTypeId,
+                        "device_id": stove.Id,
+                        "time_zone_iana": stove.time_zone_iana,
+                    }
+                    for code, stove in self._account.stoves.items()
+                }
+                if entry.data.get(CONF_STOVE_METADATA) != membership:
+                    hass.config_entries.async_update_entry(
+                        entry, data={**entry.data, CONF_STOVE_METADATA: membership}
+                    )
+            if self._account is None and any(
+                self.selected_mode(code) is not BleConnectionPreference.BLE_ONLY
+                for code in self.stoves
+            ):
+                await hass.config_entries.async_reload(entry.entry_id)
+                return
+            await self.async_reconcile_transports(reset=True)
+            await self.async_request_refresh()
+
+        self.config_entry.async_on_unload(
+            async_subscribe_preview_feature(
+                self.hass, DOMAIN, PREVIEW_BLE_PAIRING, labs_changed
+            )
+        )
+        self.config_entry.async_on_unload(
+            self.config_entry.add_update_listener(entry_changed)
+        )
+        await self.async_reconcile_transports()
+
+    async def _release_ble(self, state: StoveTransportState) -> bool:
+        """Confirm cleanup before another path is admitted; retain failed ownership."""
+        if state.reading is not None:
+            state.reading.invalidate()
+        if state.controller is not None and state.owns_ble:
+            try:
+                await state.controller.async_stop()
+            except (BleakError, TimeoutError):
+                state.cleanup_failed()
+                _LOGGER.exception(
+                    "BLE cleanup failed; retaining physical client ownership"
+                )
+                return False
+            state.owns_ble = False
+        return True
+
+    async def async_reconcile_transports(self, *, reset: bool = False) -> None:
+        """Serialize policy changes and drain old work before enabling another path."""
+        async with self._transport_lock:
+            for code, stove in self.stoves.items():
+                if (
+                    self.selected_mode(code) is BleConnectionPreference.CLOUD_ONLY
+                    and code not in self.transports
+                ):
+                    continue
+                state = self.transports.setdefault(code, StoveTransportState())
+                mode, effective = self.selected_mode(code), self._effective_mode(code)
+                if not reset and (state.mode, state.effective) == (mode, effective):
+                    self._wire_room_reading(code, stove, state)
+                    continue
+                if state.task is not None:
+                    state.task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await state.task
+                    state.task = None
+                self._cloud_permission(code, False)
+                if not await self._release_ble(state):
+                    continue
+                state.controller = None
+                state.reading = None
+                use_cloud = state.configure(
+                    mode,
+                    eligible=self._ble_eligible(code),
+                    enabled=not self._transports_stopped
+                    and async_is_preview_feature_enabled(
+                        self.hass, DOMAIN, PREVIEW_BLE_PAIRING
+                    ),
+                    now=self.hass.loop.time(),
+                )
+                self._cloud_permission(code, use_cloud)
+                self._wire_room_reading(code, stove, state)
+
+    def _wire_room_reading(
+        self, code: str, stove: MaestroStove, state: StoveTransportState
+    ) -> None:
+        if not self._ble_eligible(code) or (
+            state.mode is BleConnectionPreference.CLOUD_ONLY and state.operation is None
+        ):
+            return
+        existing = next(
+            (
+                entry
+                for entry in stove.features.readings
+                if entry.operation.definition.key == "room_temperature"
+            ),
+            None,
+        )
+        if existing is not None and existing.operation is not state.operation:
+            state.cloud_reading = existing.operation
+        if state.operation is None:
+
+            def value() -> FeatureValue | None:
+                if state.phase == "ble":
+                    return state.reading.value if state.reading is not None else None
+                return (
+                    state.cloud_reading.value
+                    if state.cloud_reading is not None
+                    and state.cloud_reading.available
+                    and state.phase == "cloud"
+                    else None
+                )
+
+            def available() -> bool:
+                if state.phase == "ble":
+                    return state.reading is not None and state.reading.available
+                return (
+                    state.phase == "cloud"
+                    and state.cloud_reading is not None
+                    and state.cloud_reading.available
+                )
+
+            state.operation = CachedReading(
+                FEATURES["room_temperature"], value, available
+            )
+        if existing is None:
+            stove.features.readings.append(
+                ResolvedFeature(state.operation, "room_temperature")
+            )
+        else:
+            existing.operation = state.operation
+
+    def _schedule_connection_update(
+        self, code: str, state: StoveTransportState, *, check_cloud: bool = False
+    ) -> None:
+        if state.task is not None or state.blocked or self._transports_stopped:
+            return
+        assert self.config_entry is not None
+        reason = state.secondary_reason(
+            cloud_connected=self.has_cloud_stove(code)
+            and self.cloud_stove(code).is_connected
+        )
+        self._cloud_permission(code, False)
+        state.task = self.config_entry.async_create_background_task(
+            self.hass,
+            self._async_update_connection(
+                code, state, check_cloud=check_cloud, reason=reason
+            ),
+            name=f"{self.name} stove connection update",
+            eager_start=False,
+        )
+
+    def _address_owned(self, address: str, current: StoveTransportState) -> bool:
+        owners = [self]
+        for entry in self.hass.config_entries.async_entries(DOMAIN):
+            runtime: MczRuntimeData | None = getattr(entry, "runtime_data", None)
+            if runtime is not None and runtime.coordinator is not self:
+                owners.append(runtime.coordinator)
+        return any(
+            state is not current
+            and state.owns_ble
+            and state.controller is not None
+            and state.controller.address is not None
+            and state.controller.address.casefold() == address.casefold()
+            for owner in owners
+            for state in owner.transports.values()
+        )
+
+    async def _async_update_connection(
+        self, code: str, state: StoveTransportState, *, check_cloud: bool, reason: str
+    ) -> None:
+        """A single bounded transition/read; no command is ever replayed."""
+        try:
+            if self.has_cloud_stove(code):
+                await self.cloud_stove(code).async_suspend_cloud()
+            if check_cloud:
+                # BLE suppresses stove-to-Cloud updates: disconnect before checking recovery.
+                baseline = self._cloud_marker(code)
+                if not await self._release_ble(state):
+                    return
+                state.cloud_check_started(now=self.hass.loop.time(), baseline=baseline)
+                if self.has_cloud_stove(code):
+                    self.cloud_stove(code).set_cloud_enabled(
+                        True, observations_only=True
+                    )
+                return
+            if not self._ble_eligible(code):
+                raise MczBleProtocolError(
+                    "Saved BLE identity/model is no longer eligible"
+                )
+            if state.controller is None:
+                if not await async_setup_component(self.hass, "bluetooth_adapters", {}):
+                    raise MczBleConnectionError(
+                        "Bluetooth adapters could not be initialized"
+                    )
+                from homeassistant.components import bluetooth
+
+                assert self.config_entry is not None
+                address = self.config_entry.data[CONF_BLE_ASSOCIATIONS][code]["address"]
+                if self._address_owned(address, state):
+                    raise MczBleConnectionError(
+                        "Another account owns this Bluetooth link"
+                    )
+                state.controller = MaestroBleController(
+                    self.stoves[code].identity,
+                    partial(
+                        bluetooth.async_ble_device_from_address,
+                        self.hass,
+                        address,
+                        connectable=True,
+                    ),
+                )
+                state.reading = BleRoomTemperature(state.controller)
+            state.owns_ble = True
+            await state.controller.async_start()
+            assert state.reading is not None
+            await state.reading.async_refresh()
+            state.secondary_available(now=self.hass.loop.time(), reason=reason)
+        except asyncio.CancelledError:
+            await self._release_ble(state)
+            raise
+        except (BleakError, TimeoutError, ValueError) as error:
+            _LOGGER.warning(
+                "BLE update failed for %s: %s", self.stoves[code].Name, error
+            )
+            terminal = isinstance(error, (MczBleProtocolError, ValueError))
+            if not await self._release_ble(state):
+                return
+            cloud_allowed = state.secondary_failed(
+                now=self.hass.loop.time(), terminal=terminal
+            )
+            self._cloud_permission(code, cloud_allowed)
+        finally:
+            state.task = None
+            if not self._commands_stopped:
+                if self._ble_connected(code):
+                    self.async_set_updated_data(None)
+                else:
+                    self.async_update_listeners()
+
+    def _cloud_marker(self, code: str) -> int | None:
+        if not self.has_cloud_stove(code):
+            return None
+        status = self.cloud_stove(code).Status
+        if status is None:
+            return None
+        # LastSTDT is a provisional server observation, never host time or proof.
+        return status.last_stdt if type(status.last_stdt) is int else None
+
+    def _tick_transports(self) -> None:
+        if self._transport_lock.locked() or self._transports_stopped:
+            return
+        now = self.hass.loop.time()
+        for code, state in self.transports.items():
+            if (
+                state.task is not None
+                or state.mode is BleConnectionPreference.CLOUD_ONLY
+            ):
+                continue
+            cloud = self.cloud_stove(code) if self.has_cloud_stove(code) else None
+            action = state.next_action(
+                now=now,
+                eligible=self._ble_eligible(code),
+                enabled=async_is_preview_feature_enabled(
+                    self.hass, DOMAIN, PREVIEW_BLE_PAIRING
+                ),
+                cloud_connected=cloud is not None and cloud.is_connected,
+                cloud_observed_connected=cloud is not None
+                and cloud.cloud_observed_connected,
+                marker=self._cloud_marker(code),
+                cloud_admitted=not self.cloud_auth_failed
+                and now >= self.cloud_retry_at,
+            )
+            if action == "cloud":
+                self._cloud_permission(code, True)
+            elif action is not None:
+                self._schedule_connection_update(
+                    code, state, check_cloud=action == "check_cloud"
+                )
+
+    async def async_stop_transports(self) -> bool:
+        """Unload only after every owned client has actually completed cleanup."""
+        self._transports_stopped = True
+        stopped = True
+        async with self._transport_lock:
+            for state in self.transports.values():
+                if state.task is not None:
+                    state.task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await state.task
+                if not await self._release_ble(state):
+                    stopped = False
+        return stopped
 
     def _has_ble_association(self, stove: CloudStove) -> bool:
         """Require saved physical/model confirmation for this live Cloud stove."""
@@ -166,16 +593,48 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 translation_key="account_no_stoves",
             )
         if self._account is None:
+            await self.async_reconcile_transports()
+            if any(
+                self.selected_mode(code) is not BleConnectionPreference.CLOUD_ONLY
+                for code in self.stoves
+            ):
+                self.update_interval = timedelta(seconds=DEFAULT_POLLING_INTERVAL)
+            return
+        independent_ble = any(
+            self.selected_mode(code) is not BleConnectionPreference.CLOUD_ONLY
+            and self._ble_eligible(code)
+            for code in self._account.stoves
+        )
+        if independent_ble and (
+            self.cloud_auth_failed or self.hass.loop.time() < self.cloud_retry_at
+        ):
+            await self.async_reconcile_transports()
             return
         try:
-            await self._account.async_initialize()
+            await self._account.async_initialize(allow_partial=independent_ble)
             _ = self.stoves
+            await self.async_reconcile_transports()
         except MaestroAuthenticationException as err:
+            if independent_ble:
+                self.cloud_auth_failed = True
+                assert self.config_entry is not None
+                self.config_entry.async_start_reauth(self.hass)
+                await self.async_reconcile_transports()
+                return
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
                 translation_key="account_invalid_auth",
             ) from err
         except MaestroConnectionException as err:
+            if independent_ble:
+                if err.retry_after is not None:
+                    self.cloud_retry_at = self.hass.loop.time() + err.retry_after
+                _LOGGER.warning(
+                    "Cloud model loading is unavailable; retaining independent BLE: %s",
+                    err,
+                )
+                await self.async_reconcile_transports()
+                return
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="account_cannot_connect",
@@ -190,24 +649,68 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 translation_domain=DOMAIN,
                 translation_key="account_no_stoves",
             )
+        await self.async_reconcile_transports()
         if self._account is None:
+            self._tick_transports()
             return
+        if self.cloud_auth_failed or self.hass.loop.time() < self.cloud_retry_at:
+            self._tick_transports()
+            return
+        if self.cloud_retry_at:
+            self.cloud_retry_at = 0
+            for code, cloud in self._account.stoves.items():
+                state = self.transports.get(code)
+                if state is None:
+                    cloud.set_cloud_enabled(True)
+                elif not state.owns_ble:
+                    cloud.set_cloud_enabled(
+                        state.phase in ("cloud", "checking_cloud"),
+                        observations_only=state.phase == "checking_cloud",
+                    )
 
         try:
             await self._account.async_refresh()
             _ = self.stoves
         except MaestroAuthenticationException as err:
+            self._tick_transports()
+            if any(
+                state.effective is not BleConnectionPreference.CLOUD_ONLY
+                for state in self.transports.values()
+            ):
+                self.cloud_auth_failed = True
+                for cloud in self._account.stoves.values():
+                    cloud.set_cloud_enabled(False)
+                    cloud.invalidate_cloud_connection()
+                assert self.config_entry is not None
+                self.config_entry.async_start_reauth(self.hass)
+                return
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
                 translation_key="account_invalid_auth",
             ) from err
         except MaestroConnectionException as err:
+            self._tick_transports()
+            if any(
+                state.effective is not BleConnectionPreference.CLOUD_ONLY
+                for state in self.transports.values()
+            ):
+                if err.retry_after is not None:
+                    self.cloud_retry_at = self.hass.loop.time() + err.retry_after
+                    for cloud in self._account.stoves.values():
+                        cloud.set_cloud_enabled(False)
+                        cloud.invalidate_cloud_connection()
+                _LOGGER.warning(
+                    "Cloud update failed while an independent BLE path is eligible: %s",
+                    err,
+                )
+                return
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="account_cannot_connect",
                 translation_placeholders={"error": str(err)},
                 retry_after=err.retry_after,
             ) from err
+        self._tick_transports()
 
         assert self.config_entry is not None
         registry = dr.async_get(self.hass)
@@ -275,6 +778,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
     async def async_shutdown(self) -> None:
         """Cancel shared post-command work along with ordinary polling on unload."""
         self._commands_stopped = True
+        await self.async_stop_transports()
         if (task := self._command_refresh_task) is not None:
             task.cancel()
             with suppress(asyncio.CancelledError):
@@ -301,7 +805,9 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             if self._cloud_stoves.get(code) is not cloud_stove:
                 self._cloud_stoves[code] = cloud_stove
                 self._stoves[code] = _create_stove(
-                    cloud_stove, partial(self._has_ble_association, cloud_stove)
+                    cloud_stove,
+                    partial(self._has_ble_association, cloud_stove),
+                    partial(self._ble_connected, code),
                 )
             elif (
                 cloud_stove._model_features is not None
@@ -310,6 +816,8 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 self._stoves[code].features = get_cloud_features(
                     cloud_stove, lambda: dt_util.DEFAULT_TIME_ZONE
                 )
+            if (state := self.transports.get(code)) is not None:
+                self._wire_room_reading(code, self._stoves[code], state)
         return {
             code: self._stoves[code]
             for code in dict.fromkeys((*cloud_stoves, *self.saved_models))
@@ -364,10 +872,15 @@ class MczCountersCoordinator(DataUpdateCoordinator[CountersData]):
 
     async def _async_update_data(self) -> CountersData:
         """Keep optional statistics failures separate from account controls."""
+        if not self.stove.cloud_enabled:
+            raise UpdateFailed("Cloud statistics are inactive for this stove")
         try:
-            counters = await self._controller.get_counters_for_stove(
-                self.stove.Id, self.stove.Name
-            )
+            async with self.stove.cloud_operation():
+                counters = await self._controller.get_counters_for_stove(
+                    self.stove.Id, self.stove.Name
+                )
+        except FeatureUnavailable as err:
+            raise UpdateFailed("Cloud statistics are inactive for this stove") from err
         except MaestroAuthenticationException as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
@@ -432,6 +945,8 @@ class MczConsumptionCoordinator(DataUpdateCoordinator[ConsumptionData]):
 
     async def _async_update_data(self) -> ConsumptionData:
         """Request only the week needed to find yesterday's exact dated bucket."""
+        if not self.stove.cloud_enabled:
+            raise UpdateFailed("Cloud history is inactive for this stove")
         if self._time_zone is None:
             self._time_zone = await dt_util.async_get_time_zone(
                 self.stove.time_zone_iana or self.hass.config.time_zone
@@ -445,9 +960,12 @@ class MczConsumptionCoordinator(DataUpdateCoordinator[ConsumptionData]):
             self._schedule_midnight()
         day = self.yesterday
         try:
-            history = await self._controller.get_consumption_for_stove(
-                self.stove.UniqueCode, day
-            )
+            async with self.stove.cloud_operation():
+                history = await self._controller.get_consumption_for_stove(
+                    self.stove.UniqueCode, day
+                )
+        except FeatureUnavailable as err:
+            raise UpdateFailed("Cloud history is inactive for this stove") from err
         except MaestroAuthenticationException as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,

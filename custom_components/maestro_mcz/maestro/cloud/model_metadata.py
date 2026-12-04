@@ -39,9 +39,10 @@ def _object(value: object, fields: set[str], context: str) -> dict[str, object]:
 
 
 def _text(value: object, context: str, *, nullable: bool = True) -> str | None:
+    """Preserve optional DTO text; confirmed identity and timestamps must be nonempty."""
     if value is None and nullable:
         return None
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str) or (not nullable and not value.strip()):
         raise SavedModelError(f"Invalid saved {context}")
     return value
 
@@ -60,7 +61,27 @@ def _strings(value: object, context: str) -> list[str] | None:
     return cast(list[str], value).copy()
 
 
-def _control(value: object) -> JsonObject:
+def _bound(value: object, context: str) -> str | int | float | None:
+    """Validate storage types, not whether a control has usable adjustment limits.
+
+    Empty or unparseable text is representable Cloud metadata. The shared model
+    decoder defers that control; rejecting its entire stove here loses parity.
+    Native nonfinite numbers and booleans are not valid numeric metadata.
+    """
+    if isinstance(value, bool):
+        raise SavedModelError(f"Invalid saved {context}")
+    if isinstance(value, (int, float)):
+        try:
+            finite = isfinite(value)
+        except OverflowError as error:
+            raise SavedModelError(f"Invalid saved {context}") from error
+        if not finite:
+            raise SavedModelError(f"Invalid saved {context}")
+        return value
+    return _text(value, context)
+
+
+def _control(value: object, *, path: str) -> JsonObject:
     data = _object(
         value,
         {
@@ -85,18 +106,9 @@ def _control(value: object) -> JsonObject:
         )
     ):
         raise SavedModelError("Invalid saved control mappings")
-    minimum = _text(data["min"], "minimum")
-    maximum = _text(data["max"], "maximum")
+    minimum = _bound(data["min"], f"minimum at {path}.min")
+    maximum = _bound(data["max"], f"maximum at {path}.max")
     kind = _text(data["type"], "control type")
-    if kind in {"int", "double"}:
-        try:
-            bounds = [float(bound) for bound in (minimum, maximum) if bound is not None]
-        except (ValueError, OverflowError) as error:
-            raise SavedModelError("Invalid saved numeric bounds") from error
-        if any(not isfinite(bound) for bound in bounds) or (
-            len(bounds) == 2 and bounds[0] > bounds[1]
-        ):
-            raise SavedModelError("Invalid saved numeric bounds")
     return {
         "SensorName": _text(data["sensor_name"], "sensor name"),
         "Type": kind,
@@ -110,7 +122,7 @@ def _control(value: object) -> JsonObject:
     }
 
 
-def _group(value: object) -> JsonObject:
+def _group(value: object, *, index: int) -> JsonObject:
     data = _object(
         value,
         {
@@ -131,7 +143,13 @@ def _group(value: object) -> JsonObject:
     return {
         "Timed": _boolean(data["timed"], "group timing"),
         "ConfigurationName": _text(data["configuration_name"], "group name"),
-        "Configurations": [_control(control) for control in controls],
+        "Configurations": [
+            _control(
+                control,
+                path=f"model.model_configurations[{index}].configurations[{control_index}]",
+            )
+            for control_index, control in enumerate(controls)
+        ],
         "ConfigurationId": _text(data["configuration_id"], "group ID"),
         "Limitations": limitations,
     }
@@ -183,7 +201,9 @@ def parse_saved_model(data: object, request: SavedModelRequest) -> SavedModelDef
         raise SavedModelError("Saved model requires a command-group list")
     parsed = Model(
         {
-            "ModelConfigurations": [_group(group) for group in groups],
+            "ModelConfigurations": [
+                _group(group, index=index) for index, group in enumerate(groups)
+            ],
             "ModelName": _text(model["model_name"], "model name"),
             "ModelId": expected["model_id"],
             "SensorSetTypeId": expected["sensor_set_type_id"],

@@ -22,6 +22,7 @@ from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowContext,
     ConfigFlowResult,
+    OptionsFlow,
 )
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
@@ -29,6 +30,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
@@ -68,6 +70,23 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
         vol.Required(CONF_PASSWORD): str,
     }
 )
+
+
+def _connection_preference_schema(preference: str) -> vol.Schema:
+    """Use the same native single-choice control for setup and later changes."""
+    return vol.Schema(
+        {
+            vol.Required(
+                CONF_CONNECTION_PREFERENCE, default=preference
+            ): SelectSelector(
+                SelectSelectorConfig(
+                    options=[choice.value for choice in BleConnectionPreference],
+                    mode=SelectSelectorMode.LIST,
+                    translation_key="ble_connection_preference",
+                )
+            )
+        }
+    )
 
 
 async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, Any]:
@@ -119,9 +138,13 @@ class MCZConfigFlow(ConfigFlow, domain=DOMAIN):
         self._ble_serial: str | None = None
         self._ble_match: tuple[str, str] | None = None
         self._ble_unsubscribe: Callable[[], None] | None = None
-        self._ble_connection_preference = (
-            BleConnectionPreference.CLOUD_WITH_BLE_FAILOVER
-        )
+        self._ble_connection_preference = BleConnectionPreference.CLOUD_ONLY
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> MczOptionsFlow:
+        """Offer per-stove connection settings through Home Assistant."""
+        return MczOptionsFlow()
 
     @callback
     def async_remove(self) -> None:
@@ -597,21 +620,8 @@ class MCZConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_ble_review()
         return self.async_show_form(
             step_id="ble_connection_preference",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_CONNECTION_PREFERENCE,
-                        default=self._ble_connection_preference.value,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=[
-                                choice.value for choice in BleConnectionPreference
-                            ],
-                            mode=SelectSelectorMode.LIST,
-                            translation_key="ble_connection_preference",
-                        )
-                    )
-                }
+            data_schema=_connection_preference_schema(
+                self._ble_connection_preference.value
             ),
             description_placeholders=self._ble_placeholders(),
         )
@@ -619,7 +629,7 @@ class MCZConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_ble_review(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Persist only a confirmed association; existing Cloud runtime stays unchanged."""
+        """Activate the selected mode only after confirming the verified association."""
         if not async_is_preview_feature_enabled(self.hass, DOMAIN, PREVIEW_BLE_PAIRING):
             return self.async_abort(reason="ble_disabled")
         if self._ble_match is not None and not self._ble_match_is_current():
@@ -682,6 +692,8 @@ class MCZConfigFlow(ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
         return self.async_create_entry(
             title=self._ble_credentials[CONF_USERNAME],
+            description="ble_associated",
+            description_placeholders=self._ble_placeholders(),
             data={
                 **self._ble_credentials,
                 CONF_BLE_ASSOCIATIONS: {self._ble_serial: association},
@@ -771,6 +783,122 @@ class MCZConfigFlow(ConfigFlow, domain=DOMAIN):
         # 3. If not already there, create the entry
         return self.async_create_entry(
             title=f"Hub ({import_data[CONF_HOST]})", data=import_data
+        )
+
+
+class MczOptionsFlow(OptionsFlow):
+    """Edit one verified stove without replacing unrelated account settings."""
+
+    def __init__(self) -> None:
+        self._entry: ConfigEntry | None = None
+        self._credentials: dict[str, Any] = {}
+        self._unique_id: str | None = None
+        self._stove_code: str | None = None
+        self._association: dict[str, Any] | None = None
+
+    @staticmethod
+    def _verified_associations(entry: ConfigEntry) -> dict[str, dict[str, Any]]:
+        """Accept saved physical-identity records without needing an online stove."""
+        if entry.source == SOURCE_IMPORT or MOCKED_FOLDER in entry.data:
+            return {}
+        associations = entry.data.get(CONF_BLE_ASSOCIATIONS)
+        if not isinstance(associations, Mapping):
+            return {}
+        return {
+            code: dict(association)
+            for code, association in associations.items()
+            if isinstance(code, str)
+            and code
+            and isinstance(association, Mapping)
+            and association.get("serial_number") == code
+            and all(
+                isinstance(association.get(key), str) and association[key].strip()
+                for key in ("address", "model_id", "sensor_set_type_id")
+            )
+        }
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Let the user choose a saved stove even while the Labs pilot is off."""
+        entry = self.hass.config_entries.async_get_entry(self._config_entry_id)
+        if entry is None:
+            return self.async_abort(reason="ble_account_changed")
+        associations = self._verified_associations(entry)
+        if not associations:
+            return self.async_abort(reason="ble_no_associations")
+        if user_input is not None:
+            code = user_input["stove"]
+            if code not in associations:
+                return self.async_abort(reason="ble_association_changed")
+            self._entry = entry
+            self._unique_id = entry.unique_id
+            self._credentials = {
+                key: entry.data.get(key) for key in (CONF_USERNAME, CONF_PASSWORD)
+            }
+            self._stove_code = code
+            self._association = associations[code]
+            return await self.async_step_connection_preference()
+        registry = dr.async_get(self.hass)
+        choices: list[SelectOptionDict] = []
+        for code in associations:
+            device = registry.async_get_device_by_identifier(
+                (DOMAIN, code), entry.entry_id
+            )
+            name = (device.name_by_user or device.name) if device else None
+            choices.append(
+                {"value": code, "label": f"{name} ({code})" if name else code}
+            )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("stove"): SelectSelector(
+                        SelectSelectorConfig(
+                            options=choices, mode=SelectSelectorMode.LIST
+                        )
+                    )
+                }
+            ),
+        )
+
+    async def async_step_connection_preference(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Revalidate and atomically change only the selected saved association."""
+        entry = self.hass.config_entries.async_get_entry(self._config_entry_id)
+        if (
+            entry is None
+            or entry is not self._entry
+            or entry.unique_id != self._unique_id
+            or any(
+                entry.data.get(key) != value for key, value in self._credentials.items()
+            )
+        ):
+            return self.async_abort(reason="ble_account_changed")
+        assert self._stove_code is not None and self._association is not None
+        current = self._verified_associations(entry).get(self._stove_code)
+        if current is None or current != self._association:
+            return self.async_abort(reason="ble_association_changed")
+        if user_input is not None:
+            preference = BleConnectionPreference(user_input[CONF_CONNECTION_PREFERENCE])
+            associations = {
+                **entry.data[CONF_BLE_ASSOCIATIONS],
+                self._stove_code: {
+                    **current,
+                    CONF_CONNECTION_PREFERENCE: preference.value,
+                },
+            }
+            self.hass.config_entries.async_update_entry(
+                entry, data={**entry.data, CONF_BLE_ASSOCIATIONS: associations}
+            )
+            return self.async_create_entry(title="", data=dict(entry.options))
+        preference = current.get(
+            CONF_CONNECTION_PREFERENCE, BleConnectionPreference.CLOUD_ONLY.value
+        )
+        return self.async_show_form(
+            step_id="connection_preference",
+            data_schema=_connection_preference_schema(preference),
         )
 
 

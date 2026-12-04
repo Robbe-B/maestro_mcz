@@ -2,6 +2,7 @@
 
 import json
 import os
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -21,6 +22,9 @@ from custom_components.maestro_mcz.maestro.cloud.controller.mocked_controller im
     MockedController,
     _load_mocked_file,
 )
+from custom_components.maestro_mcz.maestro.diagnostics_formats import (
+    parse_diagnostics_file,
+)
 
 
 @pytest.fixture
@@ -28,6 +32,44 @@ def mocked(tmp_path):
     """Start a mocked controller with an empty folder, not a real cloud account."""
     mocked_controller = MockedController(str(tmp_path))
     return mocked_controller
+
+
+@pytest.fixture
+def versioned_report(stove):
+    """Keep raw Cloud replies separate from shared identity and saved model details."""
+    return {
+        "schema_version": 1,
+        "captured_at": "2026-12-04T12:00:00+00:00",
+        "configuration": {"entry": {}, "options": {}},
+        "devices": {
+            "Living Room": {
+                "identity": {
+                    "name": stove.Name,
+                    "unique_code": "**REDACTED**",
+                    "serial_number": "**REDACTED**",
+                    "model_name": stove.Model.model_name,
+                },
+                "model": {
+                    "model_id": stove.ModelId,
+                    "sensor_set_type_id": stove.SensorSetTypeId,
+                    "source": "cloud",
+                    "fetched_at": None,
+                    "definition": asdict(stove.Model),
+                    "deferred_features": {},
+                },
+                "connection": {"active_transport": "cloud"},
+                "cloud": {
+                    "device_id": stove.Id,
+                    "connection": {"configured": True, "connected": False},
+                    "State": asdict(stove.State),
+                    "Status": asdict(stove.Status),
+                    "consumption": None,
+                    "counters": None,
+                },
+                "ble": {"connection": {}, "snapshot": {}},
+            }
+        },
+    }
 
 
 async def test_mocked_does_not_claim_current_cloud_membership(mocked):
@@ -44,6 +86,7 @@ async def test_mocked_does_not_claim_current_cloud_membership(mocked):
     read_reports.assert_not_called()
 
 
+@pytest.mark.parametrize("report_format", ["legacy", "versioned", "versioned-wrapped"])
 @pytest.mark.parametrize(
     "consumption,expected_value,firmware,expected_firmware",
     [
@@ -64,11 +107,25 @@ async def test_diagnostics_mocked_round_trip(
     expected_value,
     firmware,
     expected_firmware,
+    report_format,
+    versioned_report,
 ):
     """Read old and new diagnostics formats without needing the owner's physical stove."""
     # 1. Save an example stove report and a directory that should be ignored.
+    saved_consumption = (
+        consumption
+        | {
+            "last_update_success": True,
+            "consumption_date": "2026-11-12",
+            "last_successful_update": "2026-11-13T00:00:00+00:00",
+        }
+        if consumption is not None
+        else None
+    )
     payload = {
         "data": {
+            "config_entry_data": {},
+            "options": {},
             "devices": {
                 "Living Room": {
                     "coordinator.stove_data": {
@@ -76,16 +133,33 @@ async def test_diagnostics_mocked_round_trip(
                         "Name": stove.Name,
                         "ModelId": stove.ModelId,
                         "SensorSetTypeId": stove.SensorSetTypeId,
+                        "UniqueCode": "**REDACTED**",
                         "Model": asdict(stove.Model),
                         "State": asdict(stove.State),
                         "Status": asdict(stove.Status) | {"sm_vs_app": firmware},
                     },
                 }
-            }
+            },
         }
     }
-    if consumption is not None:
-        payload["data"]["devices"]["Living Room"]["consumption"] = consumption
+    if saved_consumption is not None:
+        payload["data"]["devices"]["Living Room"]["consumption"] = saved_consumption
+    saved_counters = {
+        "values": {"num_acc": 0, "cont_tot_t_lavoro": 1234, "ore_prox_manut": None},
+        "last_update_success": True,
+        "last_successful_update": "2026-11-13T00:00:00+00:00",
+    }
+    payload["data"]["devices"]["Living Room"]["counters"] = saved_counters
+    if report_format != "legacy":
+        saved_cloud = versioned_report["devices"]["Living Room"]["cloud"]
+        saved_cloud["Status"]["sm_vs_app"] = firmware
+        saved_cloud["consumption"] = saved_consumption
+        saved_cloud["counters"] = saved_counters
+        payload = (
+            {"data": versioned_report}
+            if report_format == "versioned-wrapped"
+            else versioned_report
+        )
     report_file = tmp_path / "synthetic.json"
     report_file.write_text(json.dumps(payload), encoding="utf-8")
     (tmp_path / "ignored_directory").mkdir()
@@ -97,14 +171,22 @@ async def test_diagnostics_mocked_round_trip(
     mocked_stove = discovered_stoves[0]
     assert mocked_stove.node.unique_code == "Living Room_device-1_model-1"
     assert mocked.is_authenticated
+    imported_report = _load_mocked_file(str(report_file))
+    imported_device = imported_report["data"]["devices"]["Living Room"]
+    assert imported_device.get("consumption") == saved_consumption
+    assert imported_device["counters"] == saved_counters
     # 3. Mockeded readings match the report; an unknown stove has no readings.
     mocked_model = await mocked.get_stove_model_for_stove("model-1", "Living Room")
     mocked_state = await mocked.get_stove_state_for_stove("device-1", "Living Room")
     mocked_status = await mocked.get_stove_status_for_stove("device-1", "Living Room")
-    assert mocked_model.model_name == stove.Model.model_name
-    assert mocked_state.temp_amb_install == 20.5
+    assert asdict(mocked_model) == asdict(stove.Model)
+    assert asdict(mocked_state) == asdict(stove.State)
     assert mocked_status.sm_sn == mocked_stove.node.unique_code
     assert mocked_status.sm_vs_app == expected_firmware
+    assert asdict(mocked_status) == asdict(stove.Status) | {
+        "sm_sn": mocked_stove.node.unique_code,
+        "sm_vs_app": expected_firmware,
+    }
     missing_model = await mocked.get_stove_model_for_stove("missing", "unknown")
     missing_state = await mocked.get_stove_state_for_stove("missing", "unknown")
     missing_status = await mocked.get_stove_status_for_stove("missing", "unknown")
@@ -120,6 +202,10 @@ async def test_diagnostics_mocked_round_trip(
     )
     assert mocked_consumption.consumption_for_date(requested_day) == expected_value
     assert unknown_consumption.days == ()
+    mocked_counters = await mocked.get_counters_for_stove("device-1", "Living Room")
+    assert mocked_counters.num_acc == 0
+    assert mocked_counters.cont_tot_t_lavoro == 1234
+    assert mocked_counters.ore_prox_manut is None
 
     # 4. Commands can exercise callbacks, but the mocked controller sends no requests.
     callback = Mock()
@@ -227,6 +313,142 @@ async def test_invalid_mocked_file_is_reported(mocked, tmp_path, caplog):
     assert "Mocked controller failed" in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("field", "omit"),
+    [
+        ("State", False),
+        ("State", True),
+        ("Status", False),
+        ("Status", True),
+        ("Model", False),
+    ],
+)
+async def test_versioned_missing_replies_remain_unknown(
+    mocked, tmp_path, versioned_report, field, omit
+):
+    """Keep absent observations unknown instead of fabricating successful Cloud replies."""
+    # 1. A legitimate download has not received one of its Cloud replies yet.
+    device = versioned_report["devices"]["Living Room"]
+    if field == "Model":
+        device["model"]["definition"] = None
+    elif omit:
+        del device["cloud"][field]
+    else:
+        device["cloud"][field] = None
+    report_file = tmp_path / "incomplete.json"
+    report_file.write_text(json.dumps(versioned_report), encoding="utf-8")
+
+    # 2. Load available identity, replies, and optional history independently.
+    stove_infos = await mocked.retrieve_linked_stove_infos()
+    restored_model = await mocked.get_stove_model_for_stove("model-1", "Living Room")
+    restored_state = await mocked.get_stove_state_for_stove("device-1", "Living Room")
+    restored_status = await mocked.get_stove_status_for_stove("device-1", "Living Room")
+
+    # 3. Missing data stays None while other genuine replies remain accessible.
+    assert len(stove_infos) == 1
+    assert (restored_model is None) is (field == "Model")
+    assert (restored_state is None) is (field == "State")
+    assert (restored_status is None) is (field == "Status")
+
+
+async def test_cloudless_device_is_skipped_without_losing_cloud_replay(
+    mocked, tmp_path, versioned_report, caplog
+):
+    """Explain why a saved-only device cannot replay Cloud without hiding a valid neighbor."""
+    # 1. One device has a model and Bluetooth snapshot but no Cloud observations.
+    devices = versioned_report["devices"]
+    devices["Saved-only device"] = devices["Living Room"] | {"cloud": None}
+    report_file = tmp_path / "mixed.json"
+    report_file.write_text(json.dumps(versioned_report), encoding="utf-8")
+
+    # 2. Replay only records that actually contain a Cloud snapshot.
+    stove_infos = await mocked.retrieve_linked_stove_infos()
+
+    # 3. Keep the genuine Cloud device, never invent a serial or Cloud replies.
+    assert len(stove_infos) == 1
+    assert stove_infos[0].node.unique_code == "Living Room_device-1_model-1"
+    assert "Saved-only device: no Cloud snapshot to replay" in caplog.text
+
+
+async def test_malformed_consumption_is_rejected(mocked, tmp_path, versioned_report):
+    """Reject an invalid saved history instead of inventing a consumption reading."""
+    # 1. The device has genuine Cloud replies but its saved history is malformed.
+    versioned_report["devices"]["Living Room"]["cloud"]["consumption"] = []
+    report_file = tmp_path / "invalid-history.json"
+    report_file.write_text(json.dumps(versioned_report), encoding="utf-8")
+    stove_infos = await mocked.retrieve_linked_stove_infos()
+
+    # 2. Reading history identifies the invalid type rather than returning a value.
+    with pytest.raises(TypeError, match="Consumption diagnostics must be an object"):
+        await mocked.get_consumption_for_stove(
+            stove_infos[0].node.unique_code, date(2026, 11, 12)
+        )
+
+
+@pytest.mark.parametrize("version", [0, 2, "1", True, None, 1.0])
+def test_explicit_unsupported_diagnostics_versions_are_rejected(version):
+    """Reject unknown versions rather than guessing that their fields follow an older layout."""
+    # 1. An export explicitly declares an unsupported version or version type.
+    payload = {"schema_version": version, "devices": {}}
+
+    # 2. The shared input boundary rejects it before any transport reads fields.
+    with pytest.raises(ValueError, match="Unsupported diagnostics schema_version"):
+        parse_diagnostics_file({"data": payload})
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [],
+        {"data": []},
+        {"devices": []},
+        {"devices": {"Living Room": []}},
+        {"devices": {"Living Room": {}}},
+        {"schema_version": 1, "devices": []},
+        {"schema_version": 1, "devices": {"Living Room": []}},
+        {"format": "maestro_ble_registers", "version": 1, "devices": {}},
+    ],
+)
+def test_unrecognized_diagnostics_structure_is_rejected(payload):
+    """Keep broken downloads and standalone BLE recordings out of Cloud replay."""
+    # 1. The input is malformed or belongs to the separate BLE-recording format.
+    # 2. Fail at the shared boundary, not later while constructing a Cloud response.
+    with pytest.raises((TypeError, ValueError)):
+        parse_diagnostics_file(payload)
+
+
+@pytest.mark.parametrize("field", ["identity", "model", "connection", "cloud", "ble"])
+def test_versioned_device_containers_must_be_objects(versioned_report, field):
+    """Reject malformed version-one sections rather than searching for legacy aliases."""
+    # 1. A declared version-one device contains an invalid section.
+    versioned_report["devices"]["Living Room"][field] = []
+
+    # 2. The shared reader names the invalid section before transport replay starts.
+    with pytest.raises(TypeError, match=field):
+        parse_diagnostics_file(versioned_report)
+
+
+@pytest.mark.parametrize("field", ["State", "Status", "Model", "Id"])
+def test_versioned_cloud_replay_rejects_malformed_raw_fields(
+    tmp_path, versioned_report, field
+):
+    """Reject corrupt raw replies and unusable IDs instead of manufacturing replay data."""
+    # 1. The layout is recognized, but a Cloud-specific field cannot be replayed.
+    device = versioned_report["devices"]["Living Room"]
+    if field == "Model":
+        device["model"]["definition"] = []
+    elif field == "Id":
+        device["cloud"]["device_id"] = None
+    else:
+        device["cloud"][field] = []
+    report_file = tmp_path / "malformed.json"
+    report_file.write_text(json.dumps(versioned_report), encoding="utf-8")
+
+    # 2. Cloud's owning input boundary refuses to construct fake typed responses.
+    with pytest.raises((TypeError, ValueError)):
+        _load_mocked_file(str(report_file))
+
+
 @pytest.mark.parametrize("valid_report", [True, False], ids=["valid", "broken"])
 async def test_report_loading_runs_off_event_loop_and_closes_file(
     mocked, tmp_path, caplog, valid_report
@@ -242,11 +464,12 @@ async def test_report_loading_runs_off_event_loop_and_closes_file(
     report_handles = []
     original_load = json.load
 
+    @contextmanager
     def tracked_open(file_path):
         opened_on.append(get_ident())
-        handle = open(file_path)
-        report_handles.append(handle)
-        return handle
+        with open(file_path) as handle:
+            report_handles.append(handle)
+            yield handle
 
     def tracked_load(handle):
         parsed_on.append(get_ident())

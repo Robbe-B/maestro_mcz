@@ -25,11 +25,13 @@ is not a direct local-network or Bluetooth test.
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ This Cloud report is not supplied by BLE.
 
 Created for every discovered stove. While the integration can reach the cloud,
 Disconnected means the stove is reported offline. If the cloud connection or account
 update fails, this indicator becomes unavailable.
+While the BLE pilot is active, Cloud uploads and requests for this stove pause.
+Do not treat an older Cloud assessment as a current direct connection check.
 
 For the direct Home Assistant-to-stove link, see
 [Integration to stove BLE connection](../bluetooth-connection/README.md).

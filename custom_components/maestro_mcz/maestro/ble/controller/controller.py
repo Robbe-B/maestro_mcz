@@ -1,21 +1,25 @@
-"""Temporary BLE identity checks and the unwired runtime controller boundary."""
+"""Explicit, serial-verified BLE lifecycle and read-only register access."""
 
+import logging
 import struct
+from collections.abc import Callable
+from datetime import UTC, datetime
 
 from bleak.backends.device import BLEDevice
+from bleak.exc import BleakError
 
 from ...features.identity import StoveIdentity
-from ..ble_client import MczBleClient, MczBleProtocolError
+from ..ble_client import MczBleClient, MczBleConnectionError, MczBleProtocolError
+from ..data import SERIAL_REGISTER, SERIAL_WORD_COUNT, BleData
 from .controller_interface import BleRegisterValues, MaestroBleControllerInterface
 
-_SERIAL_REGISTER = 0x0ADC
-_SERIAL_WORD_COUNT = 8
+_LOGGER = logging.getLogger(__name__)
 
 
 async def async_read_serial_number(client: MczBleClient) -> str:
     """Read the verified serial block; the caller owns the connection lifecycle."""
-    words = await client.read_registers(_SERIAL_REGISTER, _SERIAL_WORD_COUNT)
-    if len(words) != _SERIAL_WORD_COUNT or any(
+    words = await client.read_registers(SERIAL_REGISTER, SERIAL_WORD_COUNT)
+    if len(words) != SERIAL_WORD_COUNT or any(
         type(word) is not int or not 0 <= word <= 0xFFFF for word in words
     ):
         raise MczBleProtocolError("Invalid BLE serial-number register block")
@@ -45,10 +49,17 @@ async def async_identify_stove(device: BLEDevice) -> str:
 
 
 class MaestroBleController(MaestroBleControllerInterface):
-    """Reserve live BLE ownership without starting discovery or connections."""
+    """Own one verified read-only session; callers explicitly schedule retries."""
 
-    def __init__(self, identity: StoveIdentity) -> None:
+    def __init__(
+        self, identity: StoveIdentity, resolve_device: Callable[[], BLEDevice | None]
+    ) -> None:
         self._identity = identity
+        self._resolve_device = resolve_device
+        self._client = MczBleClient()
+        self._identified = False
+        self.address: str | None = None
+        self.data = BleData()
 
     @property
     def identity(self) -> StoveIdentity:
@@ -62,18 +73,45 @@ class MaestroBleController(MaestroBleControllerInterface):
 
     @property
     def is_connected(self) -> bool:
-        return False
+        return self._identified and self._client.is_connected
 
     async def async_start(self) -> None:
-        raise NotImplementedError("Live BLE connections are not implemented")
+        """Resolve a current HA device and verify physical identity before use."""
+        if self.is_connected:
+            return
+        device = self._resolve_device()
+        if device is None:
+            raise MczBleConnectionError("No connectable Bluetooth device is available")
+        self.address = device.address
+        try:
+            await self._client.connect(device)
+            if (
+                await async_read_serial_number(self._client)
+                != self.identity.unique_code
+            ):
+                raise MczBleProtocolError("BLE serial does not match the paired stove")
+            if not self._client.is_connected:
+                raise MczBleConnectionError("BLE disconnected during identification")
+            self._identified = True
+        except BaseException:
+            try:
+                await self.async_stop()
+            except (BleakError, TimeoutError):
+                _LOGGER.exception("BLE identification cleanup failed")
+            raise
 
     async def async_stop(self) -> None:
-        raise NotImplementedError("Live BLE connections are not implemented")
+        """Retain the client object if cleanup fails, preventing overlapping links."""
+        self._identified = False
+        await self._client.disconnect()
 
     async def read_registers(self, address: int, count: int) -> BleRegisterValues:
-        raise NotImplementedError(
-            "Live BLE controller register reads are not implemented"
-        )
+        if not self.is_connected:
+            raise MczBleConnectionError("BLE identity has not been verified")
+        words = await self._client.read_registers(address, count)
+        registers = BleRegisterValues(address, tuple(words), datetime.now(UTC), "live")
+        self.data = BleData((registers,))
+        return registers
 
     async def write_register(self, address: int, value: int) -> None:
         raise NotImplementedError(

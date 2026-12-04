@@ -21,7 +21,7 @@ displays **Connected** or **Disconnected**.
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ This Cloud indicator is not supplied by BLE.
 
 Created for every discovered stove. It remains available during connection failures so
 it can report Disconnected.
@@ -33,3 +33,6 @@ known assessment, not a continuous internet test. See
 
 It does not describe the
 [Integration to stove BLE connection](../bluetooth-connection/README.md).
+The pilot pauses this stove's Cloud requests while BLE is active, so this
+indicator cannot establish fresh stove data during that period.
+A saved connection mode is a preference, not the current connection state.

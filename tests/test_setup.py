@@ -533,6 +533,9 @@ async def test_update_authentication_starts_reauth(
 async def test_unload_platforms(hass, entry, result):
     """Report whether controls unloaded successfully so HA knows the account's state."""
     # 1. Let platform unloading succeed or fail for this account.
+    coordinator = Mock(spec=MczAccountCoordinator)
+    coordinator.async_stop_transports = AsyncMock(return_value=True)
+    entry.runtime_data = MczRuntimeData(account=None, coordinator=coordinator)
     with patch.object(
         hass.config_entries,
         "async_unload_platforms",
@@ -543,6 +546,7 @@ async def test_unload_platforms(hass, entry, result):
         unload_result = await async_unload_entry(hass, entry)
     # 3. Pass the result back to HA without hiding an unload failure.
     assert unload_result is result
+    coordinator.async_stop_transports.assert_awaited_once()
     unload.assert_awaited_once_with(entry, PLATFORMS)
 
 

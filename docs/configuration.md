@@ -11,18 +11,19 @@ You only need to add your account once, even if it has several stoves. You canno
 If a stove is missing, verify that it appears under the same account in the official app, then reload the integration after making account changes. See [missing devices and entities](troubleshooting.md#devices-or-entities-are-missing).
 
 > [!NOTE]
-> This setup requires the Maestro cloud and an internet connection. You do not need the stove's local network address or Bluetooth pairing.
+> Initial setup requires the Maestro cloud and an internet connection. Bluetooth is optional; the normal Cloud-only setup does not need pairing.
 
 ### Bluetooth discovery and pairing (Labs)
 
 After setting up your Maestro account, open **Settings > System > Labs** and turn
 on **Bluetooth discovery and pairing** under **Maestro MCZ**. It is off by default,
-and changes take effect without restarting Home Assistant. It is for M2 stoves
-only; M1 remains cloud-only.
+and changes take effect without restarting Home Assistant. This enables an
+**experimental, read-only failover pilot for M2 stoves**; M1 remains Cloud-only.
 
 Home Assistant needs a working Bluetooth adapter or proxy to discover nearby
-stoves. Turning the Labs feature on does not start a Bluetooth connection.
-Physical stove and adapter compatibility has not yet been verified.
+stoves. Turning the Labs feature on also activates previously saved explicit
+BLE modes. Physical stove and adapter compatibility has not yet been verified.
+Use **Cloud only** if you do not want the pilot to connect.
 
 For a known stove, the discovery prompt uses its Home Assistant name when its
 Bluetooth address is already known. Otherwise, it shows the advertised name.
@@ -36,32 +37,58 @@ MCZ app. Then select its name in Home Assistant and follow the pairing instructi
 on screen. The integration checks the model and serial number, disconnects, and
 asks you to choose a connection preference:
 
-| Preference | Intended behavior when BLE operation is available |
+| Connection mode | Behavior |
 |---|---|
-| **Cloud with BLE failover** (default) | Most complete features; the official MCZ app stays usable except during BLE failover. |
-| **BLE with Cloud failover** | Local control first; the official app cannot show current status or control the stove remotely while BLE is active. |
-| **BLE only (Cloud for initial setup only)** | Local control without Cloud failover; the same official-app limitation applies. |
+| **Cloud only (default)** | Existing Cloud readings and controls; no ongoing BLE connection. |
+| **Cloud with BLE failover** | Use Cloud first, then try BLE when Cloud cannot provide current stove data. Periodically disconnect BLE to check Cloud recovery. |
+| **BLE with Cloud failover** | Try BLE first; use Cloud if BLE fails and disconnects safely. |
+| **BLE only** | Use BLE without Cloud fallback. Initial account and identity setup still require Cloud. |
 
-An active BLE connection suppresses normal cloud traffic. Cloud-only history and
-statistics may be unavailable without cloud updates. Local BLE control is intended
-to respond quickly, but hardware compatibility and performance remain unverified.
-
-**This release only saves your preference.** Readings and controls still use the
-cloud, even if you select BLE only. BLE control and automatic failover are not
-implemented.
+> [!WARNING]
+> While BLE is active, **only the standalone Ambient temperature sensor works**.
+> All other stove readings and commands are unavailable, rather than displaying
+> old Cloud values or silently using Cloud. No BLE controls or thermostat-source
+> guesses are implemented. The stove stops normal Cloud uploads, so the official
+> MCZ app cannot show current status or control it remotely. This stove's Cloud
+> updates, consumption history and lifetime-statistics requests also pause.
 
 Choose **Save** on the final screen to remember the Bluetooth details and
 preference for this stove.
-Closing the dialog before saving leaves the account unchanged.
-Turning the Labs feature off stops discovery and any setup in progress,
-closes a temporary identification connection, and keeps previously saved details.
-Cloud readings and controls continue normally.
+Closing the dialog before saving leaves the account unchanged. The selected mode
+takes effect after saving, while Labs is enabled. Older pairings without a saved
+preference use Cloud only; existing explicit choices are kept, not reset.
+During the brief identity check, normal Cloud updates may pause.
 
-Saving these details does not enable Bluetooth readings, controls or automatic
-failover. An **Integration to stove BLE connection** indicator appears on the stove and shows
-**Disconnected** because no ongoing Bluetooth connection is started.
-Existing saved pairings without a preference keep their current Cloud behavior.
-During the brief identity check, normal cloud updates may pause.
+Turning Labs off stops BLE, discovery and any setup in progress, while retaining
+saved pairings and modes. Modes that allow Cloud can return to it after safe BLE
+cleanup. **BLE only stays unavailable**; turning Labs off does not grant Cloud
+fallback. If disconnection cannot be confirmed, the integration does not open a
+second connection or resume Cloud requests for that stove.
+
+### Change a paired stove's mode
+
+Open **Settings > Devices & services > Maestro MCZ**, choose the account's
+**Configure** action, select the paired stove, then select a connection mode and
+**Save**. Only that stove changes. These settings remain accessible with Labs
+off, so you can always select **Cloud only**.
+
+### Pilot timing and recovery
+
+The pilot normally checks readings every **10 seconds**. After connection
+failures, retries start after **30 seconds** and increase up to **5 minutes**.
+Missing or nonadvancing Cloud updates for about **60 seconds** can trigger
+Cloud-first failover.
+
+In Cloud-first mode, every **5 minutes** of BLE operation it disconnects BLE and
+allows up to **60 seconds** for Cloud recovery. Ambient temperature can be
+unavailable during this check. Cloud must report the stove connected and show
+two distinct updates newer than the last pre-disconnection update. Unchanged
+polls do not count as progress. If recovery is not established, BLE is tried again.
+
+This is a **provisional assumption**, not proof that the stove's readings are
+fresh. A successful Cloud request or an unchanged cached reply alone does not
+count as recovery. Hardware tests may reveal longer upload delays or different
+reconnection behavior. Never rely on this pilot for safety monitoring.
 
 ### Remove an unlinked stove
 
@@ -80,6 +107,9 @@ while they are advertising.
 
 Home Assistant normally requests updated stove data from the cloud every 10 seconds. This interval is the same for every account. There is no polling setting in the integration's options, and intervals saved in older versions no longer apply.
 
+For a stove using the BLE pilot, [the selected mode](#bluetooth-discovery-and-pairing-labs)
+determines which connection is polled; Cloud requests pause while BLE is active.
+
 The [lifetime statistics](entities.md#lifetime-statistics) and
 [Yesterday's consumption](entities/yesterdays-consumption/README.md) refresh hourly
 on separate schedules. Consumption history also refreshes at 00:05 in the
@@ -89,7 +119,8 @@ For a different schedule, follow Home Assistant's [custom polling instructions](
 
 ## Updates and response time
 
-This integration reads updates through the cloud, not directly from the stove.
+Normal readings and all commands use the cloud. The optional BLE pilot only reads
+the standalone Ambient temperature directly from the stove.
 
 After changing a setting, allow several seconds for the displayed value to update. Slow internet or cloud responses can add to the delay. More frequent updates do not guarantee a faster response to commands.
 
@@ -116,11 +147,20 @@ These indicators describe the Maestro cloud and Bluetooth links:
 |---|---|
 | **Integration to cloud connection** | Whether the integration's latest update for this stove could use the Maestro cloud with your account |
 | **Stove to cloud connection** | Whether the cloud reports the stove connected |
-| **Integration to stove BLE connection** | Whether the integration has an active Bluetooth connection to a stove with saved Bluetooth details; currently Disconnected |
+| **Integration to stove BLE connection** | Whether the integration owns an active direct Bluetooth connection to this verified M2 stove |
 
 These indicators show the last reported connection status, which may be out of date. The device indicator can itself be unavailable when the integration cannot reach the cloud. See [connection troubleshooting](troubleshooting.md#entities-are-unavailable-or-values-stop-updating).
 
-Cloud outages, internet problems, or changes to the Maestro service can interrupt control. This setup cannot control the stove without the cloud, and not every official app feature is available.
+The **selected mode** is your saved choice. The **effective mode** also reflects
+whether Labs and a verified pairing permit BLE. Neither proves a connection:
+the three indicators describe the actual, separately assessed links. A pairing
+or a nearby advertisement is not an active BLE connection. Cloud indicators
+cannot establish current stove status while BLE suppresses Cloud updates.
+
+Cloud outages, internet problems, or changes to the Maestro service can interrupt control.
+There are no BLE commands, even when the BLE connection indicator is Connected.
+Not every official app feature is available. See
+[pilot troubleshooting and diagnostics](troubleshooting.md#bluetooth-pilot-and-recovery).
 
 ---
 

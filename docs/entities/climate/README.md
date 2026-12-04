@@ -44,7 +44,12 @@ presets may not work; use Manual or Auto if that happens.
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ❌ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE climate readings and controls are not implemented.
+
+While the [read-only BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
+is active, this climate entity is unavailable. The standalone
+[Ambient temperature](../ambient-temperature/README.md) sensor is the only BLE
+reading; it is not used to guess the climate control's thermostat source.
 
 Available when your model provides a power control. A room target and presets appear
 only with valid limits or choices. Older M1 stoves also need a recognized firmware
