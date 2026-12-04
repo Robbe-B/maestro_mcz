@@ -1,4 +1,4 @@
-"""The app-confirmed standalone room-temperature reading, not thermostat selection."""
+"""The standalone room-temperature reading, not thermostat selection."""
 
 from datetime import UTC, datetime
 

@@ -340,7 +340,7 @@ provider or make BLE emulate Cloud live responses.
 # Shared transport direction
 
 Cloud supplies the existing full feature implementations. BLE has a hardened
-read-only controller and one app-confirmed standalone room-temperature reading.
+read-only controller and one standalone room-temperature reading.
 The experimental failover policy uses the existing composition/controller owners;
 do not add feature-source, router, manager, registry or duplicate stove layers.
 Composition attaches a stable cached operation to the existing room-temperature
@@ -402,7 +402,7 @@ units, scaling or support.
 serial and owns one read-only session. It supplies timestamped unsigned register
 blocks; writes explicitly raise `NotImplementedError`.
 `ble\readings.py` owns the standalone ambient-temperature register and decoding:
-word 806, signed big-endian 16-bit, divided by ten. This app-confirmed source is
+word 806, signed big-endian 16-bit, divided by ten. This standalone source is
 not the active thermostat probe. Firmware sentinel/source validity remains a
 provisional hardware-test assumption; do not invent a numeric cutoff.
 `async_read_serial_number` reads the verified serial register block and decodes
