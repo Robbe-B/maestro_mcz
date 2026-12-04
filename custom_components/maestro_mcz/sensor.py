@@ -223,17 +223,32 @@ async def async_setup_entry(
     coordinator: MczAccountCoordinator = entry.runtime_data.coordinator
     discovered_system_info: set[tuple[str, str]] = set()
     entities = []
+    discovered_readings: set[tuple[str, str]] = set()
     for stove in coordinator.stoves.values():
         entities.extend(_create_stove_entities(coordinator, stove))
+        discovered_readings.update(
+            (stove.UniqueCode, description.identity_suffix)
+            for _, description in sensor_features(coordinator, stove)
+        )
     entities.extend(_get_new_system_info_entities(coordinator, discovered_system_info))
     async_add_entities(entities)
 
     @callback
     def async_discover_system_info() -> None:
         """Add each text diagnostic once when the stove first reports its value."""
-        new_entities = _get_new_system_info_entities(
-            coordinator, discovered_system_info
+        new_entities: list[SensorEntity] = list(
+            _get_new_system_info_entities(coordinator, discovered_system_info)
         )
+        for stove in coordinator.stoves.values():
+            for feature, description in sensor_features(coordinator, stove):
+                identity = (stove.UniqueCode, description.identity_suffix)
+                if identity not in discovered_readings:
+                    discovered_readings.add(identity)
+                    new_entities.append(
+                        MczSensorEntity(
+                            coordinator, stove.UniqueCode, feature, description
+                        )
+                    )
         if new_entities:
             async_add_entities(new_entities)
 

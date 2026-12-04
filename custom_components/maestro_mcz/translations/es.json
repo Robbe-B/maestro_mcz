@@ -2,16 +2,17 @@
   "selector": {
     "ble_connection_preference": {
       "options": {
+        "cloud_only": "Solo nube (predeterminado)",
         "cloud_with_ble_failover": "Nube con failover a BLE",
         "ble_with_cloud_failover": "BLE con failover a la nube",
-        "ble_only": "Solo BLE (nube solo para la configuración inicial)"
+        "ble_only": "Solo BLE"
       }
     }
   },
   "preview_features": {
     "bluetooth_pairing": {
       "name": "Descubrimiento y vinculación Bluetooth",
-      "description": "Descubre estufas M2 cercanas y comprueba su identidad antes de guardar sus datos Bluetooth. Las lecturas y los controles siguen usando la nube; el control Bluetooth y el cambio automático de conexión no están disponibles. Desactivar esta función detiene la configuración, pero conserva los datos guardados."
+      "description": "Failover Bluetooth experimental de solo lectura para M2: BLE solo ofrece la temperatura ambiente. Las demás lecturas, todos los controles y el acceso remoto de la aplicación oficial no están disponibles con BLE activo. Solo nube es el valor predeterminado; las opciones BLE guardadas se activan al habilitarlo. La compatibilidad y la recuperación requieren pruebas reales. Desactivarlo detiene BLE y la configuración, conservando los datos: los modos con nube vuelven a ella tras una desconexión segura; Solo BLE queda sin servicio."
     }
   },
   "config": {
@@ -22,12 +23,12 @@
     "step": {
       "bluetooth_existing_confirm": {
         "title": "Configurar Bluetooth",
-        "description": "Configura Bluetooth para **{name}** con tu cuenta Maestro guardada **{account}**. No necesitas iniciar sesión de nuevo.\n\nEsta configuración experimental recuerda la conexión Bluetooth para más adelante. Las lecturas y los controles siguen usando la nube; el cambio automático aún no está disponible. Solo para estufas M2.",
+        "description": "Configura Bluetooth para **{name}** con tu cuenta Maestro guardada **{account}**. No necesitas iniciar sesión de nuevo.\n\nFailover experimental de solo lectura para M2. Con BLE activo solo está disponible la temperatura ambiente: sin controles, otras lecturas ni acceso remoto de la aplicación. La compatibilidad y la recuperación de la nube requieren pruebas. Solo nube es el valor predeterminado.",
         "submit": "Continuar"
       },
       "bluetooth_confirm": {
         "title": "Configurar Bluetooth",
-        "description": "Se ha encontrado **{name}**. Ahora usa la cuenta Maestro de la aplicación MCZ.\n\nEsta configuración experimental recuerda la conexión Bluetooth para más adelante. Las lecturas y los controles siguen usando la nube; el cambio automático aún no está disponible. Solo para estufas M2.",
+        "description": "Se ha encontrado **{name}**. Ahora usa la cuenta Maestro de la aplicación MCZ.\n\nFailover experimental de solo lectura para M2. Con BLE activo solo está disponible la temperatura ambiente: sin controles, otras lecturas ni acceso remoto de la aplicación. La compatibilidad y la recuperación de la nube requieren pruebas. Solo nube es el valor predeterminado.",
         "submit": "Continuar"
       },
       "ble_account": {
@@ -79,7 +80,7 @@
       },
       "ble_connection_preference": {
         "title": "Preferencia de conexión para {name}",
-        "description": "**Solo una preferencia:** esta versión sigue usando la nube. El control BLE y el failover automático no están implementados.\n\nUna conexión BLE activa suprime el tráfico normal de la nube: la aplicación oficial MCZ no puede mostrar el estado actual ni controlar la estufa a distancia.\n\nPriorizar la nube ofrece más funciones y permite usar la aplicación, salvo durante el failover a BLE. Priorizar BLE está pensado para un control local ágil cuando esté implementado. El historial y las estadísticas de la nube pueden no estar disponibles sin actualizaciones de la nube.",
+        "description": "**Solo nube** mantiene el funcionamiento actual. Los otros modos activan el failover experimental de solo lectura con Labs habilitado; también se activan las opciones BLE guardadas anteriormente.\n\nCon BLE activo solo está disponible el sensor independiente de temperatura ambiente. Las demás lecturas y todos los comandos no están disponibles, sin enviarse silenciosamente por la nube. Se pausan los envíos de la estufa a la nube y sus consultas, historial y estadísticas. La aplicación oficial MCZ pierde el estado actual y el control remoto.\n\nLa compatibilidad y la recuperación requieren pruebas. Desactivar Labs detiene BLE: los modos con nube vuelven a ella tras una desconexión segura; Solo BLE queda sin servicio, sin recurrir a la nube.",
         "data": {
           "connection_preference": "Preferencia de conexión"
         },
@@ -90,7 +91,7 @@
       },
       "ble_review": {
         "title": "¿Guardar los datos Bluetooth?",
-        "description": "Las comprobaciones de **{name}** en **{account}** se han completado correctamente.\n\nDirección Bluetooth: **{address}**. La conexión Bluetooth ya está cerrada.\n\nElige **Guardar** para recordar estos datos y tu preferencia de conexión o cierra esta ventana para no cambiar nada.\n\nLas lecturas y los controles siguen usando la nube. El control BLE y el failover automático no están implementados.",
+        "description": "Las comprobaciones de **{name}** en **{account}** se han completado correctamente.\n\nDirección Bluetooth: **{address}**. La conexión de identificación ya está cerrada.\n\n**Guardar** conserva los datos y aplica el modo elegido. Cerrar deja todo sin cambios. Solo nube mantiene el funcionamiento actual; los modos BLE se activan con Labs habilitado.\n\nBLE es experimental y de solo lectura: solo ofrece temperatura ambiente. Las demás lecturas y todos los comandos no están disponibles con BLE activo. Se pausan las actualizaciones de la nube, el historial, las estadísticas y el acceso remoto de la aplicación. La compatibilidad y la recuperación requieren pruebas.",
         "submit": "Guardar"
       },
       "user": {
@@ -130,18 +131,42 @@
       "ble_invalid_auth": "No se pudo iniciar sesión en Maestro. Comprueba tus datos de acceso de MCZ. Para una cuenta guardada, actualízalos en Home Assistant y reinicia esta configuración.",
       "ble_cannot_connect": "No se pudo acceder a Maestro. Comprueba tu conexión a internet e inténtalo de nuevo. Si tampoco funciona la aplicación MCZ, espera a que se restablezca el servicio."
     },
+    "create_entry": {
+      "ble_associated": "Datos Bluetooth y modo guardados para {name} en {account} ({address}). Solo nube mantiene el funcionamiento actual; los modos BLE se activan con Labs. BLE experimental solo ofrece temperatura ambiente. Las demás lecturas, todos los controles y el acceso remoto de la aplicación no están disponibles con BLE activo. La compatibilidad y la recuperación requieren pruebas."
+    },
     "abort": {
       "ble_match_changed": "Los datos de la estufa o de la cuenta han cambiado. Reinicia la configuración Bluetooth. No se ha guardado nada.",
       "ble_stove_configured": "Una estufa de esta cuenta ya está en Home Assistant. Empieza de nuevo con su cuenta Maestro guardada. No se ha añadido ningún duplicado.",
-      "ble_disabled": "El descubrimiento Bluetooth experimental está desactivado.",
+      "ble_disabled": "El failover y la vinculación Bluetooth experimentales están desactivados.",
       "ble_not_connectable": "Home Assistant no puede conectarse a este dispositivo Bluetooth. Comprueba tu adaptador o proxy y repite la búsqueda.",
       "ble_already_associated": "Los datos Bluetooth de esta estufa ya están guardados. No necesitas configurar nada más.",
       "ble_account_changed": "La cuenta ha cambiado o se ha eliminado. Reinicia la configuración Bluetooth. No se ha guardado nada.",
-      "ble_associated": "Datos Bluetooth y preferencia de conexión guardados para {name} en {account} ({address}). Las lecturas y los controles siguen usando la nube; el control BLE y el failover automático no están implementados.",
+      "ble_associated": "Datos Bluetooth y modo guardados para {name} en {account} ({address}). Solo nube mantiene el funcionamiento actual; los modos BLE se activan con Labs. BLE experimental solo ofrece temperatura ambiente. Las demás lecturas, todos los controles y el acceso remoto de la aplicación no están disponibles con BLE activo. La compatibilidad y la recuperación requieren pruebas.",
       "already_configured": "La cuenta ya está configurada",
       "reauth_successful": "La nueva autenticación se ha completado correctamente",
       "unique_id_mismatch": "Inicia sesión con la cuenta Maestro que ya está configurada para esta entrada.",
       "reauth_not_supported": "Los informes de diagnóstico guardados no usan una contraseña de la nube. No se pueden volver a autenticar."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Elegir una estufa vinculada",
+        "description": "Cambia el modo de conexión de una estufa con datos Bluetooth verificados y guardados. Estos ajustes siguen accesibles con Labs desactivado.",
+        "data": {"stove": "Estufa"},
+        "submit": "Continuar"
+      },
+      "connection_preference": {
+        "title": "Modo de conexión",
+        "description": "Solo nube es el valor predeterminado y mantiene el funcionamiento actual. Los otros modos activan failover experimental de solo lectura con Labs habilitado, incluidas las opciones BLE ya guardadas.\n\nCon BLE activo solo funciona el sensor independiente de temperatura ambiente. Las demás lecturas y todos los comandos no están disponibles; se pausan las actualizaciones de la nube, el historial, las estadísticas y el acceso remoto de la aplicación. La compatibilidad y la recuperación requieren pruebas.\n\nDesactivar Labs detiene BLE. Los modos con nube vuelven a ella tras una desconexión segura; Solo BLE queda sin servicio, sin recurrir a la nube. Guardar solo cambia esta estufa.",
+        "data": {"connection_preference": "Modo de conexión"},
+        "submit": "Guardar"
+      }
+    },
+    "abort": {
+      "ble_no_associations": "No hay vinculaciones Bluetooth verificadas para esta cuenta. Vincula primero una estufa M2 mediante Labs.",
+      "ble_account_changed": "La cuenta ha cambiado o se ha eliminado. Abre sus ajustes de nuevo. No se ha guardado nada.",
+      "ble_association_changed": "Los datos Bluetooth o el modo de esta estufa han cambiado. Abre sus ajustes de nuevo. No se ha guardado nada."
     }
   },
   "exceptions": {

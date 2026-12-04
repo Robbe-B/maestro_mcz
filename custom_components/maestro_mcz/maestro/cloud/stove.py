@@ -1,7 +1,9 @@
 """Own one Cloud stove's model, protocol compatibility and retained identity."""
 
+import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
@@ -16,6 +18,7 @@ from .binding_types import (
 from .controller.controller_interface import MaestroControllerInterface
 from .feature_bindings import SUPPORTED_CURRENT_STATES
 from .model_matching import CloudModelMatcher, get_model_generation
+from .model_metadata import SavedModelDefinition, SavedModelError
 from .model_value_reader import (
     get_response_value,
     normalize_sensor_value,
@@ -199,6 +202,7 @@ class CloudStove:
         self._controller: MaestroControllerInterface = controller
         self._on_model_fetched = on_model_fetched
         self._model: Model | None = None
+        self.saved_model: SavedModelDefinition | None = None
         self._model_features: CloudModelFeatures | None = None
         self._cloud_provider = CloudStoveProvider(
             controller,
@@ -209,10 +213,64 @@ class CloudStove:
         )
         self._device_metadata = MaestroStoveDeviceMetadata()
         self._warned_states: set[str] = set()
+        self._operation_lock = asyncio.Lock()
 
     async def async_init(self) -> None:
         """Load the model needed to discover controls before the first live refresh."""
-        await self._load_model()
+        if self.saved_model is None:
+            await self._load_model()
+
+    def use_saved_model(self, saved: SavedModelDefinition) -> None:
+        """Attach validated metadata for an explicit BLE-only startup, never live replies."""
+        if (
+            saved.request.identity.unique_code != self.UniqueCode
+            or saved.request.model_id != self.ModelId
+            or saved.request.sensor_set_type_id != self.SensorSetTypeId
+        ):
+            raise SavedModelError("Saved model conflicts with the configured stove")
+        self._model = saved.model
+        self.saved_model = saved
+
+    @property
+    def cloud_enabled(self) -> bool:
+        return self._cloud_provider.live_enabled
+
+    @property
+    def cloud_polling_enabled(self) -> bool:
+        return self._cloud_provider.enabled
+
+    @property
+    def cloud_observed_connected(self) -> bool:
+        return self._cloud_provider.observed_connected
+
+    def set_cloud_enabled(
+        self, enabled: bool, *, observations_only: bool = False
+    ) -> None:
+        """Apply runtime permission without manufacturing or replacing cached replies."""
+        self._cloud_provider.set_enabled(enabled, observations_only=observations_only)
+
+    def invalidate_cloud_connection(self) -> None:
+        self._cloud_provider.invalidate_connection()
+
+    @asynccontextmanager
+    async def cloud_operation(
+        self, *, allow_recovery_check: bool = False
+    ) -> AsyncIterator[None]:
+        """Serialize this stove's requests, including independent Cloud statistics."""
+        async with self._operation_lock:
+            if not (
+                self.cloud_enabled
+                or allow_recovery_check
+                and self.cloud_polling_enabled
+            ):
+                raise FeatureUnavailable("Cloud is inactive for this stove")
+            yield
+
+    async def async_suspend_cloud(self) -> None:
+        """Close admission before waiting for already submitted requests to finish."""
+        self.set_cloud_enabled(False)
+        async with self._operation_lock:
+            pass
 
     @property
     def is_connected(self) -> bool:
@@ -346,10 +404,11 @@ class CloudStove:
         failures. Process each returned status through the callback so device
         details survive even when the separate state request fails.
         """
-        m1_ping = self.find_control("PING STOVE", "m1_cod_for_spe_mqtt")
-        await self._cloud_provider.async_refresh(
-            m1_ping, on_status_received=self._update_device_metadata
-        )
+        async with self.cloud_operation(allow_recovery_check=True):
+            m1_ping = self.find_control("PING STOVE", "m1_cod_for_spe_mqtt")
+            await self._cloud_provider.async_refresh(
+                m1_ping, on_status_received=self._update_device_metadata
+            )
 
     def _update_device_metadata(self, status: StatusResponse | None) -> None:
         """Update known serial and firmware details from a received status reply."""
@@ -376,9 +435,10 @@ class CloudStove:
         callback_on_success: Callable[[], None] | None = None,
     ) -> None:
         """Dispatch a Cloud command batch; the HA boundary translates failures."""
-        await self._cloud_provider.async_activate_program(
-            configuration_id, commands, callback_on_success
-        )
+        async with self.cloud_operation():
+            await self._cloud_provider.async_activate_program(
+                configuration_id, commands, callback_on_success
+            )
 
     @property
     def identity(self) -> StoveIdentity:

@@ -2,16 +2,17 @@
     "selector": {
       "ble_connection_preference": {
         "options": {
+          "cloud_only": "Cloud only (default)",
           "cloud_with_ble_failover": "Cloud with BLE failover",
           "ble_with_cloud_failover": "BLE with Cloud failover",
-          "ble_only": "BLE only (Cloud for initial setup only)"
+          "ble_only": "BLE only"
         }
       }
     },
     "preview_features": {
       "bluetooth_pairing": {
         "name": "Bluetooth discovery and pairing",
-        "description": "Discover nearby M2 stoves and check their identity before saving Bluetooth details. Readings and controls still use the cloud; Bluetooth control and automatic failover are not available. Turning this off stops setup but keeps saved details."
+        "description": "Experimental read-only M2 Bluetooth failover: only Ambient temperature works over BLE. Other readings and all controls are unavailable while BLE is active, and the official app loses remote access. Cloud only is the default; existing saved BLE choices activate when enabled. Compatibility and recovery assumptions need hardware testing. Turning this off stops BLE and setup but keeps saved details: modes allowing Cloud return to it after safe disconnection; BLE only stays unavailable."
       }
     },
     "config": {
@@ -19,14 +20,17 @@
       "progress": {
         "ble_identify": "Checking {name}. This may take a moment. The Bluetooth connection will close when the check finishes."
       },
+        "create_entry": {
+          "ble_associated": "Bluetooth details and mode saved for {name} in {account} ({address}). Cloud only keeps existing behavior; BLE modes activate while Labs is on. Experimental BLE provides only Ambient temperature: other readings, all controls and official-app remote access are unavailable while BLE is active. Compatibility and recovery assumptions need testing."
+        },
         "abort": {
           "ble_match_changed": "The stove or account details changed. Start Bluetooth setup again. Nothing was saved.",
           "ble_stove_configured": "A stove in this account is already in Home Assistant. Start again and choose its saved Maestro account. No duplicate was added.",
-          "ble_disabled": "Experimental Bluetooth discovery is disabled.",
+          "ble_disabled": "Experimental Bluetooth failover and pairing are disabled.",
           "ble_not_connectable": "Home Assistant cannot connect to this Bluetooth device. Check your adapter or proxy and try discovery again.",
           "ble_already_associated": "Bluetooth details for this stove are already saved. There is nothing more to set up.",
           "ble_account_changed": "The account changed or was removed. Start Bluetooth setup again. Nothing was saved.",
-          "ble_associated": "Bluetooth details and connection preference saved for {name} in {account} ({address}). Readings and controls continue to use the cloud; BLE control and automatic failover are not implemented.",
+          "ble_associated": "Bluetooth details and mode saved for {name} in {account} ({address}). Cloud only keeps existing behavior; BLE modes activate while Labs is on. Experimental BLE provides only Ambient temperature: other readings, all controls and official-app remote access are unavailable while BLE is active. Compatibility and recovery assumptions need testing.",
           "already_configured": "Account is already configured",
           "reauth_successful": "Reauthentication was successful",
           "unique_id_mismatch": "Sign in with the Maestro account already configured for this entry.",
@@ -51,12 +55,12 @@
         "step": {
           "bluetooth_existing_confirm": {
             "title": "Set up Bluetooth",
-            "description": "Set up Bluetooth for **{name}** using your saved Maestro account **{account}**. You do not need to sign in again.\n\nThis experimental setup only remembers the Bluetooth connection for later. Readings and controls still use the cloud; automatic failover is not available yet. M2 stoves only.",
+            "description": "Set up Bluetooth for **{name}** using your saved Maestro account **{account}**. You do not need to sign in again.\n\nExperimental read-only failover for M2 stoves. While BLE is active, only Ambient temperature is available: no controls, other readings or official-app remote access. Hardware compatibility and Cloud recovery assumptions need testing. Cloud only is the default.",
             "submit": "Continue"
           },
           "bluetooth_confirm": {
             "title": "Set up Bluetooth",
-            "description": "Found **{name}**. Next, use the Maestro account from the MCZ app.\n\nThis experimental setup only remembers the Bluetooth connection for later. Readings and controls still use the cloud; automatic failover is not available yet. M2 stoves only.",
+            "description": "Found **{name}**. Next, use the Maestro account from the MCZ app.\n\nExperimental read-only failover for M2 stoves. While BLE is active, only Ambient temperature is available: no controls, other readings or official-app remote access. Hardware compatibility and Cloud recovery assumptions need testing. Cloud only is the default.",
             "submit": "Continue"
           },
           "ble_account": {
@@ -108,7 +112,7 @@
           },
           "ble_connection_preference": {
             "title": "Connection preference for {name}",
-            "description": "**Preference only:** this release continues using the cloud. BLE control and automatic failover are not implemented.\n\nWhen BLE is active, it suppresses normal cloud traffic: the official MCZ app cannot show current status or control the stove remotely.\n\nCloud-first offers the most features and keeps the app usable except during BLE failover. BLE-preferred choices are intended for responsive local control once implemented. Cloud-only history and statistics may be unavailable without cloud updates.",
+            "description": "**Cloud only** keeps the existing behavior. The other modes enable experimental read-only failover while Labs is on; previously saved explicit BLE choices also take effect.\n\nWhile BLE is active, only standalone Ambient temperature is available. All other readings and commands are unavailable, not silently sent through Cloud. Stove Cloud uploads and this stove's Cloud updates, history and statistics pause; the official MCZ app cannot show current status or control the stove remotely.\n\nCompatibility and recovery assumptions need testing. Turning Labs off stops BLE: modes allowing Cloud return after safe disconnection; BLE only stays unavailable without Cloud fallback.",
             "data": {
               "connection_preference": "Connection preference"
             },
@@ -119,7 +123,7 @@
           },
           "ble_review": {
             "title": "Save Bluetooth details?",
-            "description": "The checks passed for **{name}** in **{account}**.\n\nBluetooth address: **{address}**. The Bluetooth connection is now closed.\n\nChoose **Save** to remember these details and your connection preference, or close this window to leave everything unchanged.\n\nReadings and controls still use the cloud. BLE control and automatic failover are not implemented.",
+            "description": "The checks passed for **{name}** in **{account}**.\n\nBluetooth address: **{address}**. The identity-check connection is now closed.\n\nChoose **Save** to save these details and apply your selected mode, or close this window to leave everything unchanged. Cloud only keeps existing behavior. BLE modes activate while Labs is on.\n\nBLE is experimental and read-only: only Ambient temperature works; all other readings and commands are unavailable while BLE is active. Cloud updates, history, statistics and official-app remote access pause. Hardware compatibility and Cloud recovery assumptions need testing.",
             "submit": "Save"
           },
             "user": {
@@ -143,6 +147,27 @@
                 }
             }
         }
+    },
+    "options": {
+      "step": {
+        "init": {
+          "title": "Choose a paired stove",
+          "description": "Change the connection mode for one stove with verified saved Bluetooth details. These settings remain accessible with Labs off.",
+          "data": {"stove": "Stove"},
+          "submit": "Continue"
+        },
+        "connection_preference": {
+          "title": "Connection mode",
+          "description": "Cloud only is the default and keeps existing behavior. Other modes activate experimental read-only failover while Labs is on, including previously saved BLE choices.\n\nWhile BLE is active, only standalone Ambient temperature works. Other readings and all commands are unavailable; Cloud updates, history, statistics and official-app remote access pause. Compatibility and Cloud recovery assumptions need testing.\n\nWith Labs off, BLE stops; modes allowing Cloud return after safe disconnection. BLE only stays unavailable without Cloud fallback. Saving changes only this stove.",
+          "data": {"connection_preference": "Connection mode"},
+          "submit": "Save"
+        }
+      },
+      "abort": {
+        "ble_no_associations": "No verified Bluetooth pairings are saved for this account. Pair an M2 stove through Labs first.",
+        "ble_account_changed": "The account changed or was removed. Open its settings again. Nothing was saved.",
+        "ble_association_changed": "This stove's Bluetooth details or mode changed. Open its settings again. Nothing was saved."
+      }
     },
     "exceptions": {
       "feature_unavailable": {

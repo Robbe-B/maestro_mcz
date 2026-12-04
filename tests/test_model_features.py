@@ -17,6 +17,7 @@ from custom_components.maestro_mcz.maestro.cloud.model_features import (
     get_cloud_features,
     installation_facts,
 )
+from custom_components.maestro_mcz.maestro.cloud.model_metadata import SavedModelRequest
 from custom_components.maestro_mcz.maestro.features.catalogue import (
     ResolvedFeature,
     StoveFeatures,
@@ -32,6 +33,7 @@ from custom_components.maestro_mcz.maestro.features.types import (
     NumericRange,
 )
 from custom_components.maestro_mcz.maestro.stove import MaestroStove
+from custom_components.maestro_mcz.model_cache import ModelCache
 
 
 @dataclass
@@ -150,27 +152,43 @@ def test_fresh_and_saved_model_interpretation_has_backend_independent_metadata(s
 @pytest.mark.parametrize(
     "minimum,maximum,present",
     [
+        ("", "120", False),
+        ("0", "", False),
+        (" ", "120", False),
+        ("0", "\t", False),
         (None, "120", False),
         ("0", None, False),
+        (None, None, False),
         ("bad", "120", False),
         ("nan", "120", False),
         ("0", "inf", False),
+        ("0", "1e9999", False),
         ("120", "0", False),
+        (120, 0, False),
+        (" 0 ", " 0 ", True),
         ("0", "0", True),
     ],
 )
-def test_missing_numeric_limits_never_gain_cloud_only_defaults(
+async def test_missing_numeric_limits_never_gain_cloud_only_defaults(
+    hass,
     stove,
     minimum,
     maximum,
     present,
 ):
-    """Defer incomplete controls consistently while retaining a real zero-width range."""
+    """Persist incomplete limits losslessly and defer only that control on both model paths."""
     # 1. One model number has missing, invalid or explicitly zero bounds.
     command = stove.find_control("Start&Stop", "rit_usc_standby")
     command.configuration.min = minimum
     command.configuration.max = maximum
-    model = decode_model_features(deepcopy(stove.Model), stove.SensorSetTypeId)
+    cache = ModelCache(hass)
+    await cache.async_save_model(
+        stove.UniqueCode, stove.ModelId, stove.SensorSetTypeId, stove.Model
+    )
+    saved_definition = await cache.async_load_model(
+        SavedModelRequest(stove.identity, stove.ModelId, stove.SensorSetTypeId)
+    )
+    model = decode_model_features(saved_definition.model, stove.SensorSetTypeId)
 
     # 2. Both model origins pass through the same shared source.
     live = get_cloud_features(stove, lambda: UTC)
@@ -189,6 +207,11 @@ def test_missing_numeric_limits_never_gain_cloud_only_defaults(
     )
     assert ("ignition_delay" in live.deferred) is not present
     assert ("ignition_delay" in saved.deferred) is not present
+    assert saved_definition.model == stove.Model
+    assert live.switches
+    assert saved.switches
+    assert live.climates[0].operation.capabilities.target_temperature_range == (5, 35)
+    assert saved.climates[0].operation.capabilities.target_temperature_range == (5, 35)
     if present:
         number = next(
             item.operation
@@ -196,6 +219,74 @@ def test_missing_numeric_limits_never_gain_cloud_only_defaults(
             if item.presentation_key == "ignition_delay"
         )
         assert number.bounds == NumericRange(0, 0, True)
+
+
+async def test_held_numeric_operation_refuses_writes_after_limits_become_incomplete(
+    stove, controller
+):
+    """An existing entity must not reuse old limits to send a command after metadata becomes unusable."""
+    # 1. An entity already holds a supported operation with valid model bounds.
+    features = get_cloud_features(stove, lambda: UTC)
+    held_number = next(
+        entry.operation
+        for entry in features.numbers
+        if entry.presentation_key == "ignition_delay"
+    )
+    assert held_number.writable
+    command = stove.find_control("Start&Stop", "rit_usc_standby")
+
+    # 2. Its source no longer declares a usable lower limit.
+    command.configuration.min = ""
+    with pytest.raises(FeatureUnavailable, match="valid numeric limits"):
+        await held_number.set_value(10)
+
+    # 3. Availability of other controls never authorizes an unsafe stale-range write.
+    assert held_number.bounds is None
+    assert not held_number.writable
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+
+
+async def test_held_choice_operation_refuses_writes_after_options_become_incomplete(
+    stove, controller
+):
+    """An existing selector must not send one of its old options after the model loses usable limits."""
+    # 1. An entity already holds a supported selector and one of its valid choices.
+    features = get_cloud_features(stove, lambda: UTC)
+    held_choice = next(
+        entry.operation
+        for entry in features.choices
+        if entry.presentation_key == "tones"
+    )
+    previous_choice = held_choice.options[0]
+    assert held_choice.writable
+
+    # 2. Updated metadata can no longer establish its selectable options.
+    command = stove.find_control("Toni", "toni_buzz")
+    command.configuration.min = ""
+    with pytest.raises(FeatureUnavailable, match="usable options"):
+        await held_choice.set_value(previous_choice)
+
+    # 3. The held reference becomes unwritable, rather than replaying an old option.
+    assert held_choice.options == ()
+    assert not held_choice.writable
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+
+
+def test_oversized_live_numeric_limit_defers_only_its_control(stove):
+    """An unrepresentably large source number must not crash discovery of the stove's healthy controls."""
+    # 1. A source number cannot be represented as a finite adjustment limit.
+    command = stove.find_control("Start&Stop", "rit_usc_standby")
+    command.configuration.min = 10**400
+
+    # 2. Interpret the live definition through the same safe feature decoder.
+    features = get_cloud_features(stove, lambda: UTC)
+
+    # 3. Only this unusable control is deferred; unrelated controls remain discoverable.
+    assert "ignition_delay" in features.deferred
+    assert not any(
+        entry.presentation_key == "ignition_delay" for entry in features.numbers
+    )
+    assert features.switches
 
 
 def test_missing_installation_facts_defer_without_replacing_recovered_operation(

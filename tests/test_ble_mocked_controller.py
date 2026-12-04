@@ -4,10 +4,16 @@ import json
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
-from unittest.mock import create_autospec
+from unittest.mock import AsyncMock, Mock, create_autospec, patch
 
 import pytest
+from bleak.backends.device import BLEDevice
+from bleak.exc import BleakError
 
+from custom_components.maestro_mcz.maestro.ble.ble_client import (
+    MczBleClient,
+    MczBleConnectionError,
+)
 from custom_components.maestro_mcz.maestro.ble.controller.controller import (
     MaestroBleController,
 )
@@ -21,6 +27,7 @@ from custom_components.maestro_mcz.maestro.ble.controller.mocked_controller impo
     MockedBleRegistersMissingError,
     parse_mocked_diagnostics,
 )
+from custom_components.maestro_mcz.maestro.ble.data import BleData
 from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
 
 
@@ -44,6 +51,173 @@ def mocked_payload():
         ],
         "raw_evidence": ["ffff", "0000"],
     }
+
+
+@pytest.fixture
+def organized_payload(mocked_payload):
+    """Keep the same private recording in the organized, transport-separated report."""
+    snapshot = {
+        "captured_at": mocked_payload["captured_at"],
+        "registers": [
+            {
+                **block,
+                "captured_at": mocked_payload["captured_at"],
+                "origin": "live",
+            }
+            for block in deepcopy(mocked_payload["registers"])
+        ],
+        "state": {"room_temperature": None},
+    }
+    return {
+        "schema_version": 1,
+        "captured_at": mocked_payload["captured_at"],
+        "configuration": {"entry": {}, "options": {}},
+        "devices": {
+            "Sample stove": {
+                "identity": {
+                    **mocked_payload["identity"],
+                    "name": "Sample stove",
+                    "model_name": "Synthetic stove",
+                },
+                "model": {
+                    "model_id": None,
+                    "sensor_set_type_id": None,
+                    "definition": None,
+                },
+                "connection": {},
+                "cloud": None,
+                "ble": {
+                    "connection": {"configured": True, "connected": True},
+                    "snapshot": snapshot,
+                },
+            }
+        },
+    }
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+async def test_old_and_organized_ble_recordings_replay_the_same_words(
+    mocked_payload, organized_payload, mocked_identity, wrapped
+):
+    """A new report keeps exact register offsets and capture times without pretending to connect."""
+    # 1. Old and new files contain the same actual register words.
+    old_recording = parse_mocked_diagnostics(mocked_payload, identity=mocked_identity)
+    payload = {"data": organized_payload} if wrapped else organized_payload
+    new_recording = parse_mocked_diagnostics(payload, identity=mocked_identity)
+    old_controller = MockedBleController(old_recording)
+    new_controller = MockedBleController(new_recording)
+    await old_controller.async_start()
+    await new_controller.async_start()
+
+    # 2. Read across a block boundary, not just from the first recorded address.
+    old_range = await old_controller.read_registers(0x1002, 2)
+    new_range = await new_controller.read_registers(0x1002, 2)
+
+    # 3. Replay preserves values and provenance, while ignoring recorded connection claims.
+    assert new_range == old_range
+    assert new_range.values == (0xFFFF, 0xABCD)
+    assert new_range.origin == "mocked_diagnostics"
+    assert not new_controller.is_connected
+    assert new_recording.recorded_serial == old_recording.recorded_serial
+    await old_controller.async_stop()
+    await new_controller.async_stop()
+
+
+async def test_organized_ble_replay_keeps_each_blocks_original_capture_time(
+    organized_payload, mocked_identity
+):
+    """Combining saved ranges must not make older words look newly collected."""
+    # 1. Adjacent blocks were collected at different times.
+    snapshot = organized_payload["devices"]["Sample stove"]["ble"]["snapshot"]
+    older_time = "2026-01-02T03:04:04+00:00"
+    snapshot["registers"][0]["captured_at"] = older_time
+    recording = parse_mocked_diagnostics(organized_payload, identity=mocked_identity)
+    controller = MockedBleController(recording)
+    await controller.async_start()
+
+    # 2. Request the newer block alone, then a range spanning both capture times.
+    newer = await controller.read_registers(0x1003, 1)
+    combined = await controller.read_registers(0x1002, 2)
+
+    # 3. Only the newer-only range gets the newer timestamp.
+    assert newer.captured_at == recording.captured_at
+    assert combined.captured_at == datetime.fromisoformat(older_time)
+    assert recording.registers[0].captured_at == combined.captured_at
+    await controller.async_stop()
+
+
+@pytest.mark.parametrize(
+    "corruption",
+    [
+        "future_version",
+        "redacted_identity",
+        "redacted_serial",
+        "missing_snapshot",
+        "missing_capture",
+        "future_capture",
+        "invalid_origin",
+        "redacted_words",
+        "duplicate_identity",
+    ],
+)
+def test_organized_ble_replay_rejects_unverifiable_or_malformed_evidence(
+    organized_payload, mocked_identity, corruption
+):
+    """Redaction and malformed recordings must produce errors, never replacement identities or words."""
+    # 1. A report is incomplete, ambiguous or unsafe to associate with this stove.
+    device = organized_payload["devices"]["Sample stove"]
+    snapshot = device["ble"]["snapshot"]
+    if corruption == "future_version":
+        organized_payload["schema_version"] = 2
+    elif corruption == "redacted_identity":
+        device["identity"]["unique_code"] = "**REDACTED**"
+    elif corruption == "redacted_serial":
+        device["identity"]["serial_number"] = "**REDACTED**"
+    elif corruption == "missing_snapshot":
+        device["ble"]["snapshot"] = None
+    elif corruption == "missing_capture":
+        del snapshot["registers"][0]["captured_at"]
+    elif corruption == "future_capture":
+        snapshot["registers"][0]["captured_at"] = "2026-01-02T03:04:06+00:00"
+    elif corruption == "invalid_origin":
+        snapshot["registers"][0]["origin"] = "assumed_live"
+    elif corruption == "redacted_words":
+        snapshot["registers"][0]["values"] = "**REDACTED**"
+    else:
+        organized_payload["devices"]["Duplicate stove"] = deepcopy(device)
+
+    # 2. Load it against the independently supplied physical identity.
+    with pytest.raises(ValueError):
+        parse_mocked_diagnostics(organized_payload, identity=mocked_identity)
+    # 3. No substitute data or apparently verified connection is created.
+
+
+@pytest.mark.parametrize(
+    ("address", "words", "expected"),
+    [
+        (804, (0, 0, 0xFFE0), -3.2),
+        (806, (0,), 0),
+        (806, (321,), 32.1),
+        (807, (10,), None),
+    ],
+)
+def test_ble_snapshot_decodes_only_the_confirmed_word_at_its_actual_offset(
+    address, words, expected
+):
+    """A cached block supplies ambient temperature only when it actually contains the verified word."""
+    # 1. A recorded batch can begin before the temperature word or omit it.
+    captured_at = datetime.fromisoformat("2026-01-02T03:04:05+00:00")
+    block = BleRegisterValues(address, words, captured_at, "mocked_diagnostics")
+
+    # 2. Interpret the same cached data used by the BLE operation and diagnostics.
+    data = BleData((block,))
+
+    # 3. Signed scaling, zero and offsets survive without guessing another register.
+    assert data.room_temperature == expected
+    if expected is not None:
+        assert data.room_temperature_registers is block
+    else:
+        assert data.room_temperature_registers is None
 
 
 async def test_mocked_lifecycle_never_claims_hardware_connection(
@@ -74,6 +248,51 @@ async def test_mocked_lifecycle_never_claims_hardware_connection(
     assert second.origin == "mocked_diagnostics"
     assert controller.identity == mocked_identity
     assert not controller.is_connected
+
+
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+async def test_real_controller_rejects_disconnect_during_identification(
+    mocked_identity, cleanup_fails
+):
+    """A serial reply cannot validate a session that already disconnected, even when cleanup also fails."""
+    # 1. A client starts connected but loses its physical link while identification completes.
+    client = Mock(spec=MczBleClient)
+    client.is_connected = True
+    client.connect = AsyncMock()
+    client.disconnect = AsyncMock(
+        side_effect=BleakError("Cleanup failed") if cleanup_fails else None
+    )
+
+    async def identify(active_client):
+        active_client.is_connected = False
+        return mocked_identity.unique_code
+
+    with (
+        patch(
+            "custom_components.maestro_mcz.maestro.ble.controller.controller.MczBleClient",
+            return_value=client,
+        ) as factory,
+        patch(
+            "custom_components.maestro_mcz.maestro.ble.controller.controller.async_read_serial_number",
+            side_effect=identify,
+        ),
+    ):
+        controller = MaestroBleController(
+            mocked_identity, lambda: BLEDevice("AA:BB:CC:DD:EE:FF", "Example", {})
+        )
+        # 2. Startup reports the lost link and attempts explicit cleanup.
+        with pytest.raises(
+            MczBleConnectionError, match="disconnected during identification"
+        ):
+            await controller.async_start()
+        # 3. No reading or replacement client can masquerade as a verified live session.
+        assert not controller.is_connected
+        with pytest.raises(
+            MczBleConnectionError, match="identity has not been verified"
+        ):
+            await controller.read_registers(806, 1)
+        client.disconnect.assert_awaited_once()
+        factory.assert_called_once()
 
 
 @pytest.mark.parametrize("registers", [[], [{"address": 0x1000, "values": [0]}]])
@@ -373,19 +592,18 @@ async def test_mocked_controller_reports_unusable_diagnostics_files(
 @pytest.mark.parametrize(
     ("operation", "args"),
     [
-        ("async_start", ()),
-        ("async_stop", ()),
-        ("read_registers", (0, 1)),
         ("write_register", (0, 1)),
     ],
 )
 async def test_real_ble_controller_explicitly_rejects_unimplemented_operations(
     mocked_identity, operation, args
 ):
-    """The unwired hardware controller must not claim a connection or pretend to execute a request."""
+    """The read-only hardware pilot must explicitly reject unsupported control writes."""
     # 1. The structural real controller implements the same transport-only interface.
-    controller: MaestroBleControllerInterface = MaestroBleController(mocked_identity)
-    # 2. Live controller lifecycle and register operations all fail explicitly.
+    controller: MaestroBleControllerInterface = MaestroBleController(
+        mocked_identity, lambda: None
+    )
+    # 2. Live writes fail explicitly even though read-only operation now exists.
     with pytest.raises(NotImplementedError, match="Live BLE .* not implemented"):
         await getattr(controller, operation)(*args)
     # 3. No successful transport, feature or dummy reading is reported.

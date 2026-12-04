@@ -5,6 +5,7 @@ from collections.abc import Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from types import MappingProxyType
 
+from ..features.errors import FeatureUnavailable
 from .controller.controller import MaestroConnectionException
 from .controller.controller_interface import MaestroControllerInterface
 from .stove import CloudStove, ModelFetchedCallback
@@ -53,18 +54,32 @@ class MaestroAccount:
             stoves[stove.UniqueCode] = stove
         self._stoves = stoves
 
-    async def async_initialize(self) -> None:
+    async def async_initialize(self, *, allow_partial: bool = False) -> None:
         """Load every stove's model before its first live refresh."""
         for stove in self._stoves.values():
-            await stove.async_init()
+            try:
+                await stove.async_init()
+            except MaestroConnectionException as error:
+                if not allow_partial or error.retry_after is not None:
+                    raise
+                _LOGGER.warning(
+                    "Model for stove '%s' remains unavailable: %s", stove.Name, error
+                )
 
     async def async_refresh(self) -> None:
         """Refresh sequentially, isolating request failures but not account backoff."""
         last_error: MaestroConnectionException | None = None
         refreshed = False
         for stove in self._stoves.values():
+            if not stove.cloud_polling_enabled:
+                continue
             try:
+                if stove.Model is None:
+                    await stove.async_init()
                 await stove.refresh()
+            except FeatureUnavailable:
+                if stove.cloud_polling_enabled:
+                    raise
             except MaestroConnectionException as err:
                 if err.retry_after is not None:
                     raise

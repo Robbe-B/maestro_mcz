@@ -938,7 +938,7 @@ async def test_history_diagnostics_explain_availability_without_serials(
 
     # 2. Download the same diagnostics a user would attach to a bug report.
     report = await async_get_config_entry_diagnostics(hass, entry)
-    consumption = report["devices"]["Living Room"]["consumption"]
+    consumption = report["devices"]["Living Room"]["cloud"]["consumption"]
 
     # 3. Availability and dated readings explain the situation without a request URL.
     assert consumption["last_update_success"] is (history_state != "rejected")

@@ -7,7 +7,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Self, cast
 
+from ...diagnostics_formats import parse_diagnostics_file
 from ...features.identity import StoveIdentity
+from ..data import BleData
 from .controller_interface import BleRegisterValues, MaestroBleControllerInterface
 
 
@@ -36,10 +38,53 @@ def _object(value: object, field: str) -> dict[str, object]:
     return cast(dict[str, object], value)
 
 
+def _timestamp(value: object) -> datetime:
+    """Keep local recording times aware; never replace missing times with now."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Mocked BLE captured_at must be an aware ISO timestamp")
+    try:
+        timestamp = datetime.fromisoformat(value)
+    except ValueError as err:
+        raise ValueError(
+            "Mocked BLE captured_at must be an aware ISO timestamp"
+        ) from err
+    if timestamp.utcoffset() is None:
+        raise ValueError("BLE capture timestamp must be timezone-aware")
+    return timestamp
+
+
+def _version1_ble_data(data: object, identity: StoveIdentity) -> dict[str, object]:
+    """Select one identity-bearing BLE snapshot from the organized export."""
+    report = parse_diagnostics_file(data)
+    if report.schema_version != 1:
+        raise ValueError("Legacy Cloud diagnostics contain no replayable BLE recording")
+    matches = [
+        device
+        for device in report.devices.values()
+        if _object(device.get("identity"), "Diagnostics identity").get("unique_code")
+        == identity.unique_code
+    ]
+    if not matches:
+        raise ValueError(
+            "BLE recording identity must match the physical unique_code; "
+            "redacted diagnostics cannot verify identity"
+        )
+    if len(matches) != 1:
+        raise ValueError("Multiple BLE recordings match the physical stove")
+    device = matches[0]
+    ble = _object(device.get("ble"), "Diagnostics BLE section")
+    snapshot = _object(ble.get("snapshot"), "Diagnostics BLE snapshot")
+    return {
+        "identity": device["identity"],
+        "captured_at": snapshot.get("captured_at"),
+        "registers": snapshot.get("registers"),
+    }
+
+
 def parse_mocked_diagnostics(
     data: object, *, identity: StoveIdentity
 ) -> BleDiagnosticsRecording:
-    """Validate saved BLE diagnostics against the caller's stove identity.
+    """Read retained register-recording v1 or organized diagnostics schema v1.
 
     Version 1 requires format ``maestro_ble_registers``, integer ``version``,
     ``identity.unique_code``, an aware ISO ``captured_at``, and ``registers``:
@@ -48,24 +93,32 @@ def parse_mocked_diagnostics(
     or a claim that the file is a captured BLE wire exchange.
     ``identity.serial_number`` and opaque hex-string ``raw_evidence`` are
     optional. Evidence is retained separately and never used to derive words.
-    Existing Cloud diagnostics and historical BLE snapshots are not this format.
+    Organized exports retain each block's capture time. Public redacted reports
+    cannot establish physical identity and are deliberately rejected for BLE.
     """
     diagnostics = _object(data, "Mocked BLE diagnostics")
-    if diagnostics.get("format") != "maestro_ble_registers":
+    legacy = diagnostics.get("format") == "maestro_ble_registers"
+    if legacy:
+        version = diagnostics.get("version")
+        if type(version) is not int or version != 1:
+            raise ValueError("Unsupported mocked BLE diagnostics version")
+    elif any(key in diagnostics for key in ("schema_version", "devices", "data")):
+        diagnostics = _version1_ble_data(data, identity)
+    else:
         raise ValueError("Unsupported mocked BLE diagnostics format")
-    version = diagnostics.get("version")
-    if type(version) is not int or version != 1:
-        raise ValueError("Unsupported mocked BLE diagnostics version")
     recorded_identity = _object(diagnostics.get("identity"), "Mocked BLE identity")
     unique_code = recorded_identity.get("unique_code")
     if (
         not isinstance(unique_code, str)
         or not unique_code.strip()
+        or unique_code == "**REDACTED**"
         or unique_code != identity.unique_code
     ):
         raise ValueError("Mocked BLE identity must match the physical unique_code")
     serial = recorded_identity.get("serial_number")
-    if serial is not None and (not isinstance(serial, str) or not serial.strip()):
+    if serial is not None and (
+        not isinstance(serial, str) or not serial.strip() or serial == "**REDACTED**"
+    ):
         raise ValueError("Mocked BLE serial_number must be nonempty text or null")
     if (
         serial is not None
@@ -73,17 +126,7 @@ def parse_mocked_diagnostics(
         and serial != identity.serial_number
     ):
         raise ValueError("Mocked BLE serial_number does not match the physical stove")
-    timestamp = diagnostics.get("captured_at")
-    if not isinstance(timestamp, str) or not timestamp.strip():
-        raise ValueError("Mocked BLE captured_at must be an aware ISO timestamp")
-    try:
-        captured_at = datetime.fromisoformat(timestamp)
-    except ValueError as err:
-        raise ValueError(
-            "Mocked BLE captured_at must be an aware ISO timestamp"
-        ) from err
-    if captured_at.utcoffset() is None:
-        raise ValueError("BLE capture timestamp must be timezone-aware")
+    captured_at = _timestamp(diagnostics.get("captured_at"))
     blocks = diagnostics.get("registers")
     if not isinstance(blocks, list):
         raise TypeError("Mocked BLE registers must be a list of register blocks")
@@ -100,8 +143,13 @@ def parse_mocked_diagnostics(
         # Validate before constructing the typed register result; never coerce booleans or floats.
         if any(type(value) is not int for value in values):
             raise ValueError("BLE register values must be unsigned 16-bit integers")
+        block_time = captured_at if legacy else _timestamp(block.get("captured_at"))
+        if block_time > captured_at:
+            raise ValueError("BLE block capture time exceeds its snapshot capture time")
+        if not legacy and block.get("origin") not in ("live", "mocked_diagnostics"):
+            raise ValueError("Unsupported recorded BLE register origin")
         result = BleRegisterValues(
-            address, tuple(values), captured_at, origin="mocked_diagnostics"
+            address, tuple(values), block_time, origin="mocked_diagnostics"
         )
         block_addresses = set(range(address, address + len(values)))
         if addresses & block_addresses:
@@ -135,6 +183,7 @@ class MockedBleController(MaestroBleControllerInterface):
 
     def __init__(self, recording: BleDiagnosticsRecording) -> None:
         self.recording = recording
+        self.data = BleData(recording.registers)
         self._active = False
 
     @classmethod
@@ -184,6 +233,11 @@ class MockedBleController(MaestroBleControllerInterface):
             for block in self.recording.registers
             for offset, value in enumerate(block.values)
         }
+        captures = {
+            block.address + offset: block.captured_at
+            for block in self.recording.registers
+            for offset in range(len(block.values))
+        }
         requested = range(address, address + count)
         if any(index not in words for index in requested):
             raise MockedBleRegistersMissingError(
@@ -192,7 +246,8 @@ class MockedBleController(MaestroBleControllerInterface):
         return BleRegisterValues(
             address,
             tuple(words[index] for index in requested),
-            self.recording.captured_at,
+            # A combined range must not appear newer than its oldest saved word.
+            min(captures[index] for index in requested),
             origin="mocked_diagnostics",
         )
 

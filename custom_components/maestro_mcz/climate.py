@@ -39,6 +39,7 @@ class MczClimateEntity(CoordinatorEntity[MczAccountCoordinator], ClimateEntity):
     _attr_hvac_action: HVACAction | None = None
     _attr_native_current_temperature: float | None = None
     _attr_native_target_temperature: float | None = None
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_preset_mode: str | None = None
     _attr_preset_modes: list[str] | None = None
     _attr_translation_key: str | None = "main_climate"
@@ -73,7 +74,6 @@ class MczClimateEntity(CoordinatorEntity[MczAccountCoordinator], ClimateEntity):
             self._attr_min_temp, self._attr_max_temp = (
                 capabilities.target_temperature_range
             )
-            self._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
             self._attr_supported_features |= ClimateEntityFeature.TARGET_TEMPERATURE
         if capabilities.presets is not None:
             self._attr_preset_modes = list(capabilities.presets)

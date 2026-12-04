@@ -47,11 +47,12 @@ Your account, devices, and entities are kept; you do not need to remove and re-a
 
 Check **Integration to cloud connection** and **Stove to cloud connection**, then compare with the official app.
 
-After experimental Bluetooth setup, **Integration to stove BLE connection** stays
-**Disconnected**: setup remembers the link but does not keep a connection open.
-It does not replace either cloud indicator or provide automatic failover.
+**Integration to stove BLE connection** reports the pilot's actual direct link,
+not merely a saved pairing. Cloud only does not open an ongoing BLE connection.
 For discovery and pairing, use the [Labs setting](configuration.md#bluetooth-discovery-and-pairing-labs).
-Turning it off keeps saved Bluetooth details and the connection indicator.
+Turning it off stops BLE but keeps saved details and the connection indicator.
+See [pilot recovery](#bluetooth-pilot-and-recovery) before diagnosing unavailable
+entities as a Cloud failure.
 
 | Observation | Interpretation and next step |
 |---|---|
@@ -65,15 +66,57 @@ If one stove's update fails, its controls and readings become unavailable while 
 
 After correcting a connection problem, try reloading the account entry from **Settings > Devices & services**. Reinstalling files is usually not the first step for a cloud outage.
 
+### Bluetooth pilot and recovery
+
+The pilot is experimental and read-only. With BLE connected, only the standalone
+**Ambient temperature** sensor is supported. Other stove entities, including
+climate controls, history and lifetime statistics, are unavailable rather than
+being kept on stale Cloud values. Cloud uploads and requests for that stove
+pause, so the official app loses remote status and control too.
+
+To restore normal operation, open the account's **Configure** action, select the
+stove and save **Cloud only**. This works even with Labs off. Cloud can resume
+after BLE disconnects safely; a cleanup failure prevents overlapping connections.
+Turning Labs off alone leaves **BLE only** unavailable without Cloud fallback.
+Existing explicit BLE preferences activate again when Labs is enabled.
+
+If Bluetooth cannot disconnect safely, Home Assistant may be unable to unload
+or reload the integration. Resolve any Bluetooth adapter or proxy trouble first.
+If Home Assistant still cannot reload the account, restart Home Assistant.
+Retrying reload alone is not guaranteed to clear a failed disconnection.
+
+Cloud-first mode briefly disconnects BLE every five minutes to check for Cloud
+recovery. Expect a possible temperature interruption of up to a minute during
+each check. Recovery needs the Cloud to report the stove connected and two
+distinct updates newer than the pre-disconnection update. Repeated unchanged
+replies do not count. This timing and freshness check are assumptions awaiting
+hardware tests, not guarantees. Retry waits grow from 30 seconds to five minutes.
+
+The selected mode is the saved preference; the effective mode reflects Labs and
+pairing eligibility. Neither replaces the actual connection indicators.
+For testing, download diagnostics after a failure or transition. The export
+contains already-cached connection decisions, timing and available BLE evidence;
+it does not connect, probe, refresh readings or change the selected mode.
+Recorded evidence is not a fresh measurement, a compatibility guarantee or
+support for additional controls. Review identifiers and network details before
+sharing it.
+
 ## Devices or entities are missing
 
 Confirm that the device is linked to the account used in Home Assistant. Reload the integration if you added a stove to the account after setup.
+
+After a restart during a Cloud outage, a previously paired stove using either
+failover mode or BLE only can resume if enough verified setup information was
+saved. Another Cloud-only stove on the same account being unready does not by
+itself prevent this. A stove without enough saved information must wait for
+Cloud recovery; its controls become available when Cloud recovers.
 
 For an individual entity, check whether it is disabled in the entity registry
 and whether the feature applies to your model and operating mode.
 [Date & time](entities/date-time/README.md) is intentionally disabled by default.
 The [entity index](entities.md) links to a support table and model or equipment
-conditions for each feature. BLE is not implemented.
+conditions for each feature. The BLE pilot supports only the standalone Ambient
+temperature sensor, not other readings or controls.
 
 Controls need valid adjustment limits or choices from the stove. If these are
 missing, the integration leaves the affected control out instead of guessing.
@@ -130,6 +173,10 @@ controls. Yesterday's consumption refreshes at startup, at 00:05 in the stove's
 timezone (or Home Assistant's when none is supplied), and hourly for corrections.
 The old day's value can remain until 00:05. Turning off automatic polling
 stops these scheduled requests too.
+
+The [BLE pilot](#bluetooth-pilot-and-recovery) also pauses history and statistics
+requests for the active BLE stove. Those entities are unavailable until an
+allowed Cloud path resumes; old totals are not presented as live BLE readings.
 
 Saved readings can remain visible while the stove is offline. A cloud or
 statistics/history request failure makes them unavailable; a statistics failure
@@ -198,6 +245,33 @@ Menu placement can differ by Home Assistant version. The [Home Assistant trouble
 > Review every file and screenshot before sharing it. Diagnostics attempt to redact selected credentials and identifiers, but logs and other fields can still reveal private information. Remove usernames, passwords, tokens, stove identifiers, serial numbers, MAC addresses, Wi-Fi details, and identifying device names. Never assume a diagnostic download is fully anonymous.
 
 If diagnostics cannot be downloaded, include the error and the relevant reviewed log excerpt rather than delaying the report.
+
+### Read a diagnostics report
+
+Each stove has the same sections, in this order:
+
+| Section | What it explains |
+|---|---|
+| Identity and model | Which stove and supported controls the report describes |
+| Connection | Selected mode, actual active path, recent switching decisions and experimental recovery assumptions |
+| Cloud | Last Cloud replies, consumption and lifetime statistics |
+| BLE | Actual direct connection and the temperature data collected over Bluetooth |
+
+For example, during BLE failover the connection section can show **BLE** active
+while the Cloud section still contains an older reply saying the stove was online.
+That older reply is retained evidence, not the current connection indicator.
+Missing information is shown as `null`, not a zero reading.
+
+The report's capture time is when you downloaded it. Individual BLE measurements
+keep their own collection times; Cloud timestamps remain those reported by Cloud.
+None of these alone guarantees that the stove supplied a fresh update.
+Downloading diagnostics does not refresh readings or change a connection.
+
+Older reports remain usable by the updated replay readers. New reports use a
+separate file-format version, not the integration's version number. Shared reports
+hide pairing identifiers and credentials. BLE replay needs an identity-bearing
+private recording; a redacted report cannot safely verify which physical stove
+its saved Bluetooth data belongs to.
 
 ## Report a problem
 

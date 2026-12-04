@@ -17,11 +17,17 @@ from custom_components.maestro_mcz.maestro.cloud.account import MaestroAccount
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroConnectionException,
 )
+from custom_components.maestro_mcz.maestro.cloud.model_features import (
+    get_numeric_bounds,
+)
 from custom_components.maestro_mcz.maestro.cloud.model_metadata import (
     SavedModelError,
     SavedModelRequest,
 )
-from custom_components.maestro_mcz.maestro.cloud.responses.model import Model
+from custom_components.maestro_mcz.maestro.cloud.responses.model import (
+    Model,
+    SensorConfiguration,
+)
 from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
 from custom_components.maestro_mcz.model_cache import ModelCache
 
@@ -105,6 +111,73 @@ async def test_saved_model_missing_is_an_explicit_failure(hass):
     # 3. No fallback model or capabilities have been created.
 
 
+@pytest.mark.parametrize(
+    ("minimum", "maximum"),
+    [
+        pytest.param("", "35", id="empty-minimum"),
+        ("0", ""),
+        (" ", "35"),
+        ("unavailable", "35"),
+        ("nan", "35"),
+        ("0", "inf"),
+        ("35", "0"),
+        (35, 0),
+        (" 0 ", " 35 "),
+        (0, 35),
+        (0.0, 35.5),
+        ("0", 35),
+        (0, "35"),
+        ("0", "35"),
+        (None, 35),
+        (0, None),
+        (None, None),
+    ],
+)
+async def test_saved_bounds_round_trip_from_live_model_through_disk(
+    hass, tmp_path, model_payload, minimum, maximum
+):
+    """Cloud limits must reload unchanged; unusable ones defer their control without losing the model."""
+    # 1. Live model parsing retains the Cloud's original numeric or text limits.
+    group_payload = model_payload["ModelConfigurations"][1]
+    control_payload = group_payload["Configurations"][0]
+    control_payload["Min"] = minimum
+    control_payload["Max"] = maximum
+    model = Model(model_payload)
+    live_group = model.model_configurations[1]
+    live_control = live_group.configurations[0]
+    live_bounds = get_numeric_bounds(
+        SensorConfiguration(live_control, live_group.configuration_id)
+    )
+    request = SavedModelRequest(
+        StoveIdentity("SERIAL-001", "Living Room", None), "model-1", "sensors-1"
+    )
+    hass.config.config_dir = str(tmp_path)
+
+    # 2. Use real JSON storage, then validate through a fresh cache instance.
+    with patch("homeassistant.helpers.storage._FileStoreIO", _FileStoreIO):
+        await ModelCache(hass).async_save_model(
+            "SERIAL-001", "model-1", "sensors-1", model
+        )
+        saved = await ModelCache(hass).async_load_model(request)
+
+    # 3. No schema migration, string coercion or invented missing bound is needed.
+    restored_group = saved.model.model_configurations[1]
+    restored_control = restored_group.configurations[0]
+    restored_bounds = get_numeric_bounds(
+        SensorConfiguration(restored_control, restored_group.configuration_id)
+    )
+    assert asdict(saved.model) == asdict(model)
+    assert restored_control.min == minimum
+    assert restored_control.max == maximum
+    assert type(restored_control.min) is type(minimum)
+    assert type(restored_control.max) is type(maximum)
+    assert restored_bounds == live_bounds
+    if live_bounds is None:
+        assert restored_bounds is None
+    else:
+        assert restored_bounds.minimum == 0
+
+
 async def test_corrupt_storage_file_is_not_a_generic_model(
     hass, tmp_path, model_payload
 ):
@@ -139,7 +212,9 @@ async def test_corrupt_storage_file_is_not_a_generic_model(
         ("snapshot", "fetched_at", "not-a-date"),
         ("snapshot", "fetched_at", "2026-01-02T03:04:05"),
         ("snapshot", "fetched_at", True),
+        ("snapshot", "fetched_at", ""),
         ("snapshot", "extra", "unexpected"),
+        ("snapshot", "unique_code", ""),
         ("model", "model_id", "other-model"),
         ("model", "sensor_set_type_id", "other-sensors"),
         ("model", "model_name", False),
@@ -151,15 +226,20 @@ async def test_corrupt_storage_file_is_not_a_generic_model(
         ("group", "limitations", []),
         ("control", "extra", "unexpected"),
         ("control", "visible", 1),
-        ("control", "sensor_name", ""),
+        ("control", "sensor_name", 1),
         ("control", "variants", [False]),
         ("control", "mappings", {"on": True}),
         ("control", "mappings", {"on": 1.5}),
         ("control", "mappings", {"on": []}),
         ("control", "mappings", []),
-        ("numeric", "min", "nan"),
-        ("numeric", "min", "not-a-number"),
-        ("numeric", "min", "36"),
+        ("control", "min", True),
+        ("control", "max", False),
+        ("numeric", "min", []),
+        ("numeric", "max", {}),
+        ("numeric", "min", float("nan")),
+        ("numeric", "max", float("inf")),
+        ("numeric", "min", float("-inf")),
+        ("numeric", "min", 10**400),
     ],
 )
 async def test_load_rejects_wrong_association_and_malformed_metadata(
@@ -189,6 +269,68 @@ async def test_load_rejects_wrong_association_and_malformed_metadata(
     with pytest.raises(SavedModelError):
         await ModelCache(hass).async_load_model(request)
     # 3. Invalid data never reaches the permissive mocked-response parser.
+
+
+@pytest.mark.parametrize("blank", ["", " "])
+async def test_optional_source_metadata_preserves_blank_text(
+    hass, model_payload, blank
+):
+    """Unknown optional model details remain source metadata, not a reason to reject the whole stove."""
+    # 1. The source schema is complete, but optional descriptive/command text is blank.
+    model_payload["ModelName"] = blank
+    group = model_payload["ModelConfigurations"][0]
+    group["ConfigurationName"] = blank
+    group["ConfigurationId"] = blank
+    control = group["Configurations"][0]
+    control["SensorName"] = blank
+    control["SensorId"] = blank
+    control["Type"] = blank
+    model = Model(model_payload)
+    cache = ModelCache(hass)
+    await cache.async_save_model("SERIAL-001", "model-1", "sensors-1", model)
+    request = SavedModelRequest(
+        StoveIdentity("SERIAL-001", "Living Room", None), "model-1", "sensors-1"
+    )
+
+    # 2. Load only against the independently confirmed, still nonempty association.
+    saved = await cache.async_load_model(request)
+
+    # 3. Nothing is trimmed, invented or discarded from the original definition.
+    assert asdict(saved.model) == asdict(model)
+    assert saved.request == request
+
+
+async def test_invalid_bound_error_identifies_location_without_private_metadata(
+    hass, model_payload
+):
+    """A bad limit names its position, not stove identity or the contents of a private model."""
+    # 1. A synthetic model contains an invalid bound beside identifying metadata.
+    control = model_payload["ModelConfigurations"][1]["Configurations"][0]
+    control["SensorName"] = "Sample sensor"
+    control["SensorId"] = "sample-sensor-id"
+    control["Min"] = {"sample-private-field": 1}
+    cache = ModelCache(hass)
+    await cache.async_save_model(
+        "SERIAL-001", "model-1", "sensors-1", Model(model_payload)
+    )
+    request = SavedModelRequest(
+        StoveIdentity("SERIAL-001", "Living Room", None), "model-1", "sensors-1"
+    )
+
+    # 2. Reloading explains the exact failing field without dumping its payload.
+    with pytest.raises(SavedModelError) as raised:
+        await cache.async_load_model(request)
+
+    # 3. A maintainer can locate the field without exposing identifiers.
+    message = str(raised.value)
+    assert "model.model_configurations[1].configurations[0].min" in message
+    for sensitive_value in (
+        "Sample sensor",
+        "sample-sensor-id",
+        "sample-private-field",
+        "SERIAL-001",
+    ):
+        assert sensitive_value not in message
 
 
 @pytest.mark.parametrize(

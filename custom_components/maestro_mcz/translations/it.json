@@ -2,16 +2,17 @@
   "selector": {
     "ble_connection_preference": {
       "options": {
+        "cloud_only": "Solo cloud (predefinito)",
         "cloud_with_ble_failover": "Cloud con failover a BLE",
         "ble_with_cloud_failover": "BLE con failover al cloud",
-        "ble_only": "Solo BLE (cloud solo per la configurazione iniziale)"
+        "ble_only": "Solo BLE"
       }
     }
   },
   "preview_features": {
     "bluetooth_pairing": {
       "name": "Rilevamento e associazione Bluetooth",
-      "description": "Rileva le stufe M2 vicine e verificane l'identità prima di salvare i dati Bluetooth. Letture e controlli continuano a usare il cloud; il controllo Bluetooth e il passaggio automatico tra connessioni non sono disponibili. Disattivare questa funzione interrompe la configurazione ma conserva i dati salvati."
+      "description": "Failover Bluetooth sperimentale di sola lettura per M2: BLE offre solo la temperatura ambiente. Le altre letture, tutti i comandi e l'accesso remoto dell'app ufficiale non sono disponibili con BLE attivo. Solo cloud è il valore predefinito; le scelte BLE salvate si attivano abilitando questa funzione. Compatibilità e recupero richiedono prove reali. Disattivarla ferma BLE e la configurazione ma conserva i dati: le modalità con cloud vi ritornano dopo una disconnessione sicura; Solo BLE resta non disponibile."
     }
   },
   "config": {
@@ -22,12 +23,12 @@
     "step": {
       "bluetooth_existing_confirm": {
         "title": "Configura il Bluetooth",
-        "description": "Configura il Bluetooth per **{name}** con il tuo account Maestro salvato **{account}**. Non serve accedere di nuovo.\n\nQuesta configurazione sperimentale memorizza la connessione Bluetooth per il futuro. Letture e comandi continuano a usare il cloud; il passaggio automatico non è ancora disponibile. Solo per stufe M2.",
+        "description": "Configura il Bluetooth per **{name}** con il tuo account Maestro salvato **{account}**. Non serve accedere di nuovo.\n\nFailover sperimentale di sola lettura per M2. Con BLE attivo è disponibile solo la temperatura ambiente: nessun comando, altra lettura o accesso remoto dell'app. Compatibilità e recupero cloud richiedono prove. Solo cloud è il valore predefinito.",
         "submit": "Continua"
       },
       "bluetooth_confirm": {
         "title": "Configura il Bluetooth",
-        "description": "Trovata **{name}**. Ora usa l'account Maestro dell'app MCZ.\n\nQuesta configurazione sperimentale memorizza la connessione Bluetooth per il futuro. Letture e comandi continuano a usare il cloud; il passaggio automatico non è ancora disponibile. Solo per stufe M2.",
+        "description": "Trovata **{name}**. Ora usa l'account Maestro dell'app MCZ.\n\nFailover sperimentale di sola lettura per M2. Con BLE attivo è disponibile solo la temperatura ambiente: nessun comando, altra lettura o accesso remoto dell'app. Compatibilità e recupero cloud richiedono prove. Solo cloud è il valore predefinito.",
         "submit": "Continua"
       },
       "ble_account": {
@@ -79,7 +80,7 @@
       },
       "ble_connection_preference": {
         "title": "Preferenza di connessione per {name}",
-        "description": "**Solo una preferenza:** questa versione continua a usare il cloud. Il controllo BLE e il failover automatico non sono implementati.\n\nUna connessione BLE attiva sopprime il normale traffico cloud: l'app ufficiale MCZ non può mostrare lo stato attuale né controllare la stufa da remoto.\n\nDare priorità al cloud offre più funzioni e mantiene utilizzabile l'app, tranne durante il failover a BLE. La priorità a BLE è pensata per un controllo locale reattivo quando sarà implementato. Cronologia e statistiche cloud potrebbero non essere disponibili senza aggiornamenti dal cloud.",
+        "description": "**Solo cloud** mantiene il funzionamento attuale. Le altre modalità attivano il failover sperimentale di sola lettura con Labs abilitato, comprese le scelte BLE già salvate.\n\nCon BLE attivo è disponibile solo il sensore indipendente della temperatura ambiente. Le altre letture e tutti i comandi non sono disponibili e non vengono inviati silenziosamente tramite cloud. Si sospendono gli invii della stufa al cloud e le sue richieste cloud, cronologia e statistiche. L'app ufficiale MCZ perde lo stato attuale e il controllo remoto.\n\nCompatibilità e recupero richiedono prove. Disattivare Labs ferma BLE: le modalità con cloud vi ritornano dopo una disconnessione sicura; Solo BLE resta non disponibile senza ricorrere al cloud.",
         "data": {
           "connection_preference": "Preferenza di connessione"
         },
@@ -90,7 +91,7 @@
       },
       "ble_review": {
         "title": "Salvare i dati Bluetooth?",
-        "description": "Le verifiche per **{name}** in **{account}** sono riuscite.\n\nIndirizzo Bluetooth: **{address}**. La connessione Bluetooth è ora chiusa.\n\nScegli **Salva** per memorizzare questi dati e la preferenza di connessione, oppure chiudi la finestra per non modificare nulla.\n\nLetture e comandi continuano a usare il cloud. Il controllo BLE e il failover automatico non sono implementati.",
+        "description": "Le verifiche per **{name}** in **{account}** sono riuscite.\n\nIndirizzo Bluetooth: **{address}**. La connessione di identificazione è chiusa.\n\n**Salva** conserva i dati e applica la modalità scelta. Chiudere non modifica nulla. Solo cloud mantiene il funzionamento attuale; le modalità BLE si attivano con Labs.\n\nBLE è sperimentale e di sola lettura: offre solo la temperatura ambiente. Le altre letture e tutti i comandi non sono disponibili con BLE attivo. Aggiornamenti cloud, cronologia, statistiche e accesso remoto dell'app vengono sospesi. Compatibilità e recupero richiedono prove.",
         "submit": "Salva"
       },
       "user": {
@@ -130,18 +131,42 @@
       "ble_invalid_auth": "Accesso a Maestro non riuscito. Controlla le credenziali dell'app MCZ. Per un account salvato, aggiorna le credenziali in Home Assistant e ricomincia.",
       "ble_cannot_connect": "Maestro non è raggiungibile. Controlla la connessione internet e riprova. Se anche l'app MCZ non funziona, attendi il ripristino del servizio."
     },
+    "create_entry": {
+      "ble_associated": "Dati Bluetooth e modalità salvati per {name} in {account} ({address}). Solo cloud mantiene il funzionamento attuale; le modalità BLE si attivano con Labs. BLE sperimentale offre solo la temperatura ambiente. Le altre letture, tutti i comandi e l'accesso remoto dell'app non sono disponibili con BLE attivo. Compatibilità e recupero richiedono prove."
+    },
     "abort": {
       "ble_match_changed": "I dati della stufa o dell'account sono cambiati. Riavvia la configurazione Bluetooth. Non è stato salvato nulla.",
       "ble_stove_configured": "Una stufa di questo account è già in Home Assistant. Ricomincia con il suo account Maestro salvato. Non è stato aggiunto alcun duplicato.",
-      "ble_disabled": "Il rilevamento Bluetooth sperimentale è disabilitato.",
+      "ble_disabled": "Il failover e l'associazione Bluetooth sperimentali sono disattivati.",
       "ble_not_connectable": "Home Assistant non può connettersi a questo dispositivo Bluetooth. Controlla l'adattatore o il proxy e ripeti il rilevamento.",
       "ble_already_associated": "I dati Bluetooth di questa stufa sono già salvati. Non serve altra configurazione.",
       "ble_account_changed": "L'account è cambiato o è stato rimosso. Riavvia la configurazione Bluetooth. Non è stato salvato nulla.",
-      "ble_associated": "Dati Bluetooth e preferenza di connessione salvati per {name} in {account} ({address}). Letture e comandi continuano a usare il cloud; il controllo BLE e il failover automatico non sono implementati.",
+      "ble_associated": "Dati Bluetooth e modalità salvati per {name} in {account} ({address}). Solo cloud mantiene il funzionamento attuale; le modalità BLE si attivano con Labs. BLE sperimentale offre solo la temperatura ambiente. Le altre letture, tutti i comandi e l'accesso remoto dell'app non sono disponibili con BLE attivo. Compatibilità e recupero richiedono prove.",
       "already_configured": "L'account è già configurato",
       "reauth_successful": "Nuova autenticazione riuscita",
       "unique_id_mismatch": "Accedi con l'account Maestro già configurato per questa voce.",
       "reauth_not_supported": "I rapporti diagnostici salvati non usano una password cloud. Non è possibile autenticarli di nuovo."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Scegli una stufa associata",
+        "description": "Modifica la modalità di connessione di una stufa con dati Bluetooth verificati e salvati. Queste impostazioni restano accessibili con Labs disattivato.",
+        "data": {"stove": "Stufa"},
+        "submit": "Continua"
+      },
+      "connection_preference": {
+        "title": "Modalità di connessione",
+        "description": "Solo cloud è il valore predefinito e mantiene il funzionamento attuale. Le altre modalità attivano il failover sperimentale di sola lettura con Labs, comprese le scelte BLE già salvate.\n\nCon BLE attivo funziona solo il sensore indipendente della temperatura ambiente. Le altre letture e tutti i comandi non sono disponibili; aggiornamenti cloud, cronologia, statistiche e accesso remoto dell'app vengono sospesi. Compatibilità e recupero cloud richiedono prove.\n\nDisattivare Labs ferma BLE. Le modalità con cloud vi ritornano dopo una disconnessione sicura; Solo BLE resta non disponibile senza ricorrere al cloud. Il salvataggio modifica solo questa stufa.",
+        "data": {"connection_preference": "Modalità di connessione"},
+        "submit": "Salva"
+      }
+    },
+    "abort": {
+      "ble_no_associations": "Nessuna associazione Bluetooth verificata per questo account. Associa prima una stufa M2 tramite Labs.",
+      "ble_account_changed": "L'account è cambiato o è stato rimosso. Riapri le sue impostazioni. Non è stato salvato nulla.",
+      "ble_association_changed": "I dati Bluetooth o la modalità di questa stufa sono cambiati. Riapri le sue impostazioni. Non è stato salvato nulla."
     }
   },
   "exceptions": {
