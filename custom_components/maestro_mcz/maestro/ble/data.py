@@ -6,6 +6,8 @@ from datetime import datetime
 from .controller.controller_interface import BleRegisterValues
 
 ROOM_TEMPERATURE_REGISTER = 806
+STATUS_REGISTER = 800
+STATUS_WORD_COUNT = 67
 SERIAL_REGISTER = 0x0ADC
 SERIAL_WORD_COUNT = 8
 
@@ -23,9 +25,9 @@ def decode_room_temperature(registers: BleRegisterValues) -> float | None:
 class BleData:
     """The latest successful measurement batch, not a claim of live availability.
 
-    The controller currently reads one ambient-temperature word per update.
-    Keep the actual block and local capture time; do not manufacture a larger
-    capture from the app's polling pattern. Identity exchanges are not measurements.
+    Each update captures status words 800 through 866 in one read. Only ambient
+    temperature is decoded; the other words remain uninterpreted evidence.
+    Keep the actual block and local capture time. Identity exchanges are separate.
     """
 
     registers: tuple[BleRegisterValues, ...] = ()

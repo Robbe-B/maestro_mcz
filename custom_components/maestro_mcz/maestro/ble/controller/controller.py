@@ -36,7 +36,7 @@ async def async_read_serial_number(client: MczBleClient) -> str:
 async def async_identify_stove(device: BLEDevice) -> str:
     """Read only physical identity, then release BLE so Cloud can resume.
 
-    BLE_UPDATE reads eight serial words at 0x0ADC. Unlike numeric Modbus
+    Read eight serial words at 0x0ADC. Unlike numeric Modbus
     fields, each serial word stores its first ASCII character in the low byte.
     No stove-feature bindings or long-lived controller are enabled here.
     """

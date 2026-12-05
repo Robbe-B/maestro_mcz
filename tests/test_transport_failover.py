@@ -74,9 +74,9 @@ async def pilot(hass, entry, controller):
                 return [
                     int.from_bytes(raw[i : i + 2], "little") for i in range(0, 16, 2)
                 ]
-            assert address == 806
-            assert count == 1
-            return [0xFFE0]
+            assert address == 800
+            assert count == 67
+            return [0] * 6 + [0xFFE0] + [0] * 60
 
         client.connect = AsyncMock(side_effect=connect)
         client.disconnect = AsyncMock(side_effect=disconnect)
@@ -549,8 +549,8 @@ async def test_stalled_cloud_and_expired_recovery_check_keep_one_ble_owner(
     assert device["connection"]["active_transport"] == "ble"
     assert ble["connection"]["client_owned"]
     assert ble["snapshot"]["state"]["room_temperature"]["value"] == -3.2
-    assert ble["snapshot"]["registers"][0]["address"] == 806
-    assert ble["snapshot"]["registers"][0]["values"] == [0xFFE0]
+    assert ble["snapshot"]["registers"][0]["address"] == 800
+    assert ble["snapshot"]["registers"][0]["values"] == [0] * 6 + [0xFFE0] + [0] * 60
     assert ble["snapshot"]["registers"][0]["origin"] == "live"
     assert clients[0].read_registers.await_count == before
 
@@ -586,7 +586,7 @@ async def test_ble_diagnostics_separates_cached_measurements_from_policy_and_clo
     assert snapshot["state"]["room_temperature"]["value"] == -3.2
     assert snapshot["available"] is False
     assert len(snapshot["registers"]) == 1
-    assert snapshot["registers"][0]["address"] == 806
+    assert snapshot["registers"][0]["address"] == 800
     assert (
         snapshot["registers"][0]["captured_at"]
         == original_words[0].captured_at.isoformat()
@@ -648,7 +648,55 @@ async def test_ble_diagnostics_does_not_invent_data_during_identification(
     assert device["connection"]["active_transport"] is None
 
 
-@pytest.mark.parametrize("unusable", ["expired", "future", "recorded", "wrong_block"])
+@pytest.mark.parametrize("temperature_word", [0, 0xFFE0, 321])
+async def test_ble_update_reads_one_block_and_keeps_the_temperature_operation(
+    hass, entry, pilot, temperature_word
+):
+    """One update retains every collected word without duplicating reads or replacing the sensor."""
+    # 1. A paired stove already has its normal temperature operation.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY)
+    state = coordinator.transports[CODE]
+    operation = next(
+        feature.operation
+        for feature in coordinator.stoves[CODE].features.readings
+        if feature.operation.definition.key == "room_temperature"
+    )
+    words = list(range(67))
+    words[6] = temperature_word
+    clients[0].read_registers.reset_mock()
+    clients[0].read_registers.side_effect = None
+    clients[0].read_registers.return_value = words
+
+    # 2. The next coordinator update collects one whole block.
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    report = await async_get_config_entry_diagnostics(hass, entry)
+    snapshot = report["devices"]["Living Room"]["ble"]["snapshot"]
+
+    # 3. Only temperature is interpreted; the full capture and operation survive.
+    clients[0].read_registers.assert_awaited_once_with(800, 67)
+    block = state.controller.data.registers[0]
+    expected_temperature = (
+        temperature_word - 65536 if temperature_word & 0x8000 else temperature_word
+    ) / 10
+    assert operation.value == expected_temperature
+    assert block.values == tuple(words)
+    assert snapshot["registers"][0]["values"] == words
+    assert snapshot["registers"][0]["captured_at"] == block.captured_at.isoformat()
+    assert set(snapshot["state"]) == {"room_temperature"}
+    retained_operation = next(
+        feature.operation
+        for feature in coordinator.stoves[CODE].features.readings
+        if feature.operation.definition.key == "room_temperature"
+    )
+    assert retained_operation is operation
+
+
+@pytest.mark.parametrize(
+    "unusable",
+    ["expired", "future", "recorded", "wrong_block", "short", "long", "error"],
+)
 async def test_ble_temperature_invalidates_unusable_cached_evidence(unusable):
     """Old, future-dated, recorded or incorrectly addressed data must never look like live temperature."""
     # 1. A verified controller first supplies a valid standalone reading.
@@ -656,7 +704,9 @@ async def test_ble_temperature_invalidates_unusable_cached_evidence(unusable):
     controller.is_connected = True
     captured = datetime.now(UTC)
     controller.read_registers = AsyncMock(
-        return_value=BleRegisterValues(806, (0xFFE0,), captured, "live")
+        return_value=BleRegisterValues(
+            800, (0,) * 6 + (0xFFE0,) + (0,) * 60, captured, "live"
+        )
     )
     feature = BleRoomTemperature(controller)
     await feature.async_refresh()
@@ -666,12 +716,18 @@ async def test_ble_temperature_invalidates_unusable_cached_evidence(unusable):
         seconds=1 if unusable == "future" else -31 if unusable == "expired" else 0
     )
     controller.read_registers.return_value = BleRegisterValues(
-        805 if unusable == "wrong_block" else 806,
-        (0xFFE0,),
+        799 if unusable == "wrong_block" else 800,
+        (0,) * 6
+        + (0xFFE0,)
+        + (0,) * (59 if unusable == "short" else 61 if unusable == "long" else 60),
         when,
         "mocked_diagnostics" if unusable == "recorded" else "live",
     )
-    if unusable == "wrong_block":
+    if unusable == "error":
+        controller.read_registers.side_effect = BleakError("Read failed")
+        with pytest.raises(BleakError, match="Read failed"):
+            await feature.async_refresh()
+    elif unusable in {"wrong_block", "short", "long"}:
         with pytest.raises(ValueError, match="Invalid BLE room-temperature"):
             await feature.async_refresh()
     else:

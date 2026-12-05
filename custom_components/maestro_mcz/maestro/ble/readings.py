@@ -7,7 +7,7 @@ from .controller.controller_interface import (
     BleRegisterValues,
     MaestroBleControllerInterface,
 )
-from .data import ROOM_TEMPERATURE_REGISTER, decode_room_temperature
+from .data import STATUS_REGISTER, STATUS_WORD_COUNT, decode_room_temperature
 
 READING_MAX_AGE = 30
 
@@ -15,9 +15,9 @@ READING_MAX_AGE = 30
 class BleRoomTemperature:
     """Decode signed big-endian register words in tenths of a degree.
 
-    The app establishes this standalone source and scaling. Firmware-specific
-    sentinel/source validity remains provisional: do not invent a numeric cutoff
-    or use this as a thermostat's selected probe.
+    Only the standalone temperature word in the status block is decoded.
+    Firmware-specific sentinel/source validity remains provisional: do not
+    invent a numeric cutoff or use this as a thermostat's selected probe.
     """
 
     definition = FEATURES["room_temperature"]
@@ -50,9 +50,14 @@ class BleRoomTemperature:
         return decode_room_temperature(self.reading)
 
     async def async_refresh(self) -> None:
-        """Read one exact word; protocol errors invalidate rather than retain it."""
+        """Read one status block; failures invalidate rather than retain temperature."""
         self.invalidate()
-        reading = await self._controller.read_registers(ROOM_TEMPERATURE_REGISTER, 1)
-        if reading.address != ROOM_TEMPERATURE_REGISTER or len(reading.values) != 1:
+        reading = await self._controller.read_registers(
+            STATUS_REGISTER, STATUS_WORD_COUNT
+        )
+        if (
+            reading.address != STATUS_REGISTER
+            or len(reading.values) != STATUS_WORD_COUNT
+        ):
             raise ValueError("Invalid BLE room-temperature register block")
         self.reading = reading

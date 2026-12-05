@@ -78,7 +78,7 @@ class _OwnedBleakClient(BleakClientWithServiceCache):
 class MczBleClient:
     """Exchange encrypted Modbus RTU requests with one explicitly connected stove.
 
-    The BLE_UPDATE implementation supplies the wire format retained here:
+    The wire format and exchange rules are:
 
     * GATT service 0xABF0 exposes write characteristic 0xABF1 (write without
       response) and notification characteristic 0xABF2. "Without response"
@@ -102,8 +102,8 @@ class MczBleClient:
       been established, so insufficient negotiated write capacity is an error.
 
     Only one request may await a notification reply at a time. The envelope's
-    response-counter relationship is not established by the available firmware
-    evidence, so it is not used as a transaction ID. Timeout, cancellation,
+    response-counter relationship is unconfirmed, so it is not used as a
+    transaction ID. Timeout, cancellation,
     malformed replies or transport failures discard the session and disconnect;
     old subscription callbacks cannot answer a later session's request. A valid
     Modbus exception is a definite reply and need not discard the session.

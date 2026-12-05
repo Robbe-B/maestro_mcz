@@ -192,6 +192,48 @@ def test_organized_ble_replay_rejects_unverifiable_or_malformed_evidence(
     # 3. No substitute data or apparently verified connection is created.
 
 
+@pytest.mark.parametrize("organized", [False, True])
+@pytest.mark.parametrize("bulk", [False, True])
+async def test_temperature_replay_supports_old_single_word_and_status_blocks(
+    mocked_payload, organized_payload, mocked_identity, organized, bulk
+):
+    """Old single-word recordings and new batches replay temperature at its exact offset."""
+    # 1. Either supported file shape contains an actual single word or a full batch.
+    words = list(range(67)) if bulk else [0xFFE0]
+    if bulk:
+        words[6] = 0xFFE0
+    block = {
+        "address": 800 if bulk else 806,
+        "values": words,
+        "captured_at": mocked_payload["captured_at"],
+        "origin": "live",
+    }
+    if organized:
+        payload = organized_payload
+        payload["devices"]["Sample stove"]["ble"]["snapshot"]["registers"] = [block]
+    else:
+        payload = mocked_payload
+        payload["registers"] = [block]
+    recording = parse_mocked_diagnostics(payload, identity=mocked_identity)
+    controller = MockedBleController(recording)
+    await controller.async_start()
+
+    # 2. Read the temperature subrange, not an assumed first word.
+    temperature = await controller.read_registers(806, 1)
+
+    # 3. Capture time and signed decoding remain unchanged in both generations.
+    assert temperature.values == (0xFFE0,)
+    assert temperature.captured_at == datetime.fromisoformat(block["captured_at"])
+    assert BleData((temperature,)).room_temperature == -3.2
+    assert not controller.is_connected
+    if bulk:
+        complete = await controller.read_registers(800, 67)
+        assert complete.values == tuple(words)
+        tail = await controller.read_registers(864, 3)
+        assert tail.values == tuple(words[64:])
+    await controller.async_stop()
+
+
 @pytest.mark.parametrize(
     ("address", "words", "expected"),
     [
