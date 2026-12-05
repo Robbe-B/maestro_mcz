@@ -403,8 +403,10 @@ serial and owns one read-only session. It supplies timestamped unsigned register
 blocks; writes explicitly raise `NotImplementedError`.
 `ble\readings.py` owns the standalone ambient-temperature register and decoding:
 word 806, signed big-endian 16-bit, divided by ten. This standalone source is
-not the active thermostat probe. Firmware sentinel/source validity remains a
-provisional hardware-test assumption; do not invent a numeric cutoff.
+not the active thermostat probe. Each update reads one block at word 800, count
+67; only word 806 at offset six is decoded. Larger-read hardware support and
+firmware sentinel/source validity remain provisional hardware-test assumptions.
+Do not invent a numeric cutoff.
 `async_read_serial_number` reads the verified serial register block and decodes
 low-byte-first ASCII. `async_identify_stove` owns explicit connect/identify/disconnect,
 including failed/cancelled setup cleanup; it enables no feature or ongoing session.
@@ -429,8 +431,9 @@ without introducing BLE features or presenting recorded data as live.
 `ble\data.py` owns the immutable cached measurement batch: actual register blocks,
 their local capture times and the verified ambient-temperature decoder. Both the
 live operation and diagnostics reuse that decoder. Identity exchanges stay outside
-the measurement batch. Do not expand polling to match an app capture, manufacture
-uncollected words or confuse retained evidence with current entity availability.
+the measurement batch. Retain the complete collected status block without
+interpreting other words, manufacturing uncollected words or confusing retained
+evidence with current entity availability.
 
 # Diagnostics formats and replay
 

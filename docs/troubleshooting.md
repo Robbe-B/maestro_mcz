@@ -255,12 +255,16 @@ Each stove has the same sections, in this order:
 | Identity and model | Which stove and supported controls the report describes |
 | Connection | Selected mode, actual active path, recent switching decisions and experimental recovery assumptions |
 | Cloud | Last Cloud replies, consumption and lifetime statistics |
-| BLE | Actual direct connection and the temperature data collected over Bluetooth |
+| BLE | Actual direct connection, the collected data block and its decoded ambient temperature |
 
 For example, during BLE failover the connection section can show **BLE** active
 while the Cloud section still contains an older reply saying the stove was online.
 That older reply is retained evidence, not the current connection indicator.
 Missing information is shown as `null`, not a zero reading.
+
+Each Bluetooth update collects one block. Only ambient temperature is interpreted;
+the remaining raw values are retained for diagnosis, not exposed as additional sensors.
+The larger read is experimental and still needs confirmation on physical stoves.
 
 The report's capture time is when you downloaded it. Individual BLE measurements
 keep their own collection times; Cloud timestamps remain those reported by Cloud.

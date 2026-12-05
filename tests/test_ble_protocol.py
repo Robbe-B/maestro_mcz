@@ -33,9 +33,9 @@ def notify(client, data):
     client._on_notify(client._session, None, bytearray(data))
 
 
-def test_reference_branch_encrypted_wire_vectors_are_unchanged(client):
+def test_encrypted_wire_vectors_are_unchanged(client):
     """Keep the original encryption, byte order, token, CRC and counter sequence."""
-    # 1. These exact vectors were produced by the BLE_UPDATE client before migration.
+    # 1. Fixed vectors cover a read and a write with consecutive counters.
     read_request = bytes.fromhex("010312340002")
     write_request = bytes.fromhex("01061234abcd")
     # 2. Encode a read followed by a write using the original starting counter.
@@ -69,7 +69,7 @@ def test_counter_wraps_without_inventing_a_response_echo_requirement(client):
     assert client._parse_frame(wrapped_frame) == pdu
 
 
-@pytest.mark.parametrize("count", [1, 2, 24, 125])
+@pytest.mark.parametrize("count", [1, 2, 24, 67, 125])
 async def test_read_registers_checks_requested_count_and_big_endian_values(
     connected_ble_client, ble_gatt, ble_reply, count
 ):
@@ -264,10 +264,40 @@ async def test_malformed_write_echo_fails_without_repeating_the_write(
 
 
 @pytest.mark.parametrize("size", [12, 16, 20, 31, 48])
+async def test_status_block_read_accepts_fragmented_notifications(
+    connected_ble_client, ble_gatt, size
+):
+    """A complete status read must fit existing framing limits and preserve all 67 words."""
+    # 1. The response contains distinct synthetic words, including signed temperature.
+    client = connected_ble_client
+    words = list(range(67))
+    words[6] = 0xFFE0
+    response = b"\x01\x03\x86" + struct.pack(">67H", *words)
+
+    async def reply(*args, **kwargs):
+        frame = client._build_frame(response)
+        parts = [frame[index : index + size] for index in range(0, len(frame), size)]
+        callback = ble_gatt.start_notify.await_args.args[1]
+        for index, part in enumerate(parts, 1):
+            callback(None, bytearray(b"##" + bytes([len(parts), index]) + part))
+
+    ble_gatt.write_gatt_char.side_effect = reply
+    # 2. Exercise the actual request, encrypted response and notification assembler.
+    result = await client.read_registers(800, 67)
+
+    # 3. One request returns every word without retries or speculative limit changes.
+    assert result == words
+    wire = ble_gatt.write_gatt_char.await_args.args[1]
+    assert client._parse_frame(wire) == bytes.fromhex("010303200043")
+    ble_gatt.write_gatt_char.assert_awaited_once()
+    assert client.is_connected
+
+
+@pytest.mark.parametrize("size", [12, 16, 20, 31, 48])
 async def test_fragmented_response_completes_only_after_last_piece(
     client, pending, size
 ):
-    """Preserve the reference firmware fragment format, including non-AES-aligned fragment sizes."""
+    """Assemble numbered notifications even when fragments do not align with AES blocks."""
     # 1. One encrypted reply is split across correctly numbered notifications.
     pdu = b"\x01\x03\x04\x12\x34\xab\xcd"
     frame = client._build_frame(pdu)
