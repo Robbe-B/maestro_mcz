@@ -113,6 +113,9 @@ modules.
 Within `custom_components\maestro_mcz\maestro`:
 
 - `features\definitions.py` declares stable feature keys, value types and units.
+  `features\declarations.py` keeps ambient temperature's distinct typed Cloud
+  and BLE mappings beside its shared definition. Other Cloud declarations keep
+  their existing location and matching order; absent mappings grant no support.
   `features\types.py` and the small family modules declare typed cached readings,
   settings, actions, bounds and composite capabilities. Keep them free of Cloud
   DTOs/addresses, BLE registers, HA enums and mutable live state.
@@ -343,8 +346,8 @@ Cloud supplies the existing full feature implementations. BLE has a hardened
 read-only controller and one standalone room-temperature reading.
 The experimental failover policy uses the existing composition/controller owners;
 do not add feature-source, router, manager, registry or duplicate stove layers.
-Composition attaches a stable cached operation to the existing room-temperature
-entry and chooses the active implementation beneath the HA boundary. Other
+Composition attaches stable cached operations to declared reading entries and
+chooses the active implementation beneath the HA boundary. Other
 Cloud operations become unavailable and reject writes while Cloud is inactive.
 
 User-confirmed hardware constraint: only M2 stoves support BLE; M1 stoves remain
@@ -401,7 +404,16 @@ units, scaling or support.
 `MaestroBleController`, which resolves a current HA device, verifies the exact
 serial and owns one read-only session. It supplies timestamped unsigned register
 blocks; writes explicitly raise `NotImplementedError`.
-`ble\readings.py` owns the standalone ambient-temperature register and decoding:
+`features\declarations.py` declares ambient temperature's Cloud field and BLE
+register mapping together, using the same semantic definition. BLE binding types
+and word decoding live in `ble\binding_types.py`; shared feature definitions
+still contain no transport metadata.
+`ble\readings.py` applies live availability to these bindings over a cached batch;
+it performs no I/O. The coordinator acquires and validates one status block before
+sharing that capture with its ordered configured readings. Composition and
+diagnostics use each declaration's definition and presentation reference, not
+sensor-name branches or per-feature requests. Missing BLE mappings create no
+BLE operation. The ambient-temperature binding decodes
 word 806, signed big-endian 16-bit, divided by ten. This standalone source is
 not the active thermostat probe. Each update reads one block at word 800, count
 67; only word 806 at offset six is decoded. Larger-read hardware support and
@@ -429,8 +441,10 @@ fixtures. Cross-transport physical-identity checks belong in integration tests,
 without introducing BLE features or presenting recorded data as live.
 
 `ble\data.py` owns the immutable cached measurement batch: actual register blocks,
-their local capture times and the verified ambient-temperature decoder. Both the
-live operation and diagnostics reuse that decoder. Identity exchanges stay outside
+their local capture times, generic register lookup and supplied-binding decoding.
+It has no named sensor properties. Live operations and diagnostics use the same
+configured bindings and capture; export keys come from their semantic definitions.
+Identity exchanges stay outside
 the measurement batch. Retain the complete collected status block without
 interpreting other words, manufacturing uncollected words or confusing retained
 evidence with current entity availability.

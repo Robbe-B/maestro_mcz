@@ -29,24 +29,31 @@ from custom_components.maestro_mcz.coordinator import (
     StoveTransportState,
 )
 from custom_components.maestro_mcz.diagnostics import async_get_config_entry_diagnostics
+from custom_components.maestro_mcz.maestro.ble.binding_types import BleReadingBinding
 from custom_components.maestro_mcz.maestro.ble.ble_client import MczBleClient
 from custom_components.maestro_mcz.maestro.ble.controller.controller_interface import (
     BleRegisterValues,
-    MaestroBleControllerInterface,
 )
 from custom_components.maestro_mcz.maestro.ble.data import BleData
-from custom_components.maestro_mcz.maestro.ble.readings import BleRoomTemperature
+from custom_components.maestro_mcz.maestro.ble.readings import BleReading
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
 )
 from custom_components.maestro_mcz.maestro.cloud.model_metadata import SavedModelError
 from custom_components.maestro_mcz.maestro.cloud.responses.stove_info import StoveInfo
+from custom_components.maestro_mcz.maestro.features import declarations
+from custom_components.maestro_mcz.maestro.features.declarations import ROOM_TEMPERATURE
 from custom_components.maestro_mcz.maestro.features.errors import FeatureUnavailable
+from custom_components.maestro_mcz.maestro.features.types import (
+    FeatureDefinition,
+    ValueKind,
+)
 from custom_components.maestro_mcz.model_cache import ModelCache
 from custom_components.maestro_mcz.transport_failover import TransportFailover
 
 CODE = "SERIAL-001"
+assert ROOM_TEMPERATURE.ble is not None
 
 
 @pytest.fixture
@@ -249,7 +256,7 @@ async def test_ble_failure_uses_only_selected_fallback(hass, controller, pilot, 
         controller.get_stove_state_for_stove.assert_not_awaited()
     else:
         controller.get_stove_state_for_stove.assert_awaited_once()
-        assert state.operation.value == 20.5
+        assert state.readings[0].operation.value == 20.5
     clients[0].write_register.assert_not_called()
     controller.activate_program_with_commands_for_stove.assert_not_awaited()
     # 4. A later bounded retry can restore BLE, without a write or an overlapping client.
@@ -317,7 +324,7 @@ async def test_ble_only_offline_restart(hass, entry, controller, pilot, bounds):
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
-    held_temperature = coordinator.transports[CODE].operation
+    held_temperature = coordinator.transports[CODE].readings[0].operation
     await coordinator.async_refresh()
     await hass.async_block_till_done(wait_background_tasks=True)
     # 3. The read-only BLE value is live without discovery or model HTTP.
@@ -328,8 +335,8 @@ async def test_ble_only_offline_restart(hass, entry, controller, pilot, bounds):
     controller.do_ping_for_stove.assert_not_awaited()
     controller.get_consumption_for_stove.assert_not_awaited()
     controller.get_counters_for_stove.assert_not_awaited()
-    assert coordinator.transports[CODE].reading.value == -3.2
-    assert coordinator.transports[CODE].operation is held_temperature
+    assert coordinator.transports[CODE].readings[0].ble.value == -3.2
+    assert coordinator.transports[CODE].readings[0].operation is held_temperature
     climates = hass.states.async_all("climate")
     assert len(climates) == 1
     expected_target = (
@@ -417,8 +424,8 @@ async def test_mixed_account_offline_restart_keeps_ble_independent(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
-    assert coordinator.transports[CODE].reading.value == -3.2
-    held_operation = coordinator.transports[CODE].operation
+    assert coordinator.transports[CODE].readings[0].ble.value == -3.2
+    held_operation = coordinator.transports[CODE].readings[0].operation
     assert not coordinator.cloud_stove("SERIAL-002").is_connected
     if other_model_cached:
         controller.get_stove_model_for_stove.assert_not_awaited()
@@ -439,9 +446,9 @@ async def test_mixed_account_offline_restart_keeps_ble_independent(
     await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
     assert coordinator.cloud_stove("SERIAL-002").is_connected
-    assert coordinator.transports[CODE].reading.value == -3.2
+    assert coordinator.transports[CODE].readings[0].ble.value == -3.2
     assert len(clients) == initial_clients + 1
-    assert coordinator.transports[CODE].operation is held_operation
+    assert coordinator.transports[CODE].readings[0].operation is held_operation
     assert hass.states.get("sensor.bedroom_ambient_temperature").state == "20.5"
 
 
@@ -478,7 +485,7 @@ async def test_account_failures_preserve_ble_without_repeated_cloud_requests(
     await coordinator.consumption_coordinators["SERIAL-002"].async_refresh()
     assert controller.get_counters_for_stove.await_count == counters
     assert controller.get_consumption_for_stove.await_count == history
-    assert coordinator.transports[CODE].reading.value == -3.2
+    assert coordinator.transports[CODE].readings[0].ble.value == -3.2
     snapshot = await async_get_config_entry_diagnostics(hass, entry)
     transport = snapshot["devices"]["Living Room"]["connection"]
     assert transport["active_transport"] == "ble"
@@ -511,7 +518,7 @@ async def test_serial_rejection_blocks_automatic_retries(hass, pilot):
         assert state.blocked
         assert state.reason == "ble_protocol_or_identity_rejected"
         assert not state.owns_ble
-        assert state.operation.value is None
+        assert state.readings[0].operation.value is None
         clients[0].connect.assert_awaited_once()
 
 
@@ -571,7 +578,7 @@ async def test_ble_diagnostics_separates_cached_measurements_from_policy_and_clo
     cloud.Status.is_ble_connected = False
     before_ble = clients[0].read_registers.await_count
     original_words = state.controller.data.registers
-    state.reading.invalidate()
+    state.readings[0].ble.invalidate()
 
     # 2. Download after invalidation, keeping the previous successful capture as evidence.
     report = await async_get_config_entry_diagnostics(hass, entry)
@@ -693,48 +700,139 @@ async def test_ble_update_reads_one_block_and_keeps_the_temperature_operation(
     assert retained_operation is operation
 
 
+async def test_declared_readings_share_acquisition_and_export_without_special_cases(
+    hass, entry, pilot, monkeypatch
+):
+    """A test-only second mapping follows normal composition and export without extra requests."""
+    # 1. Supply another typed declaration only for this synthetic hardware scenario.
+    definition = FeatureDefinition("synthetic_reading", ValueKind.NUMBER)
+    second = declarations.FeatureDeclaration(
+        definition,
+        None,
+        BleReadingBinding(definition, 808, lambda word: word / 2),
+        "room_temperature",
+        identity_suffix="synthetic-reading",
+    )
+    unsupported = declarations.FeatureDeclaration(
+        FeatureDefinition("unmapped_reading", ValueKind.NUMBER),
+        None,
+        None,
+        "room_temperature",
+        identity_suffix="unmapped-reading",
+    )
+    monkeypatch.setattr(
+        declarations,
+        "READING_DECLARATIONS",
+        (*declarations.READING_DECLARATIONS, second, unsupported),
+    )
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY)
+    state = coordinator.transports[CODE]
+    retained_operations = [configured.operation for configured in state.readings]
+    words = list(range(67))
+    words[6] = 0xFFE0
+    clients[0].read_registers.reset_mock()
+    clients[0].read_registers.side_effect = None
+    clients[0].read_registers.return_value = words
+
+    # 2. One normal runtime update supplies every configured reader and the exporter.
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    before_export = clients[0].read_registers.await_count
+    report = await async_get_config_entry_diagnostics(hass, entry)
+    snapshot = report["devices"]["Living Room"]["ble"]["snapshot"]
+
+    # 3. Both values use the same capture; an absent BLE mapping creates nothing.
+    clients[0].read_registers.assert_awaited_once_with(800, 67)
+    assert clients[0].read_registers.await_count == before_export
+    assert len(state.readings) == 2
+    assert [item.operation for item in state.readings] == retained_operations
+    assert [item.operation.value for item in state.readings] == [-3.2, 4]
+    assert all(item.ble.data is state.controller.data for item in state.readings)
+    assert set(snapshot["state"]) == {"room_temperature", "synthetic_reading"}
+    assert snapshot["state"]["synthetic_reading"]["value"] == 4
+    assert snapshot["state"]["room_temperature"]["value"] == -3.2
+    captured = state.controller.data.registers[0].captured_at.isoformat()
+    assert snapshot["state"]["synthetic_reading"]["captured_at"] == captured
+    assert snapshot["registers"][0]["values"] == words
+    assert "unmapped_reading" not in {
+        feature.operation.definition.key
+        for feature in coordinator.stoves[CODE].features.readings
+    }
+
+
 @pytest.mark.parametrize(
     "unusable",
-    ["expired", "future", "recorded", "wrong_block", "short", "long", "error"],
+    ["expired", "future", "recorded", "missing", "disconnected", "invalidated"],
 )
 async def test_ble_temperature_invalidates_unusable_cached_evidence(unusable):
     """Old, future-dated, recorded or incorrectly addressed data must never look like live temperature."""
-    # 1. A verified controller first supplies a valid standalone reading.
-    controller = Mock(spec=MaestroBleControllerInterface)
+    # 1. A verified controller has supplied one successful cached batch.
+    controller = Mock()
     controller.is_connected = True
     captured = datetime.now(UTC)
-    controller.read_registers = AsyncMock(
-        return_value=BleRegisterValues(
-            800, (0,) * 6 + (0xFFE0,) + (0,) * 60, captured, "live"
-        )
+    feature = BleReading(ROOM_TEMPERATURE.ble, lambda: controller.is_connected)
+    feature.data = BleData(
+        (BleRegisterValues(800, (0,) * 6 + (0xFFE0,) + (0,) * 60, captured, "live"),)
     )
-    feature = BleRoomTemperature(controller)
-    await feature.async_refresh()
     assert feature.value == -3.2
     # 2. The next update contains unusable evidence rather than a replacement live value.
     when = captured + timedelta(
         seconds=1 if unusable == "future" else -31 if unusable == "expired" else 0
     )
-    controller.read_registers.return_value = BleRegisterValues(
-        799 if unusable == "wrong_block" else 800,
-        (0,) * 6
-        + (0xFFE0,)
-        + (0,) * (59 if unusable == "short" else 61 if unusable == "long" else 60),
-        when,
-        "mocked_diagnostics" if unusable == "recorded" else "live",
+    feature.data = BleData(
+        (
+            BleRegisterValues(
+                807 if unusable == "missing" else 800,
+                (0,) * 6 + (0xFFE0,) + (0,) * 60,
+                when,
+                "mocked_diagnostics" if unusable == "recorded" else "live",
+            ),
+        )
     )
-    if unusable == "error":
-        controller.read_registers.side_effect = BleakError("Read failed")
-        with pytest.raises(BleakError, match="Read failed"):
-            await feature.async_refresh()
-    elif unusable in {"wrong_block", "short", "long"}:
-        with pytest.raises(ValueError, match="Invalid BLE room-temperature"):
-            await feature.async_refresh()
-    else:
-        await feature.async_refresh()
+    if unusable == "disconnected":
+        controller.is_connected = False
+    elif unusable == "invalidated":
+        feature.invalidate()
     # 3. The old value is unavailable rather than retained or guessed.
     assert not feature.available
     assert feature.value is None
+
+
+@pytest.mark.parametrize("failure", ["address", "short", "long", "error"])
+async def test_ble_acquisition_rejects_invalid_batches(hass, pilot, failure):
+    """A failed update invalidates live readings without discarding the previous diagnostic capture."""
+    # 1. The runtime has already collected a valid block.
+    start, _, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY)
+    state = coordinator.transports[CODE]
+    capture = state.controller.data
+    reading = state.readings[0].ble
+    assert reading.value == -3.2
+    result = BleRegisterValues(
+        799 if failure == "address" else 800,
+        (0,) * (66 if failure == "short" else 68 if failure == "long" else 67),
+        datetime.now(UTC),
+        "live",
+    )
+
+    # 2. Exercise the actual scheduler's acquisition boundary with a bad reply.
+    with patch.object(
+        state.controller,
+        "read_registers",
+        AsyncMock(
+            return_value=result,
+            side_effect=BleakError("Read failed") if failure == "error" else None,
+        ),
+    ) as read:
+        await coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # 3. There is one request, no hidden fallback, and no old live value.
+    read.assert_awaited_once_with(800, 67)
+    assert not reading.available
+    assert reading.value is None
+    assert state.controller.data is capture
 
 
 async def test_existing_account_ownership_prevents_a_second_ble_client(hass, pilot):
@@ -794,7 +892,7 @@ async def test_other_stove_model_failure_cannot_block_verified_ble(
         await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
     # 3. BLE remains usable, with no Cloud live/history requests defeating the blocker.
-    assert coordinator.transports[CODE].reading.value == -3.2
+    assert coordinator.transports[CODE].readings[0].ble.value == -3.2
     assert len(clients) == 2
     assert coordinator.cloud_auth_failed == (failure == "authentication")
     if failure == "server_backoff":
@@ -892,7 +990,7 @@ async def test_unavailable_bluetooth_uses_backoff_and_permitted_cloud(
     assert not state.owns_ble
     assert state.retry_at > hass.loop.time()
     assert coordinator.cloud_stove(CODE).is_connected
-    assert state.operation.value == 20.5
+    assert state.readings[0].operation.value == 20.5
     for client in clients:
         client.connect.assert_not_awaited()
 

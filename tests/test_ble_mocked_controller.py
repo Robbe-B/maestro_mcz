@@ -3,13 +3,14 @@
 import json
 from copy import deepcopy
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, Mock, create_autospec, patch
 
 import pytest
 from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 
+from custom_components.maestro_mcz.maestro.ble.binding_types import BleReadingBinding
 from custom_components.maestro_mcz.maestro.ble.ble_client import (
     MczBleClient,
     MczBleConnectionError,
@@ -28,7 +29,15 @@ from custom_components.maestro_mcz.maestro.ble.controller.mocked_controller impo
     parse_mocked_diagnostics,
 )
 from custom_components.maestro_mcz.maestro.ble.data import BleData
+from custom_components.maestro_mcz.maestro.ble.readings import BleReading
+from custom_components.maestro_mcz.maestro.features.declarations import ROOM_TEMPERATURE
 from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
+from custom_components.maestro_mcz.maestro.features.types import (
+    FeatureDefinition,
+    ValueKind,
+)
+
+assert ROOM_TEMPERATURE.ble is not None
 
 
 @pytest.fixture
@@ -224,7 +233,7 @@ async def test_temperature_replay_supports_old_single_word_and_status_blocks(
     # 3. Capture time and signed decoding remain unchanged in both generations.
     assert temperature.values == (0xFFE0,)
     assert temperature.captured_at == datetime.fromisoformat(block["captured_at"])
-    assert BleData((temperature,)).room_temperature == -3.2
+    assert BleData((temperature,)).read(ROOM_TEMPERATURE.ble) == -3.2
     assert not controller.is_connected
     if bulk:
         complete = await controller.read_registers(800, 67)
@@ -232,6 +241,58 @@ async def test_temperature_replay_supports_old_single_word_and_status_blocks(
         tail = await controller.read_registers(864, 3)
         assert tail.values == tuple(words[64:])
     await controller.async_stop()
+
+
+@pytest.mark.parametrize(
+    ("temperature_word", "expected"), [(0, 0), (0xFFE0, -3.2), (321, 32.1)]
+)
+def test_generic_ble_readings_share_one_cached_batch(temperature_word, expected):
+    """Different typed bindings reuse collected words without requesting hardware or inventing sensors."""
+    # 1. One synthetic batch contains temperature and a test-only text value.
+    words = list(range(67))
+    words[6] = temperature_word
+    captured = datetime.now(UTC)
+    data = BleData((BleRegisterValues(800, tuple(words), captured, "live"),))
+    text_binding = BleReadingBinding(
+        FeatureDefinition("synthetic_text", ValueKind.TEXT), 808, lambda word: f"{word}"
+    )
+    temperature = BleReading(ROOM_TEMPERATURE.ble, lambda: True)
+    text = BleReading(text_binding, lambda: True)
+    temperature.data = text.data = data
+
+    # 2. Read both bindings repeatedly from memory; neither owns a request interface.
+    for _ in range(3):
+        assert temperature.available
+        assert temperature.value == expected
+        assert text.available
+        assert text.value == "8"
+
+    # 3. Both refer to the same original capture, and diagnostics uses that decoder.
+    assert temperature.data is text.data
+    assert data.read(ROOM_TEMPERATURE.ble) == temperature.value
+    assert data.registers[0].values == tuple(words)
+
+
+def test_generic_reading_uses_its_own_blocks_capture_time():
+    """A newer adjacent capture must not make an older reading appear fresh."""
+    # 1. Temperature is stale, while another block was captured just now.
+    now = datetime.now(UTC)
+    data = BleData(
+        (
+            BleRegisterValues(806, (321,), now - timedelta(seconds=31), "live"),
+            BleRegisterValues(808, (8,), now, "live"),
+        )
+    )
+    temperature = BleReading(ROOM_TEMPERATURE.ble, lambda: True)
+    temperature.data = data
+
+    # 2. Read live availability independently of the batch's newest time.
+    assert data.captured_at == now
+
+    # 3. Retained diagnostics can show the value, but the live reader cannot.
+    assert data.read(ROOM_TEMPERATURE.ble) == 32.1
+    assert not temperature.available
+    assert temperature.value is None
 
 
 @pytest.mark.parametrize(
@@ -255,11 +316,11 @@ def test_ble_snapshot_decodes_only_the_confirmed_word_at_its_actual_offset(
     data = BleData((block,))
 
     # 3. Signed scaling, zero and offsets survive without guessing another register.
-    assert data.room_temperature == expected
+    assert data.read(ROOM_TEMPERATURE.ble) == expected
     if expected is not None:
-        assert data.room_temperature_registers is block
+        assert data.block_for(ROOM_TEMPERATURE.ble.address) is block
     else:
-        assert data.room_temperature_registers is None
+        assert data.block_for(ROOM_TEMPERATURE.ble.address) is None
 
 
 async def test_mocked_lifecycle_never_claims_hardware_connection(

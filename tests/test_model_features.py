@@ -2,11 +2,17 @@
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from datetime import UTC
+from datetime import UTC, datetime
+from unittest.mock import PropertyMock, patch
 
 import pytest
 
 from custom_components.maestro_mcz.entity_setup import number_features
+from custom_components.maestro_mcz.maestro.ble.controller.controller_interface import (
+    BleRegisterValues,
+)
+from custom_components.maestro_mcz.maestro.ble.data import BleData
+from custom_components.maestro_mcz.maestro.ble.readings import BleReading
 from custom_components.maestro_mcz.maestro.cloud import feature_bindings
 from custom_components.maestro_mcz.maestro.cloud.binding_types import (
     CloudInstallationRule,
@@ -22,6 +28,7 @@ from custom_components.maestro_mcz.maestro.features.catalogue import (
     ResolvedFeature,
     StoveFeatures,
 )
+from custom_components.maestro_mcz.maestro.features.declarations import ROOM_TEMPERATURE
 from custom_components.maestro_mcz.maestro.features.definitions import FEATURES
 from custom_components.maestro_mcz.maestro.features.errors import FeatureUnavailable
 from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
@@ -34,6 +41,41 @@ from custom_components.maestro_mcz.maestro.features.types import (
 )
 from custom_components.maestro_mcz.maestro.stove import MaestroStove
 from custom_components.maestro_mcz.model_cache import ModelCache
+
+assert ROOM_TEMPERATURE.ble is not None
+
+
+@pytest.mark.parametrize("generation", [StoveGeneration.M1, StoveGeneration.M2_PLUS])
+def test_common_temperature_declaration_preserves_cloud_sources_and_ble_decode(
+    stove, generation
+):
+    """One declaration keeps each Cloud generation's field selection and BLE's signed temperature."""
+    # 1. Cloud replies differ, so choosing the wrong response cannot pass by accident.
+    stove.State.temp_amb_install = 23.5
+    stove.Status.temp_amb_install = 17.5
+    with patch.object(
+        type(stove), "model_generation", PropertyMock(return_value=generation)
+    ):
+        features = get_cloud_features(stove, lambda: UTC)
+        cloud = next(
+            entry.operation
+            for entry in features.readings
+            if entry.operation.definition.key == "room_temperature"
+        )
+
+        # 2. Resolve Cloud normally and decode the same semantic reading from cached BLE.
+        ble = BleReading(ROOM_TEMPERATURE.ble, lambda: True)
+        ble.data = BleData(
+            (BleRegisterValues(800, (0,) * 6 + (0xFFE0,), datetime.now(UTC), "live"),)
+        )
+        expected_cloud = 17.5 if generation is StoveGeneration.M1 else 23.5
+
+        # 3. Transport details differ, but meaning and existing source priority do not.
+        assert cloud.value == expected_cloud
+        assert ble.value == -3.2
+        assert cloud.definition is ROOM_TEMPERATURE.definition
+        assert ble.definition is cloud.definition
+        assert cloud._binding is ROOM_TEMPERATURE.cloud
 
 
 @dataclass

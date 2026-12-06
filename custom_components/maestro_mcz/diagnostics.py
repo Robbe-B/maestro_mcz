@@ -25,6 +25,7 @@ from .const import (
 from .coordinator import MczAccountCoordinator, MczConfigEntry, StoveTransportState
 from .maestro.ble.data import SERIAL_REGISTER, SERIAL_WORD_COUNT
 from .maestro.diagnostics_formats import CURRENT_DIAGNOSTICS_VERSION
+from .maestro.features import declarations
 from .maestro.stove import MaestroStove
 
 CONFIG_FIELDS_TO_REDACT = [
@@ -85,7 +86,12 @@ def _connection_diagnostics(
         "provisional_rules": {
             "cloud_staleness": "A failed/offline update or 60 seconds without LastSTDT advancing starts BLE failover. Unchanged does not prove a stale stove.",
             "cloud_recovery": "Release BLE; require connected status and two LastSTDT advances beyond the retained baseline. Heuristic, not verified stove freshness.",
-            "ble_source_validity": "Standalone room word 806, signed 16-bit / 10. Firmware sentinel/source validity unverified; not a thermostat probe.",
+            "ble_source_validity": " ".join(
+                declaration.ble_limitations
+                for declaration in declarations.READING_DECLARATIONS
+                if declaration.ble is not None
+                and declaration.ble_limitations is not None
+            ),
         },
     }
 
@@ -98,14 +104,26 @@ def _ble_diagnostics(
     if state is not None and state.controller is not None:
         data = state.controller.data
         if data.captured_at is not None:
-            room = data.room_temperature_registers
+            decoded = {}
+            for configured in state.readings:
+                binding = configured.ble.binding
+                block = data.block_for(binding.address)
+                decoded[binding.definition.key] = (
+                    {
+                        "value": data.read(binding),
+                        "captured_at": block.captured_at.isoformat(),
+                        "origin": block.origin,
+                    }
+                    if block is not None
+                    else None
+                )
             snapshot = {
                 "captured_at": data.captured_at.isoformat(),
                 "age_seconds": (captured_at - data.captured_at).total_seconds(),
-                "available": room is not None
-                and state.reading is not None
-                and state.reading.reading == room
-                and state.reading.available,
+                "available": any(
+                    configured.ble.data is data and configured.ble.available
+                    for configured in state.readings
+                ),
                 "registers": [
                     {
                         "address": block.address,
@@ -119,15 +137,7 @@ def _ble_diagnostics(
                     }
                     for block in data.registers
                 ],
-                "state": {
-                    "room_temperature": {
-                        "value": data.room_temperature,
-                        "captured_at": room.captured_at.isoformat(),
-                        "origin": room.origin,
-                    }
-                    if room is not None
-                    else None
-                },
+                "state": decoded,
             }
     return {
         "connection": {

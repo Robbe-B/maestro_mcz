@@ -1,63 +1,52 @@
-"""The standalone room-temperature reading, not thermostat selection."""
+"""Live availability for BLE bindings over an already-collected measurement batch."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 
-from ..features.definitions import FEATURES
-from .controller.controller_interface import (
-    BleRegisterValues,
-    MaestroBleControllerInterface,
-)
-from .data import STATUS_REGISTER, STATUS_WORD_COUNT, decode_room_temperature
+from ..features.types import FeatureDefinition
+from .binding_types import BleReadingBinding
+from .data import BleData
 
 READING_MAX_AGE = 30
 
 
-class BleRoomTemperature:
-    """Decode signed big-endian register words in tenths of a degree.
+class BleReading[T]:
+    """Read cached words only; the scheduler and controller own acquisition.
 
-    Only the standalone temperature word in the status block is decoded.
-    Firmware-specific sentinel/source validity remains provisional: do not
-    invent a numeric cutoff or use this as a thermostat's selected probe.
+    Invalidation drops live availability, not the controller's retained evidence.
     """
 
-    definition = FEATURES["room_temperature"]
     supported = True
     raw_text = None
 
-    def __init__(self, controller: MaestroBleControllerInterface) -> None:
-        self._controller = controller
-        self.reading: BleRegisterValues | None = None
+    def __init__(
+        self, binding: BleReadingBinding[T], connected: Callable[[], bool]
+    ) -> None:
+        self.binding = binding
+        self._connected = connected
+        self.data = BleData()
+
+    @property
+    def definition(self) -> FeatureDefinition:
+        return self.binding.definition
 
     def invalidate(self) -> None:
-        self.reading = None
+        self.data = BleData()
 
     @property
     def available(self) -> bool:
+        block = self.data.block_for(self.binding.address)
         return (
-            self._controller.is_connected
-            and self.reading is not None
-            and self.reading.origin == "live"
+            self._connected()
+            and block is not None
+            and block.origin == "live"
             and 0
-            <= (datetime.now(UTC) - self.reading.captured_at).total_seconds()
+            <= (datetime.now(UTC) - block.captured_at).total_seconds()
             <= READING_MAX_AGE
         )
 
     @property
-    def value(self) -> float | None:
+    def value(self) -> T | None:
         if not self.available:
             return None
-        assert self.reading is not None
-        return decode_room_temperature(self.reading)
-
-    async def async_refresh(self) -> None:
-        """Read one status block; failures invalidate rather than retain temperature."""
-        self.invalidate()
-        reading = await self._controller.read_registers(
-            STATUS_REGISTER, STATUS_WORD_COUNT
-        )
-        if (
-            reading.address != STATUS_REGISTER
-            or len(reading.values) != STATUS_WORD_COUNT
-        ):
-            raise ValueError("Invalid BLE room-temperature register block")
-        self.reading = reading
+        return self.data.read(self.binding)

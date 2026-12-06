@@ -1,5 +1,6 @@
 """Supported Cloud fields and commands, in model-matching priority order."""
 
+from ..features.declarations import ROOM_TEMPERATURE
 from ..features.definitions import FEATURES
 from ..features.installation import InstallationSupport
 from .binding_types import (
@@ -821,6 +822,7 @@ supported_device_info_readings = [
         binding_id="panel_firmware",
     ),
 ]
+assert ROOM_TEMPERATURE.cloud is not None
 supported_sensor_readings = [
     # Docs: docs/entities/last-alarm-code/README.md
     CloudSensorReadingBinding(
@@ -831,15 +833,7 @@ supported_sensor_readings = [
     ),
     CURRENT_STATE_SENSOR,
     # Docs: docs/entities/ambient-temperature/README.md
-    CloudSensorReadingBinding(
-        sensor_get_name="temp_amb_install",
-        value_response_source={
-            StoveGeneration.M1: CloudResponseSource.STATUS,
-            StoveGeneration.M2_PLUS: CloudResponseSource.STATE,
-        },
-        feature=FEATURES["room_temperature"],
-        binding_id="room_temperature",
-    ),
+    ROOM_TEMPERATURE.cloud,
     # Docs: docs/entities/heating-water-temperature/README.md
     CloudSensorReadingBinding(
         sensor_get_name="temp_caldaia",

@@ -3,30 +3,21 @@
 from dataclasses import dataclass
 from datetime import datetime
 
+from .binding_types import BleReadingBinding
 from .controller.controller_interface import BleRegisterValues
 
-ROOM_TEMPERATURE_REGISTER = 806
 STATUS_REGISTER = 800
 STATUS_WORD_COUNT = 67
 SERIAL_REGISTER = 0x0ADC
 SERIAL_WORD_COUNT = 8
 
 
-def decode_room_temperature(registers: BleRegisterValues) -> float | None:
-    """Decode only the verified ambient-temperature word, including inside a block."""
-    offset = ROOM_TEMPERATURE_REGISTER - registers.address
-    if not 0 <= offset < len(registers.values):
-        return None
-    word = registers.values[offset]
-    return (word - 0x10000 if word & 0x8000 else word) / 10
-
-
 @dataclass(frozen=True)
 class BleData:
     """The latest successful measurement batch, not a claim of live availability.
 
-    Each update captures status words 800 through 866 in one read. Only ambient
-    temperature is decoded; the other words remain uninterpreted evidence.
+    Each update captures status words 800 through 866 in one read. Bindings
+    decode only declared values; other words remain uninterpreted evidence.
     Keep the actual block and local capture time. Identity exchanges are separate.
     """
 
@@ -36,21 +27,20 @@ class BleData:
     def captured_at(self) -> datetime | None:
         return max((block.captured_at for block in self.registers), default=None)
 
-    @property
-    def room_temperature_registers(self) -> BleRegisterValues | None:
+    def block_for(self, address: int) -> BleRegisterValues | None:
+        """Find actual captured words without inventing missing ranges."""
         return next(
             (
                 block
                 for block in self.registers
-                if block.address
-                <= ROOM_TEMPERATURE_REGISTER
-                < block.address + len(block.values)
+                if block.address <= address < block.address + len(block.values)
             ),
             None,
         )
 
-    @property
-    def room_temperature(self) -> float | None:
-        """Return the captured value even when old; the consumer owns availability."""
-        block = self.room_temperature_registers
-        return decode_room_temperature(block) if block is not None else None
+    def read[T](self, binding: BleReadingBinding[T]) -> T | None:
+        """Decode from the containing block; missing words remain unknown."""
+        block = self.block_for(binding.address)
+        if block is None:
+            return None
+        return binding.decode(block.values[binding.address - block.address])
