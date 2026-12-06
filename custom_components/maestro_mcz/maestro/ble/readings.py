@@ -35,7 +35,7 @@ class BleReading[T]:
 
     @property
     def available(self) -> bool:
-        block = self.data.block_for(self.binding.address)
+        block = self.data.block_for(self.binding.address, self.binding.word_count)
         return (
             self._connected()
             and block is not None
@@ -43,6 +43,7 @@ class BleReading[T]:
             and 0
             <= (datetime.now(UTC) - block.captured_at).total_seconds()
             <= READING_MAX_AGE
+            and self.data.read(self.binding) is not None
         )
 
     @property

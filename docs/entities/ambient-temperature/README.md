@@ -33,5 +33,8 @@ The [read-only BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing
 can update this standalone sensor on a verified M2 stove. The reading's decoding
 is established, but physical stove and adapter compatibility still need testing.
 It does not establish a thermostat source or enable the climate control.
-All other readings and commands are unavailable while BLE is active.
+[Current mode](../current-mode/README.md), limited [Current state](../current-state/README.md)
+and [Alarm](../alarm/README.md) are
+also read-only BLE observations.
+Other stove readings and all commands are unavailable while BLE is active.
 The screenshot remains an example of this same sensor, not proof of a BLE connection.

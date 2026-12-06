@@ -40,7 +40,7 @@ avoid decorative emoji, raw color styling and warnings on trivial readings.
 Keep the grouped index easy to browse; link detailed recovery or installation
 explanations in troubleshooting instead of expanding the index.
 Use small ✅/❌ support tables with nearby model/equipment conditions and make
-clear that BLE is an experimental read-only ambient-temperature pilot, not local
+clear that BLE is an experimental read-only ambient-temperature, current-mode, limited-current-state and alarm pilot, not local
 controls or verified hardware support. Capture actual Home Assistant UI in its
 default dark theme, not drawn approximations. Use neutral sample data and
 truthful supported capabilities; include more-info and expanded option menus
@@ -113,12 +113,19 @@ modules.
 Within `custom_components\maestro_mcz\maestro`:
 
 - `features\definitions.py` declares stable feature keys, value types and units.
-  `features\declarations.py` keeps ambient temperature's distinct typed Cloud
-  and BLE mappings beside its shared definition. Other Cloud declarations keep
-  their existing location and matching order; absent mappings grant no support.
   `features\types.py` and the small family modules declare typed cached readings,
   settings, actions, bounds and composite capabilities. Keep them free of Cloud
-  DTOs/addresses, BLE registers, HA enums and mutable live state.
+  DTOs/addresses, BLE registers, concrete transport imports, HA enums and mutable live state.
+  `feature_mappings.py` is transport-aware assembly: separate typed Cloud and BLE
+  bindings sit beside each other for the same semantic definition, without a
+  combined transport record in shared feature contracts. Source/generation/alias
+  interpretation remains Cloud-owned; spans/decoding remain BLE-owned.
+  New transports add their mappings, implementation and composition wiring,
+  not slots or branches in shared feature contracts, existing readers or platforms.
+  Other Cloud bindings retain their matching order; absent mappings grant no support.
+  `cloud\feature_bindings.py` and `ble\feature_bindings.py` own their ordered
+  transport collections. They reference the assembled mappings without copies
+  or a second lookup registry; each transport's `binding_types.py` owns its types.
 - `features\catalogue.py` defines `StoveFeatures`, ordered typed
   `ResolvedFeature` entries and deferral explanations. Each entry holds its
   actual operation, not a declaration needing a later registry lookup.
@@ -176,7 +183,7 @@ Home Assistant platforms
   -> entity_setup.py: prepared operations + HA descriptions/lifecycle policy
     -> MaestroStove: physical identity + configured features
       -> feature operation -> its transport's controller
-         Cloud operations; experimental read-only BLE ambient temperature
+         Cloud operations; experimental read-only BLE ambient temperature, current mode, limited current state and alarm
 
 Fresh OR validated saved Cloud model
   -> cloud/model_features.py -> the stove's configured feature entries
@@ -187,14 +194,14 @@ Separate, explicit BLE onboarding check (not a stove runtime connection):
   -> ble/controller/controller.py identification helpers -> MczBleClient -> GATT
 Explicit per-stove runtime policy in coordinator.py:
   -> serial-verified MaestroBleController -> MczBleClient -> GATT
-  -> ble/readings.py standalone room-temperature operation
+  -> ble/readings.py declared standalone room-temperature, current-mode, current-state and alarm operations
 Mocked BLE register access (not attached to the stove runtime):
   -> MockedBleController -> diagnostics recordings (no physical client)
 ```
 
 Real and mocked controllers are alternatives, not successive layers. Mocked BLE
 reads diagnostics recordings without using the physical client. The live BLE
-pilot implements only standalone ambient temperature, not control writes,
+pilot implements only standalone ambient temperature, current mode, limited current state and alarm, not control writes,
 thermostat probe selection or other feature families. No diagram arrow grants
 support for a feature or firmware that has not been implemented.
 
@@ -343,7 +350,7 @@ provider or make BLE emulate Cloud live responses.
 # Shared transport direction
 
 Cloud supplies the existing full feature implementations. BLE has a hardened
-read-only controller and one standalone room-temperature reading.
+read-only controller and standalone room-temperature, current-mode, current-state and alarm readings.
 The experimental failover policy uses the existing composition/controller owners;
 do not add feature-source, router, manager, registry or duplicate stove layers.
 Composition attaches stable cached operations to declared reading entries and
@@ -404,19 +411,49 @@ units, scaling or support.
 `MaestroBleController`, which resolves a current HA device, verifies the exact
 serial and owns one read-only session. It supplies timestamped unsigned register
 blocks; writes explicitly raise `NotImplementedError`.
-`features\declarations.py` declares ambient temperature's Cloud field and BLE
-register mapping together, using the same semantic definition. BLE binding types
-and word decoding live in `ble\binding_types.py`; shared feature definitions
-still contain no transport metadata.
+`feature_mappings.py` assembles separate Cloud/BLE bindings for ambient temperature,
+current mode, current state and alarm beside their shared semantic definitions. BLE binding types
+and span decoding live in `ble\binding_types.py`; generic feature contracts
+import no transports and enumerate no transport slots.
 `ble\readings.py` applies live availability to these bindings over a cached batch;
 it performs no I/O. The coordinator acquires and validates one status block before
 sharing that capture with its ordered configured readings. Composition and
-diagnostics use each declaration's definition and presentation reference, not
+diagnostics use each binding's definition and opaque presentation reference, not
 sensor-name branches or per-feature requests. Missing BLE mappings create no
 BLE operation. The ambient-temperature binding decodes
 word 806, signed big-endian 16-bit, divided by ten. This standalone source is
 not the active thermostat probe. Each update reads one block at word 800, count
-67; only word 806 at offset six is decoded. Larger-read hardware support and
+67; ambient temperature uses offset six. Current mode at word 814, offset fourteen,
+is unsigned 16-bit: 0 manual, 1 auto, 2 overnight, 3 comfort, 4 turbo.
+Unknown mode codes return None and log once per distinct code; only the mode
+reading becomes unavailable, with the raw diagnostic evidence retained.
+The decoder contract permits None; generic availability rejects unknown values.
+Alarm uses the low byte of word 802, code 4; it is not a safety system.
+Current state declares the complete 800..803 span. Word 802's low-byte categories
+0..6 mean power-on, off, standby, working, alarm, cold-test and feed-screw-loading.
+Word 800's low/high bytes supply phase/subphase. Phase 4 selects cooling-down;
+otherwise category 4 selects word 803's low-byte recognized A-number.
+Normal categories 0/3 are refined by phase 1's subphases 0..6: check, cleaning,
+loading, start-1, start-2, stabilization and anti-condensation, or generic turning-on
+for unknown detail. Phase 2 refines those normal categories to on.
+Phase 3 refines categories 0/1/3 to turning-off (subphase 0/1 supplies shutdown
+phase 1/2). Standby, cold-test and feed-screw-loading remain distinct categories,
+not invented startup phases. Other shutdown subphases keep the generic shutdown label.
+Unknown phase details do not discard a known coarse category; unmapped categories or alarm
+numbers return None, logging once per distinct phase/state/code combination.
+Alarm remains an independent warning even when cooling takes display priority.
+Phase 0 alone does not mean Off: category 2 still means Standby.
+This bounded detail rule does not claim literal equality with Cloud state selection.
+Do not infer power levels, hot/cold variants, special cleaning, safety-alarm-wait
+or hypercombustion from plausible flags without confirmed state-selection semantics.
+Cloud's richer states, original State source and aliases stay unchanged.
+Scope BLE Current state parity to established M2 applicability. Shared translations
+and Cloud aliases do not prove a label applies to M2; uncertain labels are neither
+confirmed M2 gaps nor proven M1-only states. Preserve shared Cloud functionality.
+Bindings declare a positive word_count and decode only that complete captured
+slice. Missing or split/incomplete spans remain unavailable; no missing words
+are filled or requested by readers. All scalar and binary readings share one batch.
+Mode observation does not establish preset or write support. Larger-read hardware support and
 firmware sentinel/source validity remain provisional hardware-test assumptions.
 Do not invent a numeric cutoff.
 `async_read_serial_number` reads the verified serial register block and decodes

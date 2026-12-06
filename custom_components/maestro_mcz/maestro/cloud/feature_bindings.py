@@ -1,9 +1,15 @@
 """Supported Cloud fields and commands, in model-matching priority order."""
 
-from ..features.declarations import ROOM_TEMPERATURE
+from ..feature_mappings import (
+    ALARM_CLOUD,
+    CURRENT_MODE_CLOUD,
+    CURRENT_STATE_CLOUD,
+    ROOM_TEMPERATURE_CLOUD,
+)
 from ..features.definitions import FEATURES
 from ..features.installation import InstallationSupport
 from .binding_types import (
+    CURRENT_STATE_ALIASES,
     CloudActionBinding,
     CloudBinaryReadingBinding,
     CloudBooleanSettingBinding,
@@ -49,31 +55,11 @@ SUPPORTED_ALARM_CODES = frozenset(
         "A99",
     }
 )
-CURRENT_STATE_ALIASES = {
-    "attesa allarme sicurezze": "safety-alarm-wait",
-    "clean a caldo": "cleaning-hot",
-    "clean a freddo": "cleaning-cold",
-    "load a caldo": "loading-hot",
-    "load a freddo": "loading-cold",
-    "potenza 1": "power-1",
-    "potenza 2": "power-2",
-    "potenza 3": "power-3",
-    "potenza 4": "power-4",
-    "potenza 5": "power-5",
-    "pulizia high": "cleaning-high",
-    "raffreddamento": "cooling-down",
-    "spegnimento": "turning-off",
-    "stabilizzazione": "stabilization",
-    "standby": "standby",
-    "start 1 a caldo": "start-1-hot",
-    "start 1 a freddo": "start-1-cold",
-    "start 2 a freddo": "start-2-cold",
-    "stufa spenta": "off",
-}
 SUPPORTED_CURRENT_STATES = (
     frozenset(
         {
             "off",
+            "check",
             "cleaning",
             "loading",
             "start-1",
@@ -91,18 +77,14 @@ SUPPORTED_CURRENT_STATES = (
             "cold-test",
             "feed-screw-loading",
             "power-on",
+            "turning-on",
         }
     )
     | frozenset(CURRENT_STATE_ALIASES.values())
     | frozenset(f"alarm-{code.lower()}" for code in SUPPORTED_ALARM_CODES)
 )
 # Docs: docs/entities/current-state/README.md
-CURRENT_STATE_SENSOR = CloudSensorReadingBinding(
-    sensor_get_name="state",
-    api_value_renames=CURRENT_STATE_ALIASES,
-    feature=FEATURES["current_state"],
-    binding_id="current_state",
-)
+CURRENT_STATE_SENSOR = CURRENT_STATE_CLOUD
 supported_power_settings = [
     # Docs: docs/entities/climate/README.md
     CloudPowerBinding(
@@ -783,9 +765,7 @@ supported_binary_readings = [
         binding_id="pump_running",
     ),
     # Docs: docs/entities/alarm/README.md
-    CloudBinaryReadingBinding(
-        sensor_get_name="is_in_error", feature=FEATURES["alarm"], binding_id="alarm"
-    ),
+    ALARM_CLOUD,
     # Docs: docs/entities/pellet-level-low/README.md
     CloudBinaryReadingBinding(
         sensor_get_name="sens_liv_pel",
@@ -822,7 +802,6 @@ supported_device_info_readings = [
         binding_id="panel_firmware",
     ),
 ]
-assert ROOM_TEMPERATURE.cloud is not None
 supported_sensor_readings = [
     # Docs: docs/entities/last-alarm-code/README.md
     CloudSensorReadingBinding(
@@ -833,7 +812,7 @@ supported_sensor_readings = [
     ),
     CURRENT_STATE_SENSOR,
     # Docs: docs/entities/ambient-temperature/README.md
-    ROOM_TEMPERATURE.cloud,
+    ROOM_TEMPERATURE_CLOUD,
     # Docs: docs/entities/heating-water-temperature/README.md
     CloudSensorReadingBinding(
         sensor_get_name="temp_caldaia",
@@ -872,12 +851,7 @@ supported_sensor_readings = [
         binding_id="wifi_probe_temperature",
     ),
     # Docs: docs/entities/current-mode/README.md
-    CloudSensorReadingBinding(
-        sensor_get_name="mode",
-        api_value_renames={"dynamic": "auto", "power": "turbo"},
-        feature=FEATURES["current_mode"],
-        binding_id="current_mode",
-    ),
+    CURRENT_MODE_CLOUD,
     # Docs: docs/entities/exhaust-temperature/README.md
     CloudSensorReadingBinding(
         sensor_get_name="temp_fumi",

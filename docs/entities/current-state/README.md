@@ -12,7 +12,7 @@ or cooling down. It gives more detail than the climate control's Heat/Off choice
 *Home Assistant dark-theme example with sample data.*
 
 > [!NOTE]
-> Known labels follow Home Assistant's language. Unfamiliar text stays visible as
+> Known labels follow Home Assistant's language. Unfamiliar Cloud text stays visible as
 > reported; this is not itself a stove fault. The original text is also kept in the
 > sensor's attributes.
 
@@ -28,12 +28,29 @@ and [alarm troubleshooting](../../troubleshooting.md#stove-reports-an-alarm).
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ Experimental, after verified pairing and with Labs enabled |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. M1 BLE is not supported.
 
 Appears when the stove supplies this reading during setup. If it first becomes available
 later, reload the integration. Live connection loss makes the sensor unavailable.
 
 For a label that needs reporting, see
 [untranslated states](../../troubleshooting.md#current-state-is-not-translated).
+
+The [read-only BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
+reports Power on, Off, Standby, Working, On, Cold test and Feed screw loading.
+During startup it shows Startup check, Cleaning, Loading phase, Startup phase 1 or 2,
+Stabilization or Anti-condensation phase. Unrecognized startup detail keeps the
+general Startup label. During shutdown it shows Shutting down or
+Shutdown phase 1 or 2. Cooling down takes priority over an alarm label.
+Otherwise recognized active alarms include their A-code.
+Check the separate [Alarm](../alarm/README.md) warning even when this sensor shows
+Cooling down. Unrecognized status or alarm codes make only this sensor unavailable.
+
+### Current BLE limitations
+
+BLE is available only for eligible M2 stoves. No M2 Cloud Current state label has
+yet been demonstrated to be missing from BLE. Full parity remains unverified.
+
+Hardware compatibility still needs testing. These observations enable no controls.

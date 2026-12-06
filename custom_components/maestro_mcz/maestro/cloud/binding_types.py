@@ -6,6 +6,28 @@ from enum import Enum
 from ..features.installation import InstallationSupport
 from ..features.types import FeatureDefinition
 
+CURRENT_STATE_ALIASES = {
+    "attesa allarme sicurezze": "safety-alarm-wait",
+    "clean a caldo": "cleaning-hot",
+    "clean a freddo": "cleaning-cold",
+    "load a caldo": "loading-hot",
+    "load a freddo": "loading-cold",
+    "potenza 1": "power-1",
+    "potenza 2": "power-2",
+    "potenza 3": "power-3",
+    "potenza 4": "power-4",
+    "potenza 5": "power-5",
+    "pulizia high": "cleaning-high",
+    "raffreddamento": "cooling-down",
+    "spegnimento": "turning-off",
+    "stabilizzazione": "stabilization",
+    "standby": "standby",
+    "start 1 a caldo": "start-1-hot",
+    "start 1 a freddo": "start-1-cold",
+    "start 2 a freddo": "start-2-cold",
+    "stufa spenta": "off",
+}
+
 
 class ControlValueType(Enum):
     """Value encodings advertised by the Cloud model."""

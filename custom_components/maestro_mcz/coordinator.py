@@ -40,6 +40,8 @@ from .const import (
     BleConnectionPreference,
 )
 from .device import get_device_info
+from .maestro.ble import feature_bindings as ble_bindings
+from .maestro.ble.binding_types import BleReadingBinding
 from .maestro.ble.ble_client import MczBleConnectionError, MczBleProtocolError
 from .maestro.ble.controller.controller import MaestroBleController
 from .maestro.ble.data import STATUS_REGISTER, STATUS_WORD_COUNT
@@ -57,10 +59,9 @@ from .maestro.cloud.model_metadata import SavedModelDefinition, SavedModelError
 from .maestro.cloud.responses.counters import Counters
 from .maestro.cloud.stove import CloudStove
 from .maestro.connection import TransportConnectionStatus
-from .maestro.features import declarations
 from .maestro.features.catalogue import ResolvedFeature
 from .maestro.features.errors import FeatureUnavailable
-from .maestro.features.types import CachedReading, FeatureValue, SensorReading
+from .maestro.features.types import CachedReading, FeatureValue, Reading
 from .maestro.stove import MaestroStove
 from .transport_failover import TransportFailover
 
@@ -70,20 +71,20 @@ COUNTERS_UPDATE_INTERVAL = timedelta(hours=1)
 
 
 @dataclass
-class ConfiguredTransportReading:
+class ConfiguredTransportReading[T: FeatureValue]:
     """Retain one entity-facing operation while its configured live path changes."""
 
     policy: TransportFailover
-    ble: BleReading[FeatureValue]
-    cloud: SensorReading | None = None
-    operation: CachedReading[FeatureValue] = field(init=False)
+    ble: BleReading[T]
+    cloud: Reading[T] | None = None
+    operation: CachedReading[T] = field(init=False)
 
     def __post_init__(self) -> None:
         self.operation = CachedReading(
             self.ble.definition, self._value, self._available
         )
 
-    def _value(self) -> FeatureValue | None:
+    def _value(self) -> T | None:
         if self.policy.phase == "ble":
             return self.ble.value
         return (
@@ -109,9 +110,22 @@ class StoveTransportState(TransportFailover):
     """Composition resources for one optional policy, not another stove or catalogue."""
 
     controller: MaestroBleController | None = None
-    readings: list[ConfiguredTransportReading] = field(default_factory=list)
+    readings: list[ConfiguredTransportReading[FeatureValue]] = field(
+        default_factory=list
+    )
+    binary_readings: list[ConfiguredTransportReading[bool]] = field(
+        default_factory=list
+    )
     task: asyncio.Task[None] | None = None
     owns_ble: bool = False
+
+    def iter_readings(
+        self,
+    ) -> Iterator[
+        ConfiguredTransportReading[FeatureValue] | ConfiguredTransportReading[bool]
+    ]:
+        yield from self.readings
+        yield from self.binary_readings
 
 
 def _create_stove(
@@ -337,7 +351,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
 
     async def _release_ble(self, state: StoveTransportState) -> bool:
         """Confirm cleanup before another path is admitted; retain failed ownership."""
-        for configured in state.readings:
+        for configured in state.iter_readings():
             configured.ble.invalidate()
         if state.controller is not None and state.owns_ble:
             try:
@@ -393,42 +407,87 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             state.mode is BleConnectionPreference.CLOUD_ONLY and not state.readings
         ):
             return
-        for declaration in declarations.READING_DECLARATIONS:
-            binding = declaration.ble
-            if binding is None:
-                continue
-            configured = next(
-                (item for item in state.readings if item.ble.binding == binding), None
-            )
-            if configured is None:
-                configured = ConfiguredTransportReading(
-                    state, BleReading(binding, partial(self._ble_connected, code))
-                )
-                state.readings.append(configured)
+        for binding in ble_bindings.SENSOR_READINGS:
             existing = next(
                 (
                     entry
                     for entry in stove.features.readings
-                    if entry.operation.definition.key == declaration.definition.key
+                    if entry.operation.definition.key == binding.definition.key
                     and (
-                        declaration.identity_suffix is None
-                        or entry.identity_suffix == declaration.identity_suffix
+                        binding.identity_suffix is None
+                        or entry.identity_suffix == binding.identity_suffix
                     )
                 ),
                 None,
             )
+            operation = self._configure_reading(
+                code,
+                state,
+                binding,
+                state.readings,
+                existing.operation if existing is not None else None,
+            )
             if existing is None:
                 stove.features.readings.append(
                     ResolvedFeature(
-                        configured.operation,
-                        declaration.presentation_key,
-                        declaration.identity_suffix,
+                        operation,
+                        binding.presentation_key,
+                        binding.identity_suffix,
                     )
                 )
             else:
-                if existing.operation is not configured.operation:
-                    configured.cloud = existing.operation
-                existing.operation = configured.operation
+                existing.operation = operation
+        for binary_binding in ble_bindings.BINARY_READINGS:
+            existing_binary = next(
+                (
+                    entry
+                    for entry in stove.features.binary_readings
+                    if entry.operation.definition.key == binary_binding.definition.key
+                    and (
+                        binary_binding.identity_suffix is None
+                        or entry.identity_suffix == binary_binding.identity_suffix
+                    )
+                ),
+                None,
+            )
+            binary_operation = self._configure_reading(
+                code,
+                state,
+                binary_binding,
+                state.binary_readings,
+                existing_binary.operation if existing_binary is not None else None,
+            )
+            if existing_binary is None:
+                stove.features.binary_readings.append(
+                    ResolvedFeature(
+                        binary_operation,
+                        binary_binding.presentation_key,
+                        binary_binding.identity_suffix,
+                    )
+                )
+            else:
+                existing_binary.operation = binary_operation
+
+    def _configure_reading[T: FeatureValue](
+        self,
+        code: str,
+        state: StoveTransportState,
+        binding: BleReadingBinding[T],
+        resources: list[ConfiguredTransportReading[T]],
+        cloud: Reading[T] | None,
+    ) -> CachedReading[T]:
+        """Retain typed operations without making the wire decoder own entity lifecycle."""
+        configured = next(
+            (item for item in resources if item.ble.binding == binding), None
+        )
+        if configured is None:
+            configured = ConfiguredTransportReading(
+                state, BleReading(binding, partial(self._ble_connected, code))
+            )
+            resources.append(configured)
+        if cloud is not configured.operation:
+            configured.cloud = cloud
+        return configured.operation
 
     def _schedule_connection_update(
         self, code: str, state: StoveTransportState, *, check_cloud: bool = False
@@ -512,7 +571,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 )
             state.owns_ble = True
             await state.controller.async_start()
-            for configured in state.readings:
+            for configured in state.iter_readings():
                 configured.ble.invalidate()
             registers = await state.controller.read_registers(
                 STATUS_REGISTER, STATUS_WORD_COUNT
@@ -522,7 +581,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 or len(registers.values) != STATUS_WORD_COUNT
             ):
                 raise ValueError("Invalid BLE status register block")
-            for configured in state.readings:
+            for configured in state.iter_readings():
                 configured.ble.data = state.controller.data
             state.secondary_available(now=self.hass.loop.time(), reason=reason)
         except asyncio.CancelledError:

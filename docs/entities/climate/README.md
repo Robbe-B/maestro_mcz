@@ -48,8 +48,11 @@ presets may not work; use Manual or Auto if that happens.
 
 While the [read-only BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
 is active, this climate entity is unavailable. The standalone
-[Ambient temperature](../ambient-temperature/README.md) sensor is the only BLE
-reading; it is not used to guess the climate control's thermostat source.
+[Ambient temperature](../ambient-temperature/README.md) and
+[Current mode](../current-mode/README.md) sensors, limited [Current state](../current-state/README.md)
+and the [Alarm](../alarm/README.md)
+warning are read-only BLE observations.
+They do not establish a thermostat source or enable preset changes.
 
 Available when your model provides a power control. A room target and presets appear
 only with valid limits or choices. Older M1 stoves also need a recognized firmware

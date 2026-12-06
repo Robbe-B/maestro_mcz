@@ -45,7 +45,9 @@ asks you to choose a connection preference:
 | **BLE only** | Use BLE without Cloud fallback. Initial account and identity setup still require Cloud. |
 
 > [!WARNING]
-> While BLE is active, **only the standalone Ambient temperature sensor works**.
+> While BLE is active, **only Ambient temperature, Current mode, limited Current state and Alarm work**.
+> Current state includes Standby, startup phases, shutdown, cooling and known alarms, but not Cloud's hot/cold variants, power levels or special cleaning/shutdown labels; see its [limits](entities/current-state/README.md).
+> Current mode is a read-only observation, not support for changing presets.
 > All other stove readings and commands are unavailable, rather than displaying
 > old Cloud values or silently using Cloud. No BLE controls or thermostat-source
 > guesses are implemented. The stove stops normal Cloud uploads, so the official
@@ -120,7 +122,7 @@ For a different schedule, follow Home Assistant's [custom polling instructions](
 ## Updates and response time
 
 Normal readings and all commands use the cloud. The optional BLE pilot only reads
-the standalone Ambient temperature directly from the stove.
+Ambient temperature, Current mode, limited Current state and Alarm directly from the stove.
 
 After changing a setting, allow several seconds for the displayed value to update. Slow internet or cloud responses can add to the delay. More frequent updates do not guarantee a faster response to commands.
 

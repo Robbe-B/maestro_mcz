@@ -27,20 +27,22 @@ class BleData:
     def captured_at(self) -> datetime | None:
         return max((block.captured_at for block in self.registers), default=None)
 
-    def block_for(self, address: int) -> BleRegisterValues | None:
+    def block_for(self, address: int, word_count: int = 1) -> BleRegisterValues | None:
         """Find actual captured words without inventing missing ranges."""
         return next(
             (
                 block
                 for block in self.registers
-                if block.address <= address < block.address + len(block.values)
+                if block.address <= address
+                and address + word_count <= block.address + len(block.values)
             ),
             None,
         )
 
     def read[T](self, binding: BleReadingBinding[T]) -> T | None:
         """Decode from the containing block; missing words remain unknown."""
-        block = self.block_for(binding.address)
+        block = self.block_for(binding.address, binding.word_count)
         if block is None:
             return None
-        return binding.decode(block.values[binding.address - block.address])
+        offset = binding.address - block.address
+        return binding.decode(block.values[offset : offset + binding.word_count])
