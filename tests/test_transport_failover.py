@@ -29,20 +29,32 @@ from custom_components.maestro_mcz.coordinator import (
     StoveTransportState,
 )
 from custom_components.maestro_mcz.diagnostics import async_get_config_entry_diagnostics
+from custom_components.maestro_mcz.maestro.ble import binding_types
+from custom_components.maestro_mcz.maestro.ble import feature_bindings as ble_bindings
+from custom_components.maestro_mcz.maestro.ble.binding_types import BleReadingBinding
 from custom_components.maestro_mcz.maestro.ble.ble_client import MczBleClient
 from custom_components.maestro_mcz.maestro.ble.controller.controller_interface import (
     BleRegisterValues,
-    MaestroBleControllerInterface,
 )
 from custom_components.maestro_mcz.maestro.ble.data import BleData
-from custom_components.maestro_mcz.maestro.ble.readings import BleRoomTemperature
+from custom_components.maestro_mcz.maestro.ble.readings import BleReading
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
 )
 from custom_components.maestro_mcz.maestro.cloud.model_metadata import SavedModelError
 from custom_components.maestro_mcz.maestro.cloud.responses.stove_info import StoveInfo
+from custom_components.maestro_mcz.maestro.feature_mappings import (
+    ALARM_BLE,
+    CURRENT_MODE_BLE,
+    CURRENT_STATE_BLE,
+    ROOM_TEMPERATURE_BLE,
+)
 from custom_components.maestro_mcz.maestro.features.errors import FeatureUnavailable
+from custom_components.maestro_mcz.maestro.features.types import (
+    FeatureDefinition,
+    ValueKind,
+)
 from custom_components.maestro_mcz.model_cache import ModelCache
 from custom_components.maestro_mcz.transport_failover import TransportFailover
 
@@ -249,7 +261,7 @@ async def test_ble_failure_uses_only_selected_fallback(hass, controller, pilot, 
         controller.get_stove_state_for_stove.assert_not_awaited()
     else:
         controller.get_stove_state_for_stove.assert_awaited_once()
-        assert state.operation.value == 20.5
+        assert state.readings[0].operation.value == 20.5
     clients[0].write_register.assert_not_called()
     controller.activate_program_with_commands_for_stove.assert_not_awaited()
     # 4. A later bounded retry can restore BLE, without a write or an overlapping client.
@@ -317,7 +329,7 @@ async def test_ble_only_offline_restart(hass, entry, controller, pilot, bounds):
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
-    held_temperature = coordinator.transports[CODE].operation
+    held_temperature = coordinator.transports[CODE].readings[0].operation
     await coordinator.async_refresh()
     await hass.async_block_till_done(wait_background_tasks=True)
     # 3. The read-only BLE value is live without discovery or model HTTP.
@@ -328,8 +340,8 @@ async def test_ble_only_offline_restart(hass, entry, controller, pilot, bounds):
     controller.do_ping_for_stove.assert_not_awaited()
     controller.get_consumption_for_stove.assert_not_awaited()
     controller.get_counters_for_stove.assert_not_awaited()
-    assert coordinator.transports[CODE].reading.value == -3.2
-    assert coordinator.transports[CODE].operation is held_temperature
+    assert coordinator.transports[CODE].readings[0].ble.value == -3.2
+    assert coordinator.transports[CODE].readings[0].operation is held_temperature
     climates = hass.states.async_all("climate")
     assert len(climates) == 1
     expected_target = (
@@ -417,8 +429,8 @@ async def test_mixed_account_offline_restart_keeps_ble_independent(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
-    assert coordinator.transports[CODE].reading.value == -3.2
-    held_operation = coordinator.transports[CODE].operation
+    assert coordinator.transports[CODE].readings[0].ble.value == -3.2
+    held_operation = coordinator.transports[CODE].readings[0].operation
     assert not coordinator.cloud_stove("SERIAL-002").is_connected
     if other_model_cached:
         controller.get_stove_model_for_stove.assert_not_awaited()
@@ -439,9 +451,9 @@ async def test_mixed_account_offline_restart_keeps_ble_independent(
     await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
     assert coordinator.cloud_stove("SERIAL-002").is_connected
-    assert coordinator.transports[CODE].reading.value == -3.2
+    assert coordinator.transports[CODE].readings[0].ble.value == -3.2
     assert len(clients) == initial_clients + 1
-    assert coordinator.transports[CODE].operation is held_operation
+    assert coordinator.transports[CODE].readings[0].operation is held_operation
     assert hass.states.get("sensor.bedroom_ambient_temperature").state == "20.5"
 
 
@@ -478,7 +490,7 @@ async def test_account_failures_preserve_ble_without_repeated_cloud_requests(
     await coordinator.consumption_coordinators["SERIAL-002"].async_refresh()
     assert controller.get_counters_for_stove.await_count == counters
     assert controller.get_consumption_for_stove.await_count == history
-    assert coordinator.transports[CODE].reading.value == -3.2
+    assert coordinator.transports[CODE].readings[0].ble.value == -3.2
     snapshot = await async_get_config_entry_diagnostics(hass, entry)
     transport = snapshot["devices"]["Living Room"]["connection"]
     assert transport["active_transport"] == "ble"
@@ -511,7 +523,7 @@ async def test_serial_rejection_blocks_automatic_retries(hass, pilot):
         assert state.blocked
         assert state.reason == "ble_protocol_or_identity_rejected"
         assert not state.owns_ble
-        assert state.operation.value is None
+        assert state.readings[0].operation.value is None
         clients[0].connect.assert_awaited_once()
 
 
@@ -571,7 +583,8 @@ async def test_ble_diagnostics_separates_cached_measurements_from_policy_and_clo
     cloud.Status.is_ble_connected = False
     before_ble = clients[0].read_registers.await_count
     original_words = state.controller.data.registers
-    state.reading.invalidate()
+    for reading in state.iter_readings():
+        reading.ble.invalidate()
 
     # 2. Download after invalidation, keeping the previous successful capture as evidence.
     report = await async_get_config_entry_diagnostics(hass, entry)
@@ -674,7 +687,7 @@ async def test_ble_update_reads_one_block_and_keeps_the_temperature_operation(
     report = await async_get_config_entry_diagnostics(hass, entry)
     snapshot = report["devices"]["Living Room"]["ble"]["snapshot"]
 
-    # 3. Only temperature is interpreted; the full capture and operation survive.
+    # 3. Temperature remains usable even with an unknown mode; the full capture survives.
     clients[0].read_registers.assert_awaited_once_with(800, 67)
     block = state.controller.data.registers[0]
     expected_temperature = (
@@ -684,7 +697,13 @@ async def test_ble_update_reads_one_block_and_keeps_the_temperature_operation(
     assert block.values == tuple(words)
     assert snapshot["registers"][0]["values"] == words
     assert snapshot["registers"][0]["captured_at"] == block.captured_at.isoformat()
-    assert set(snapshot["state"]) == {"room_temperature"}
+    assert set(snapshot["state"]) == {
+        "room_temperature",
+        "current_mode",
+        "current_state",
+        "alarm",
+    }
+    assert snapshot["state"]["current_mode"]["value"] is None
     retained_operation = next(
         feature.operation
         for feature in coordinator.stoves[CODE].features.readings
@@ -693,48 +712,544 @@ async def test_ble_update_reads_one_block_and_keeps_the_temperature_operation(
     assert retained_operation is operation
 
 
+async def test_declared_readings_share_acquisition_and_export_without_special_cases(
+    hass, entry, pilot, monkeypatch
+):
+    """An extra test mapping follows the real declarations without special consumer logic."""
+    # 1. Supply another typed declaration only for this synthetic hardware scenario.
+    definition = FeatureDefinition("synthetic_reading", ValueKind.NUMBER)
+    second = BleReadingBinding(
+        definition,
+        808,
+        2,
+        lambda words: (words[0] << 16) | words[1],
+        "room_temperature",
+        identity_suffix="synthetic-reading",
+    )
+    monkeypatch.setattr(
+        ble_bindings,
+        "SENSOR_READINGS",
+        (*ble_bindings.SENSOR_READINGS, second),
+    )
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY)
+    state = coordinator.transports[CODE]
+    retained_operations = [configured.operation for configured in state.readings]
+    words = list(range(67))
+    words[6] = 0xFFE0
+    clients[0].read_registers.reset_mock()
+    clients[0].read_registers.side_effect = None
+    clients[0].read_registers.return_value = words
+
+    # 2. One normal runtime update supplies every configured reader and the exporter.
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    before_export = clients[0].read_registers.await_count
+    report = await async_get_config_entry_diagnostics(hass, entry)
+    snapshot = report["devices"]["Living Room"]["ble"]["snapshot"]
+
+    # 3. All readers share the capture, including the two-word synthetic reading.
+    clients[0].read_registers.assert_awaited_once_with(800, 67)
+    assert clients[0].read_registers.await_count == before_export
+    assert len(state.readings) == 4
+    assert [item.operation for item in state.readings] == retained_operations
+    assert [item.operation.value for item in state.readings] == [
+        -3.2,
+        None,
+        "standby",
+        524297,
+    ]
+    assert all(item.ble.data is state.controller.data for item in state.readings)
+    assert set(snapshot["state"]) == {
+        "room_temperature",
+        "current_mode",
+        "current_state",
+        "synthetic_reading",
+        "alarm",
+    }
+    assert snapshot["state"]["synthetic_reading"]["value"] == 524297
+    assert snapshot["state"]["room_temperature"]["value"] == -3.2
+    captured = state.controller.data.registers[0].captured_at.isoformat()
+    assert snapshot["state"]["synthetic_reading"]["captured_at"] == captured
+    assert snapshot["registers"][0]["values"] == words
+
+
+@pytest.mark.parametrize(
+    ("mode_word", "expected_mode"),
+    [
+        (0, "manual"),
+        (1, "auto"),
+        (2, "overnight"),
+        (3, "comfort"),
+        (4, "turbo"),
+        (5, None),
+        (0xFFFF, None),
+    ],
+)
+async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
+    hass, entry, pilot, monkeypatch, caplog, mode_word, expected_mode
+):
+    """All real readings share one request; unknown modes affect only the mode sensor."""
+    # 1. A paired stove has the ordinary sensors, with different words beside the mode.
+    monkeypatch.setattr(binding_types, "_WARNED_MODE_CODES", set())
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY)
+    state = coordinator.transports[CODE]
+    retained_operations = [item.operation for item in state.readings]
+    words = [0] * 67
+    words[6] = 0xFFE0
+    words[13:16] = [4, mode_word, 2]
+    clients[0].read_registers.reset_mock()
+    clients[0].read_registers.side_effect = None
+    clients[0].read_registers.return_value = words
+
+    # 2. Poll once and export the same cached capture repeatedly, without new requests.
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    report = await async_get_config_entry_diagnostics(hass, entry)
+    await async_get_config_entry_diagnostics(hass, entry)
+    snapshot = report["devices"]["Living Room"]["ble"]["snapshot"]
+
+    # 3. Mode uses offset fourteen, not its neighbors, with unchanged entity identities.
+    clients[0].read_registers.assert_awaited_once_with(800, 67)
+    assert len(state.readings) == 3
+    assert [item.operation for item in state.readings] == retained_operations
+    assert all(item.ble.data is state.controller.data for item in state.readings)
+    assert [item.operation.value for item in state.readings] == [
+        -3.2,
+        expected_mode,
+        "power-on",
+    ]
+    assert state.readings[0].operation.available
+    assert state.readings[1].operation.available is (expected_mode is not None)
+    assert state.binary_readings[0].operation.available
+    assert state.binary_readings[0].operation.value is False
+    assert hass.states.get("sensor.living_room_ambient_temperature").state == "-3.2"
+    mode_sensor = hass.states.get("sensor.living_room_current_mode")
+    assert mode_sensor.state == (expected_mode or "unavailable")
+    assert mode_sensor.attributes["friendly_name"] == "Living Room Current mode"
+    assert set(snapshot["state"]) == {
+        "room_temperature",
+        "current_mode",
+        "current_state",
+        "alarm",
+    }
+    assert snapshot["state"]["current_mode"]["value"] == expected_mode
+    assert snapshot["state"]["room_temperature"]["value"] == -3.2
+    captured_at = state.controller.data.registers[0].captured_at.isoformat()
+    assert snapshot["state"]["current_mode"]["captured_at"] == captured_at
+    assert snapshot["state"]["room_temperature"]["captured_at"] == captured_at
+    assert snapshot["registers"][0]["values"] == words
+    assert snapshot["available"]
+    warnings = [
+        record
+        for record in caplog.records
+        if record.name == binding_types.__name__ and record.levelname == "WARNING"
+    ]
+    assert len(warnings) == (0 if expected_mode is not None else 1)
+    if expected_mode is None:
+        assert "current mode is unavailable" in warnings[0].message
+        assert str(mode_word) in warnings[0].message
+
+    # 4. Another update does not spam warnings or replace operations; a known mode recovers.
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert [item.operation for item in state.readings] == retained_operations
+    repeated_warnings = [
+        record
+        for record in caplog.records
+        if record.name == binding_types.__name__ and record.levelname == "WARNING"
+    ]
+    assert repeated_warnings == warnings
+    if expected_mode is None:
+        words[14] = 1
+        await coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert state.readings[1].operation is retained_operations[1]
+        assert state.readings[1].operation.available
+        assert hass.states.get("sensor.living_room_current_mode").state == "auto"
+
+
+@pytest.mark.parametrize(
+    ("phase_word", "alarm_word", "alarm_code_word", "expected"),
+    [
+        (0, 0, 0, "power-on"),
+        (0, 1, 0, "off"),
+        (0, 2, 0, "standby"),
+        (2, 3, 0, "on"),
+        (0, 5, 0, "cold-test"),
+        (0, 6, 0, "feed-screw-loading"),
+        (0xFF00, 0xAB01, 0, "off"),
+        (0xFF00, 0xAB02, 0, "standby"),
+        (0x0301, 0, 0, "start-1"),
+        (0x0101, 3, 0, "cleaning"),
+        (0x0201, 3, 0, "loading"),
+        (0x0301, 3, 0, "start-1"),
+        (0x0401, 3, 0, "start-2"),
+        (0x0501, 3, 0, "stabilization"),
+        (0x0601, 3, 0, "anti-condensation"),
+        (1, 3, 0, "check"),
+        (0xFF01, 3, 0, "turning-on"),
+        (3, 1, 0, "turning-off-1"),
+        (0x0103, 1, 0, "turning-off-2"),
+        (0x0203, 1, 0, "turning-off"),
+        (0xFF03, 1, 0, "turning-off"),
+        (3, 3, 0, "turning-off-1"),
+        (0xFFFF, 3, 0, "working"),
+        (1, 2, 0, "standby"),
+        (1, 5, 0, "cold-test"),
+        (1, 6, 0, "feed-screw-loading"),
+        (4, 0, 0, "cooling-down"),
+        (4, 4, 1, "cooling-down"),
+        (0xFF04, 4, 0, "cooling-down"),
+        (4, 0xFFFF, 255, "cooling-down"),
+        (0xFFFF, 2, 0, "standby"),
+        (0, 7, 0, None),
+        (0xFFFF, 0, 0, "power-on"),
+        (0xFFFF, 0xFFFF, 0, None),
+        (2, 4, 0, None),
+        (2, 0xAB04, 0xFFFF, None),
+        (2, 0x0400, 1, "on"),
+        (1, 4, 1, "alarm-a01"),
+        (3, 4, 1, "alarm-a01"),
+        (0x0103, 4, 1, "alarm-a01"),
+        (3, 4, 0x0501, "alarm-a01"),
+        (3, 4, 0x0163, "alarm-a99"),
+        (3, 4, 0x0100, None),
+        (3, 1, 1, "turning-off-1"),
+    ],
+)
+async def test_ble_current_state_reuses_existing_entity_and_detail_priority(
+    hass,
+    entry,
+    pilot,
+    monkeypatch,
+    caplog,
+    phase_word,
+    alarm_word,
+    alarm_code_word,
+    expected,
+):
+    """The existing sensor keeps proven phase detail and Standby without hiding independent alarms."""
+    # 1. One paired stove already has its normal state identity and other BLE observations.
+    monkeypatch.setattr(binding_types, "_WARNED_STATE_CODES", set())
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY)
+    state = coordinator.transports[CODE]
+    retained = next(
+        item.operation
+        for item in state.readings
+        if item.operation.definition.key == "current_state"
+    )
+    words = [0] * 67
+    words[:4] = [phase_word, 0xFFFF, alarm_word, alarm_code_word]
+    words[6] = 210
+    words[14] = 1
+    clients[0].read_registers.reset_mock()
+    clients[0].read_registers.side_effect = None
+    clients[0].read_registers.return_value = words
+
+    # 2. One update and repeated exports all use the same captured status block.
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    report = await async_get_config_entry_diagnostics(hass, entry)
+    await async_get_config_entry_diagnostics(hass, entry)
+    snapshot = report["devices"]["Living Room"]["ble"]["snapshot"]
+
+    # 3. Proven detail selects the status; Alarm remains independent, even during cooling.
+    clients[0].read_registers.assert_awaited_once_with(800, 67)
+    sensor = hass.states.get("sensor.living_room_current_state")
+    assert sensor.state == (expected or "unavailable")
+    assert sensor.attributes["friendly_name"] == "Living Room Current state"
+    assert retained.value == expected
+    assert retained.available is (expected is not None)
+    assert hass.states.get("sensor.living_room_current_mode").state == "auto"
+    assert hass.states.get("sensor.living_room_ambient_temperature").state == "21.0"
+    assert hass.states.get("binary_sensor.living_room_alarm").state == (
+        "on" if alarm_word & 0xFF == 4 else "off"
+    )
+    assert snapshot["state"]["current_state"]["value"] == expected
+    assert (
+        snapshot["state"]["current_state"]["captured_at"]
+        == (snapshot["state"]["current_mode"]["captured_at"])
+    )
+    assert snapshot["registers"][0]["values"] == words
+    warnings = [
+        record
+        for record in caplog.records
+        if record.name == binding_types.__name__
+        and "current state is unavailable" in record.message
+    ]
+    assert len(warnings) == (0 if expected is not None else 1)
+
+    # 4. Repeated values do not spam warnings; a known value recovers without replacing the entity.
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert [
+        record
+        for record in caplog.records
+        if record.name == binding_types.__name__
+        and "current state is unavailable" in record.message
+    ] == warnings
+    words[0] = 2
+    words[2] = 3
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    current = next(
+        item.operation
+        for item in state.readings
+        if item.operation.definition.key == "current_state"
+    )
+    assert current is retained
+    assert current.available
+    assert hass.states.get("sensor.living_room_current_state").state == "on"
+
+
+async def test_ble_current_state_tracks_startup_and_shutdown_without_guessing_variants(
+    hass, entry, pilot
+):
+    """Startup detail survives transitions without inventing hot/cold or power labels from unrelated evidence."""
+    # 1. A paired stove has one retained status sensor and other healthy readings.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY)
+    state = coordinator.transports[CODE]
+    retained = next(
+        configured.operation
+        for configured in state.readings
+        if configured.operation.definition.key == "current_state"
+    )
+    words = [0] * 67
+    words[6] = 210
+    words[14] = 1
+    clients[0].read_registers.side_effect = None
+    clients[0].read_registers.return_value = words
+    transitions = [
+        (0x0001, 3, 0, 0, "check"),
+        (0x0101, 3, 0, 0, "cleaning"),
+        (0x0101, 3, 0, 0x20, "cleaning"),
+        (0x0201, 3, 0, 0x20, "loading"),
+        (0x0301, 3, 0, 0x20, "start-1"),
+        (0x0401, 3, 0, 0x20, "start-2"),
+        (0x0501, 3, 0, 0x20, "stabilization"),
+        (0x0601, 3, 0, 0x20, "anti-condensation"),
+        (0x0002, 3, 0x0100, 0, "on"),
+        (0x0002, 3, 0x0500, 0x500, "on"),
+        (0x0003, 1, 0, 0, "turning-off-1"),
+        (0x0103, 1, 0, 0, "turning-off-2"),
+        (0x0004, 4, 1, 0, "cooling-down"),
+        (0x0000, 1, 0, 0, "off"),
+        (0x0000, 2, 0, 0, "standby"),
+    ]
+
+    # 2. Every transition is observed once through the same complete cached block.
+    for phase, coarse_state, alarm_and_power, flags, expected in transitions:
+        words[:4] = [phase, 0xFFFF, coarse_state, alarm_and_power]
+        words[19] = flags
+        words[63] = 8
+        clients[0].read_registers.reset_mock()
+        await coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        report = await async_get_config_entry_diagnostics(hass, entry)
+        snapshot = report["devices"]["Living Room"]["ble"]["snapshot"]
+
+        # 3. The same entity reports detail, while unproven flag/power refinements stay raw.
+        clients[0].read_registers.assert_awaited_once_with(800, 67)
+        assert hass.states.get("sensor.living_room_current_state").state == expected
+        assert retained.value == expected
+        assert snapshot["state"]["current_state"]["value"] == expected
+        assert snapshot["registers"][0]["values"] == words
+        assert hass.states.get("sensor.living_room_current_mode").state == "auto"
+        assert hass.states.get("sensor.living_room_ambient_temperature").state == "21.0"
+        assert hass.states.get("binary_sensor.living_room_alarm").state == (
+            "on" if coarse_state == 4 else "off"
+        )
+        current = next(
+            configured.operation
+            for configured in state.readings
+            if configured.operation.definition.key == "current_state"
+        )
+        assert current is retained
+
+
+@pytest.mark.parametrize(
+    ("alarm_code", "expected"),
+    [
+        (1, "alarm-a01"),
+        (2, "alarm-a02"),
+        (3, "alarm-a03"),
+        (4, "alarm-a04"),
+        (5, "alarm-a05"),
+        (7, "alarm-a07"),
+        (8, "alarm-a08"),
+        (9, "alarm-a09"),
+        (11, "alarm-a11"),
+        (12, "alarm-a12"),
+        (13, "alarm-a13"),
+        (14, "alarm-a14"),
+        (17, "alarm-a17"),
+        (18, "alarm-a18"),
+        (19, "alarm-a19"),
+        (20, "alarm-a20"),
+        (21, "alarm-a21"),
+        (22, "alarm-a22"),
+        (23, "alarm-a23"),
+        (24, "alarm-a24"),
+        (99, "alarm-a99"),
+        (0, None),
+        (6, None),
+        (25, None),
+        (255, None),
+    ],
+)
+def test_ble_current_state_uses_active_alarm_number_not_power_byte(
+    alarm_code, expected
+):
+    """The active A-number is literal, while the neighboring power byte never changes it."""
+    # 1. A coherent live block contains an alarm and a separate high-byte power value.
+    reading = BleReading(CURRENT_STATE_BLE, lambda: True)
+    words = (0, 0xFFFF, 4, 0x0500 | alarm_code)
+    data = BleData((BleRegisterValues(800, words, datetime.now(UTC), "live"),))
+    reading.data = data
+
+    # 2. Decode through the same generic binding used by runtime and diagnostics.
+    value = reading.value
+
+    # 3. Only supported literal A-numbers become existing labels; unknowns remain unavailable.
+    assert value == expected
+    assert reading.available is (expected is not None)
+    assert data.read(CURRENT_STATE_BLE) == expected
+    assert data.registers[0].values == words
+
+
+@pytest.mark.parametrize(
+    ("alarm_word", "expected"),
+    [(0, False), (4, True), (0xAB04, True), (0x0400, False), (0xFFFF, False)],
+)
+async def test_ble_alarm_uses_low_byte_and_existing_binary_entity(
+    hass, entry, pilot, alarm_word, expected
+):
+    """The existing Alarm warning follows the captured low byte, without enabling any control."""
+    # 1. One paired stove already has its Cloud alarm identity and BLE readings.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY)
+    state = coordinator.transports[CODE]
+    retained = state.binary_readings[0].operation
+    words = [0] * 67
+    words[2] = alarm_word
+    words[6] = 210
+    words[14] = 1
+    clients[0].read_registers.reset_mock()
+    clients[0].read_registers.side_effect = None
+    clients[0].read_registers.return_value = words
+
+    # 2. One update serves both sensors and the diagnostic warning.
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    report = await async_get_config_entry_diagnostics(hass, entry)
+    snapshot = report["devices"]["Living Room"]["ble"]["snapshot"]
+
+    # 3. Only the low byte selects the alarm, sharing the same original capture.
+    clients[0].read_registers.assert_awaited_once_with(800, 67)
+    assert len(state.binary_readings) == 1
+    assert state.binary_readings[0].operation is retained
+    assert retained.available
+    assert retained.value is expected
+    assert hass.states.get("binary_sensor.living_room_alarm").state == (
+        "on" if expected else "off"
+    )
+    assert snapshot["state"]["alarm"]["value"] is expected
+    assert (
+        snapshot["state"]["alarm"]["captured_at"]
+        == snapshot["state"]["current_mode"]["captured_at"]
+    )
+    assert snapshot["state"]["room_temperature"]["value"] == 21
+    assert snapshot["registers"][0]["values"] == words
+
+
+@pytest.mark.parametrize(
+    "binding", [ROOM_TEMPERATURE_BLE, CURRENT_MODE_BLE, CURRENT_STATE_BLE, ALARM_BLE]
+)
 @pytest.mark.parametrize(
     "unusable",
-    ["expired", "future", "recorded", "wrong_block", "short", "long", "error"],
+    ["expired", "future", "recorded", "missing", "disconnected", "invalidated"],
 )
-async def test_ble_temperature_invalidates_unusable_cached_evidence(unusable):
-    """Old, future-dated, recorded or incorrectly addressed data must never look like live temperature."""
-    # 1. A verified controller first supplies a valid standalone reading.
-    controller = Mock(spec=MaestroBleControllerInterface)
+async def test_ble_temperature_invalidates_unusable_cached_evidence(unusable, binding):
+    """Neither reading may present old, future, recorded or missing evidence as live data."""
+    # 1. A verified controller has supplied one successful cached batch.
+    controller = Mock()
     controller.is_connected = True
     captured = datetime.now(UTC)
-    controller.read_registers = AsyncMock(
-        return_value=BleRegisterValues(
-            800, (0,) * 6 + (0xFFE0,) + (0,) * 60, captured, "live"
-        )
+    feature = BleReading(binding, lambda: controller.is_connected)
+    feature.data = BleData(
+        (BleRegisterValues(800, (0,) * 6 + (0xFFE0,) + (0,) * 60, captured, "live"),)
     )
-    feature = BleRoomTemperature(controller)
-    await feature.async_refresh()
-    assert feature.value == -3.2
+    expected = (
+        -3.2
+        if binding is ROOM_TEMPERATURE_BLE
+        else "manual"
+        if binding is CURRENT_MODE_BLE
+        else "power-on"
+        if binding is CURRENT_STATE_BLE
+        else False
+    )
+    assert feature.value == expected
     # 2. The next update contains unusable evidence rather than a replacement live value.
     when = captured + timedelta(
         seconds=1 if unusable == "future" else -31 if unusable == "expired" else 0
     )
-    controller.read_registers.return_value = BleRegisterValues(
-        799 if unusable == "wrong_block" else 800,
-        (0,) * 6
-        + (0xFFE0,)
-        + (0,) * (59 if unusable == "short" else 61 if unusable == "long" else 60),
-        when,
-        "mocked_diagnostics" if unusable == "recorded" else "live",
+    feature.data = BleData(
+        (
+            BleRegisterValues(
+                815 if unusable == "missing" else 800,
+                (0,) * 6 + (0xFFE0,) + (0,) * 60,
+                when,
+                "mocked_diagnostics" if unusable == "recorded" else "live",
+            ),
+        )
     )
-    if unusable == "error":
-        controller.read_registers.side_effect = BleakError("Read failed")
-        with pytest.raises(BleakError, match="Read failed"):
-            await feature.async_refresh()
-    elif unusable in {"wrong_block", "short", "long"}:
-        with pytest.raises(ValueError, match="Invalid BLE room-temperature"):
-            await feature.async_refresh()
-    else:
-        await feature.async_refresh()
+    if unusable == "disconnected":
+        controller.is_connected = False
+    elif unusable == "invalidated":
+        feature.invalidate()
     # 3. The old value is unavailable rather than retained or guessed.
     assert not feature.available
     assert feature.value is None
+
+
+@pytest.mark.parametrize("failure", ["address", "short", "long", "error"])
+async def test_ble_acquisition_rejects_invalid_batches(hass, pilot, failure):
+    """A failed update invalidates live readings without discarding the previous diagnostic capture."""
+    # 1. The runtime has already collected a valid block.
+    start, _, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY)
+    state = coordinator.transports[CODE]
+    capture = state.controller.data
+    reading = state.readings[0].ble
+    assert reading.value == -3.2
+    result = BleRegisterValues(
+        799 if failure == "address" else 800,
+        (0,) * (66 if failure == "short" else 68 if failure == "long" else 67),
+        datetime.now(UTC),
+        "live",
+    )
+
+    # 2. Exercise the actual scheduler's acquisition boundary with a bad reply.
+    with patch.object(
+        state.controller,
+        "read_registers",
+        AsyncMock(
+            return_value=result,
+            side_effect=BleakError("Read failed") if failure == "error" else None,
+        ),
+    ) as read:
+        await coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # 3. There is one request, no hidden fallback, and no old live value.
+    read.assert_awaited_once_with(800, 67)
+    assert not reading.available
+    assert reading.value is None
+    assert state.controller.data is capture
 
 
 async def test_existing_account_ownership_prevents_a_second_ble_client(hass, pilot):
@@ -794,7 +1309,7 @@ async def test_other_stove_model_failure_cannot_block_verified_ble(
         await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
     # 3. BLE remains usable, with no Cloud live/history requests defeating the blocker.
-    assert coordinator.transports[CODE].reading.value == -3.2
+    assert coordinator.transports[CODE].readings[0].ble.value == -3.2
     assert len(clients) == 2
     assert coordinator.cloud_auth_failed == (failure == "authentication")
     if failure == "server_backoff":
@@ -892,7 +1407,7 @@ async def test_unavailable_bluetooth_uses_backoff_and_permitted_cloud(
     assert not state.owns_ble
     assert state.retry_at > hass.loop.time()
     assert coordinator.cloud_stove(CODE).is_connected
-    assert state.operation.value == 20.5
+    assert state.readings[0].operation.value == 20.5
     for client in clients:
         client.connect.assert_not_awaited()
 

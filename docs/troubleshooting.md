@@ -69,7 +69,10 @@ After correcting a connection problem, try reloading the account entry from **Se
 ### Bluetooth pilot and recovery
 
 The pilot is experimental and read-only. With BLE connected, only the standalone
-**Ambient temperature** sensor is supported. Other stove entities, including
+**Ambient temperature** and **Current mode** sensors, limited
+[Current state](entities/current-state/README.md) and the **Alarm** warning
+are supported. Current mode
+does not enable preset changes. Other stove entities, including
 climate controls, history and lifetime statistics, are unavailable rather than
 being kept on stale Cloud values. Cloud uploads and requests for that stove
 pause, so the official app loses remote status and control too.
@@ -116,7 +119,8 @@ and whether the feature applies to your model and operating mode.
 [Date & time](entities/date-time/README.md) is intentionally disabled by default.
 The [entity index](entities.md) links to a support table and model or equipment
 conditions for each feature. The BLE pilot supports only the standalone Ambient
-temperature sensor, not other readings or controls.
+temperature and Current mode sensors, limited Current state and the Alarm warning,
+not other readings or controls.
 
 Controls need valid adjustment limits or choices from the stove. If these are
 missing, the integration leaves the affected control out instead of guessing.
@@ -255,16 +259,24 @@ Each stove has the same sections, in this order:
 | Identity and model | Which stove and supported controls the report describes |
 | Connection | Selected mode, actual active path, recent switching decisions and experimental recovery assumptions |
 | Cloud | Last Cloud replies, consumption and lifetime statistics |
-| BLE | Actual direct connection, the collected data block and its decoded ambient temperature |
+| BLE | Actual direct connection, the collected data block and its decoded temperature, mode, state and alarm |
 
 For example, during BLE failover the connection section can show **BLE** active
 while the Cloud section still contains an older reply saying the stove was online.
 That older reply is retained evidence, not the current connection indicator.
 Missing information is shown as `null`, not a zero reading.
 
-Each Bluetooth update collects one block. Only ambient temperature is interpreted;
+Each Bluetooth update collects one block. Only Ambient temperature, Current mode,
+limited Current state and Alarm are interpreted;
 the remaining raw values are retained for diagnosis, not exposed as additional sensors.
 The larger read is experimental and still needs confirmation on physical stoves.
+An unknown BLE mode makes only Current mode unavailable. A warning is logged once
+per distinct code, and diagnostics retain the original reading; no mode is guessed.
+An unmapped status or alarm code makes only Current state unavailable.
+Its original evidence stays in diagnostics. BLE includes Standby and startup phases,
+but not Cloud's hot/cold variants, power levels or special cleaning/shutdown labels.
+Check the separate Alarm warning even while
+Current state shows Cooling down.
 
 The report's capture time is when you downloaded it. Individual BLE measurements
 keep their own collection times; Cloud timestamps remain those reported by Cloud.

@@ -12,7 +12,7 @@
   "preview_features": {
     "bluetooth_pairing": {
       "name": "Bluetooth-detectie en koppeling",
-      "description": "Experimentele Bluetooth-failover voor M2, alleen uitlezen: via BLE werkt alleen Omgevingstemperatuur. Andere metingen, alle bediening en toegang op afstand via de officiële app zijn niet beschikbaar bij actieve BLE. Alleen Cloud is standaard; opgeslagen BLE-keuzes worden actief bij inschakelen. Compatibiliteit en herstel vereisen praktijktests. Uitschakelen stopt BLE en de instelling maar bewaart gegevens: modi met Cloud keren na veilig verbreken terug naar Cloud; Alleen BLE blijft niet beschikbaar."
+      "description": "Experimentele Bluetooth-failover voor M2, alleen uitlezen: via BLE werken alleen Omgevingstemperatuur, Huidige modus, beperkte Huidige status en Alarm. Andere metingen, alle bediening en toegang op afstand via de officiële app zijn niet beschikbaar bij actieve BLE. Alleen Cloud is standaard; opgeslagen BLE-keuzes worden actief bij inschakelen. Compatibiliteit en herstel vereisen praktijktests. Uitschakelen stopt BLE en de instelling maar bewaart gegevens: modi met Cloud keren na veilig verbreken terug naar Cloud; Alleen BLE blijft niet beschikbaar."
     }
   },
   "config": {
@@ -21,7 +21,7 @@
       "ble_identify": "{name} wordt gecontroleerd. Dit kan even duren. De Bluetooth-verbinding wordt na de controle verbroken."
     },
       "create_entry": {
-        "ble_associated": "Bluetooth-gegevens en modus opgeslagen voor {name} in {account} ({address}). Alleen Cloud behoudt de bestaande werking; BLE-modi worden actief met Labs aan. Experimentele BLE biedt alleen Omgevingstemperatuur. Andere metingen, alle bediening en toegang op afstand via de app zijn niet beschikbaar bij actieve BLE. Compatibiliteit en herstel vereisen tests."
+        "ble_associated": "Bluetooth-gegevens en modus opgeslagen voor {name} in {account} ({address}). Alleen Cloud behoudt de bestaande werking; BLE-modi worden actief met Labs aan. Experimentele BLE biedt alleen Omgevingstemperatuur, Huidige modus, beperkte Huidige status en Alarm. Andere metingen, alle bediening en toegang op afstand via de app zijn niet beschikbaar bij actieve BLE. Compatibiliteit en herstel vereisen tests."
       },
       "abort": {
         "ble_match_changed": "De kachel- of accountgegevens zijn gewijzigd. Start de Bluetooth-instelling opnieuw. Er is niets opgeslagen.",
@@ -30,7 +30,7 @@
         "ble_not_connectable": "Home Assistant kan geen verbinding maken met dit Bluetooth-apparaat. Controleer je adapter of proxy en laat het apparaat opnieuw zoeken.",
         "ble_already_associated": "De Bluetooth-gegevens voor deze kachel zijn al opgeslagen. Je hoeft niets meer in te stellen.",
         "ble_account_changed": "Het account is gewijzigd of verwijderd. Start de Bluetooth-instelling opnieuw. Er is niets opgeslagen.",
-        "ble_associated": "Bluetooth-gegevens en modus opgeslagen voor {name} in {account} ({address}). Alleen Cloud behoudt de bestaande werking; BLE-modi worden actief met Labs aan. Experimentele BLE biedt alleen Omgevingstemperatuur. Andere metingen, alle bediening en toegang op afstand via de app zijn niet beschikbaar bij actieve BLE. Compatibiliteit en herstel vereisen tests.",
+        "ble_associated": "Bluetooth-gegevens en modus opgeslagen voor {name} in {account} ({address}). Alleen Cloud behoudt de bestaande werking; BLE-modi worden actief met Labs aan. Experimentele BLE biedt alleen Omgevingstemperatuur, Huidige modus, beperkte Huidige status en Alarm. Andere metingen, alle bediening en toegang op afstand via de app zijn niet beschikbaar bij actieve BLE. Compatibiliteit en herstel vereisen tests.",
         "already_configured": "Account is al geconfigureerd",
         "reauth_successful": "Opnieuw aanmelden is geslaagd",
         "unique_id_mismatch": "Meld je aan met het Maestro-account dat al voor deze integratie is ingesteld.",
@@ -55,12 +55,12 @@
       "step": {
         "bluetooth_existing_confirm": {
           "title": "Bluetooth instellen",
-          "description": "Stel Bluetooth in voor **{name}** met je opgeslagen Maestro-account **{account}**. Je hoeft niet opnieuw in te loggen.\n\nExperimentele failover voor M2, alleen uitlezen. Bij actieve BLE is alleen Omgevingstemperatuur beschikbaar: geen bediening, andere metingen of toegang op afstand via de app. Compatibiliteit en Cloud-herstel vereisen tests. Alleen Cloud is standaard.",
+          "description": "Stel Bluetooth in voor **{name}** met je opgeslagen Maestro-account **{account}**. Je hoeft niet opnieuw in te loggen.\n\nExperimentele failover voor M2, alleen uitlezen. Bij actieve BLE zijn alleen Omgevingstemperatuur, Huidige modus, beperkte Huidige status en Alarm beschikbaar: geen bediening, andere metingen of toegang op afstand via de app. Compatibiliteit en Cloud-herstel vereisen tests. Alleen Cloud is standaard.",
           "submit": "Doorgaan"
         },
         "bluetooth_confirm": {
           "title": "Bluetooth instellen",
-          "description": "**{name}** gevonden. Gebruik hierna het Maestro-account uit de MCZ-app.\n\nExperimentele failover voor M2, alleen uitlezen. Bij actieve BLE is alleen Omgevingstemperatuur beschikbaar: geen bediening, andere metingen of toegang op afstand via de app. Compatibiliteit en Cloud-herstel vereisen tests. Alleen Cloud is standaard.",
+          "description": "**{name}** gevonden. Gebruik hierna het Maestro-account uit de MCZ-app.\n\nExperimentele failover voor M2, alleen uitlezen. Bij actieve BLE zijn alleen Omgevingstemperatuur, Huidige modus, beperkte Huidige status en Alarm beschikbaar: geen bediening, andere metingen of toegang op afstand via de app. Compatibiliteit en Cloud-herstel vereisen tests. Alleen Cloud is standaard.",
           "submit": "Doorgaan"
         },
         "ble_account": {
@@ -112,7 +112,7 @@
         },
         "ble_connection_preference": {
           "title": "Verbindingsvoorkeur voor {name}",
-          "description": "**Alleen Cloud** behoudt de bestaande werking. Andere modi activeren experimentele failover voor uitlezen zolang Labs aanstaat; eerder opgeslagen BLE-keuzes worden ook actief.\n\nBij actieve BLE is alleen de losse sensor Omgevingstemperatuur beschikbaar. Andere metingen en alle opdrachten zijn niet beschikbaar en worden niet stilzwijgend via Cloud verstuurd. Cloud-uploads van de kachel en Cloud-opvragingen, geschiedenis en statistieken voor deze kachel pauzeren. De officiële MCZ-app kan geen actuele status tonen of op afstand bedienen.\n\nCompatibiliteit en herstel vereisen tests. Labs uitschakelen stopt BLE: modi met Cloud keren na veilig verbreken terug naar Cloud; Alleen BLE blijft niet beschikbaar zonder Cloud-fallback.",
+          "description": "**Alleen Cloud** behoudt de bestaande werking. Andere modi activeren experimentele failover voor uitlezen zolang Labs aanstaat; eerder opgeslagen BLE-keuzes worden ook actief.\n\nBij actieve BLE zijn alleen Omgevingstemperatuur, Huidige modus, beperkte Huidige status en Alarm beschikbaar. Andere metingen en alle opdrachten zijn niet beschikbaar en worden niet stilzwijgend via Cloud verstuurd. Cloud-uploads van de kachel en Cloud-opvragingen, geschiedenis en statistieken voor deze kachel pauzeren. De officiële MCZ-app kan geen actuele status tonen of op afstand bedienen.\n\nCompatibiliteit en herstel vereisen tests. Labs uitschakelen stopt BLE: modi met Cloud keren na veilig verbreken terug naar Cloud; Alleen BLE blijft niet beschikbaar zonder Cloud-fallback.",
           "data": {
             "connection_preference": "Verbindingsvoorkeur"
           },
@@ -123,7 +123,7 @@
         },
         "ble_review": {
           "title": "Bluetooth-gegevens opslaan?",
-          "description": "De controles voor **{name}** in **{account}** zijn geslaagd.\n\nBluetooth-adres: **{address}**. De identificatieverbinding is verbroken.\n\n**Opslaan** bewaart de gegevens en past de gekozen modus toe. Sluiten laat alles ongewijzigd. Alleen Cloud behoudt de bestaande werking; BLE-modi worden actief met Labs aan.\n\nBLE is experimenteel en alleen voor uitlezen: alleen Omgevingstemperatuur werkt. Andere metingen en alle opdrachten zijn niet beschikbaar bij actieve BLE. Cloudupdates, geschiedenis, statistieken en toegang op afstand via de app pauzeren. Compatibiliteit en Cloud-herstel vereisen tests.",
+          "description": "De controles voor **{name}** in **{account}** zijn geslaagd.\n\nBluetooth-adres: **{address}**. De identificatieverbinding is verbroken.\n\n**Opslaan** bewaart de gegevens en past de gekozen modus toe. Sluiten laat alles ongewijzigd. Alleen Cloud behoudt de bestaande werking; BLE-modi worden actief met Labs aan.\n\nBLE is experimenteel en alleen voor uitlezen: alleen Omgevingstemperatuur, Huidige modus, beperkte Huidige status en Alarm werken. Andere metingen en alle opdrachten zijn niet beschikbaar bij actieve BLE. Cloudupdates, geschiedenis, statistieken en toegang op afstand via de app pauzeren. Compatibiliteit en Cloud-herstel vereisen tests.",
           "submit": "Opslaan"
         },
           "user": {
@@ -158,7 +158,7 @@
       },
       "connection_preference": {
         "title": "Verbindingsmodus",
-        "description": "Alleen Cloud is standaard en behoudt de bestaande werking. Andere modi activeren experimentele failover voor uitlezen met Labs aan, ook eerder opgeslagen BLE-keuzes.\n\nBij actieve BLE werkt alleen de losse sensor Omgevingstemperatuur. Andere metingen en alle opdrachten zijn niet beschikbaar; cloudupdates, geschiedenis, statistieken en toegang op afstand via de app pauzeren. Compatibiliteit en Cloud-herstel vereisen tests.\n\nLabs uitschakelen stopt BLE. Modi met Cloud keren na veilig verbreken terug naar Cloud; Alleen BLE blijft niet beschikbaar zonder Cloud-fallback. Opslaan wijzigt alleen deze kachel.",
+        "description": "Alleen Cloud is standaard en behoudt de bestaande werking. Andere modi activeren experimentele failover voor uitlezen met Labs aan, ook eerder opgeslagen BLE-keuzes.\n\nBij actieve BLE werken alleen Omgevingstemperatuur, Huidige modus, beperkte Huidige status en Alarm. Andere metingen en alle opdrachten zijn niet beschikbaar; cloudupdates, geschiedenis, statistieken en toegang op afstand via de app pauzeren. Compatibiliteit en Cloud-herstel vereisen tests.\n\nLabs uitschakelen stopt BLE. Modi met Cloud keren na veilig verbreken terug naar Cloud; Alleen BLE blijft niet beschikbaar zonder Cloud-fallback. Opslaan wijzigt alleen deze kachel.",
         "data": {"connection_preference": "Verbindingsmodus"},
         "submit": "Opslaan"
       }
@@ -333,6 +333,9 @@
       "current_state": {
         "name": "Huidige status",
         "state": {
+          "check": "Opstartcontrole",
+
+          "turning-on": "Opstarten",
           "off": "Uit",
           "cleaning": "Reinigen",
           "loading": "Laadfase",

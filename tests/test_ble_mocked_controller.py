@@ -3,13 +3,14 @@
 import json
 from copy import deepcopy
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, Mock, create_autospec, patch
 
 import pytest
 from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 
+from custom_components.maestro_mcz.maestro.ble.binding_types import BleReadingBinding
 from custom_components.maestro_mcz.maestro.ble.ble_client import (
     MczBleClient,
     MczBleConnectionError,
@@ -28,7 +29,16 @@ from custom_components.maestro_mcz.maestro.ble.controller.mocked_controller impo
     parse_mocked_diagnostics,
 )
 from custom_components.maestro_mcz.maestro.ble.data import BleData
+from custom_components.maestro_mcz.maestro.ble.readings import BleReading
+from custom_components.maestro_mcz.maestro.feature_mappings import (
+    CURRENT_STATE_BLE,
+    ROOM_TEMPERATURE_BLE,
+)
 from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
+from custom_components.maestro_mcz.maestro.features.types import (
+    FeatureDefinition,
+    ValueKind,
+)
 
 
 @pytest.fixture
@@ -224,7 +234,7 @@ async def test_temperature_replay_supports_old_single_word_and_status_blocks(
     # 3. Capture time and signed decoding remain unchanged in both generations.
     assert temperature.values == (0xFFE0,)
     assert temperature.captured_at == datetime.fromisoformat(block["captured_at"])
-    assert BleData((temperature,)).room_temperature == -3.2
+    assert BleData((temperature,)).read(ROOM_TEMPERATURE_BLE) == -3.2
     assert not controller.is_connected
     if bulk:
         complete = await controller.read_registers(800, 67)
@@ -232,6 +242,157 @@ async def test_temperature_replay_supports_old_single_word_and_status_blocks(
         tail = await controller.read_registers(864, 3)
         assert tail.values == tuple(words[64:])
     await controller.async_stop()
+
+
+async def test_current_state_replay_retains_span_and_original_capture(
+    organized_payload, mocked_identity
+):
+    """Replayed Standby evidence preserves its original time, without claiming a fresh live state."""
+    # 1. A recorded block says Standby, even though its phase says Off.
+    snapshot = organized_payload["devices"]["Sample stove"]["ble"]["snapshot"]
+    block = snapshot["registers"][0]
+    words = [0] * 67
+    words[:4] = [0, 0xFFFF, 2, 0]
+    block["address"] = 800
+    block["values"] = words
+    recording = parse_mocked_diagnostics(organized_payload, identity=mocked_identity)
+    controller = MockedBleController(recording)
+    await controller.async_start()
+
+    # 2. Read precisely the declaration's span using the existing replay controller.
+    registers = await controller.read_registers(800, 4)
+    data = BleData((registers,))
+    reading = BleReading(CURRENT_STATE_BLE, lambda: controller.is_connected)
+    reading.data = data
+
+    # 3. The decoder reuses the recorded bytes and time, but the HA-facing value is unavailable.
+    assert registers.values == (0, 0xFFFF, 2, 0)
+    assert registers.captured_at == datetime.fromisoformat(block["captured_at"])
+    assert data.read(CURRENT_STATE_BLE) == "standby"
+    assert not reading.available
+    assert reading.value is None
+    await controller.async_stop()
+
+
+@pytest.mark.parametrize("missing", ["head", "tail", "split"])
+def test_current_state_requires_complete_coherent_alarm_and_phase_span(missing):
+    """A phase alone cannot stand in for the complete evidence needed to exclude an alarm."""
+    # 1. The capture is missing one end or contains separately captured fragments.
+    captured = datetime.now(UTC)
+    if missing == "head":
+        blocks = (BleRegisterValues(801, (0xFFFF, 0, 0), captured, "live"),)
+    elif missing == "tail":
+        blocks = (BleRegisterValues(800, (2, 0xFFFF, 4), captured, "live"),)
+    else:
+        blocks = (
+            BleRegisterValues(800, (2, 0xFFFF), captured, "live"),
+            BleRegisterValues(802, (4, 1), captured, "live"),
+        )
+    data = BleData(blocks)
+    reading = BleReading(CURRENT_STATE_BLE, lambda: True)
+    reading.data = data
+
+    # 2. Read and check availability without stitching captures or filling missing words.
+    decoded = data.read(CURRENT_STATE_BLE)
+
+    # 3. Both cached decoding and the live operation reject the incomplete span.
+    assert decoded is None
+    assert not reading.available
+    assert reading.value is None
+    assert data.registers == blocks
+
+
+@pytest.mark.parametrize(
+    ("temperature_word", "expected"), [(0, 0), (0xFFE0, -3.2), (321, 32.1)]
+)
+def test_generic_ble_readings_share_one_cached_batch(temperature_word, expected):
+    """Different typed bindings reuse collected words without requesting hardware or inventing sensors."""
+    # 1. One synthetic batch contains temperature and a test-only text value.
+    words = list(range(67))
+    words[6] = temperature_word
+    captured = datetime.now(UTC)
+    data = BleData((BleRegisterValues(800, tuple(words), captured, "live"),))
+    text_binding = BleReadingBinding(
+        FeatureDefinition("synthetic_text", ValueKind.TEXT),
+        808,
+        1,
+        lambda words: f"{words[0]}",
+        "room_temperature",
+    )
+    temperature = BleReading(ROOM_TEMPERATURE_BLE, lambda: True)
+    text = BleReading(text_binding, lambda: True)
+    temperature.data = text.data = data
+
+    # 2. Read both bindings repeatedly from memory; neither owns a request interface.
+    for _ in range(3):
+        assert temperature.available
+        assert temperature.value == expected
+        assert text.available
+        assert text.value == "8"
+
+    # 3. Both refer to the same original capture, and diagnostics uses that decoder.
+    assert temperature.data is text.data
+    assert data.read(ROOM_TEMPERATURE_BLE) == temperature.value
+    assert data.registers[0].values == tuple(words)
+
+
+def test_generic_reading_uses_its_own_blocks_capture_time():
+    """A newer adjacent capture must not make an older reading appear fresh."""
+    # 1. Temperature is stale, while another block was captured just now.
+    now = datetime.now(UTC)
+    data = BleData(
+        (
+            BleRegisterValues(806, (321,), now - timedelta(seconds=31), "live"),
+            BleRegisterValues(808, (8,), now, "live"),
+        )
+    )
+    temperature = BleReading(ROOM_TEMPERATURE_BLE, lambda: True)
+    temperature.data = data
+
+    # 2. Read live availability independently of the batch's newest time.
+    assert data.captured_at == now
+
+    # 3. Retained diagnostics can show the value, but the live reader cannot.
+    assert data.read(ROOM_TEMPERATURE_BLE) == 32.1
+    assert not temperature.available
+    assert temperature.value is None
+
+
+@pytest.mark.parametrize("missing", ["head", "tail", "split"])
+def test_multiword_binding_requires_its_complete_captured_span(missing):
+    """A multiword value cannot invent missing words or combine independent captures."""
+    # 1. A two-word test reading decodes only its exact slice inside a larger block.
+    binding = BleReadingBinding(
+        FeatureDefinition("synthetic_multiword", ValueKind.NUMBER),
+        808,
+        2,
+        lambda words: (words[0] << 16) | words[1],
+        "room_temperature",
+    )
+    captured = datetime.now(UTC)
+    complete = BleRegisterValues(807, (99, 1, 2, 88), captured, "live")
+    reading = BleReading(binding, lambda: True)
+    reading.data = BleData((complete,))
+    assert reading.value == 65538
+
+    # 2. The replacement capture omits one word or splits the span between blocks.
+    blocks = (
+        (BleRegisterValues(809, (2,), captured, "live"),)
+        if missing == "head"
+        else (BleRegisterValues(808, (1,), captured, "live"),)
+        if missing == "tail"
+        else (
+            BleRegisterValues(808, (1,), captured, "live"),
+            BleRegisterValues(809, (2,), captured, "live"),
+        )
+    )
+    reading.data = BleData(blocks)
+
+    # 3. Neither the live value nor retained decoding fabricates a complete span.
+    assert not reading.available
+    assert reading.value is None
+    assert reading.data.read(binding) is None
+    assert reading.data.block_for(binding.address, binding.word_count) is None
 
 
 @pytest.mark.parametrize(
@@ -255,11 +416,11 @@ def test_ble_snapshot_decodes_only_the_confirmed_word_at_its_actual_offset(
     data = BleData((block,))
 
     # 3. Signed scaling, zero and offsets survive without guessing another register.
-    assert data.room_temperature == expected
+    assert data.read(ROOM_TEMPERATURE_BLE) == expected
     if expected is not None:
-        assert data.room_temperature_registers is block
+        assert data.block_for(ROOM_TEMPERATURE_BLE.address) is block
     else:
-        assert data.room_temperature_registers is None
+        assert data.block_for(ROOM_TEMPERATURE_BLE.address) is None
 
 
 async def test_mocked_lifecycle_never_claims_hardware_connection(

@@ -31,7 +31,11 @@ not a statement about the stove's Bluetooth hardware.
 All commands and almost all readings need the Maestro cloud. The opt-in
 [read-only M2 BLE pilot](configuration.md#bluetooth-discovery-and-pairing-labs)
 only supports the standalone [Ambient temperature](entities/ambient-temperature/README.md)
-sensor. Other stove readings, controls, history and statistics are unavailable
+and [Current mode](entities/current-mode/README.md) sensors, a limited
+[Current state](entities/current-state/README.md) reading, plus the
+[Alarm](entities/alarm/README.md) warning. Current state includes Standby and startup phases,
+but not Cloud's hot/cold variants or power levels. Current mode is an
+observation, not preset support. Other stove readings, controls, history and statistics are unavailable
 while BLE is active; Cloud requests for that stove pause.
 
 Model-specific choices, limits and required equipment are explained on each

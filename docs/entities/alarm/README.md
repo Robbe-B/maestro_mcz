@@ -27,12 +27,18 @@ for the checks to make before considering a reset.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ Experimental, after verified pairing and with Labs enabled |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. M1 BLE is not supported.
 
 Appears when the stove supplies the error reading. Missing data stays unknown; live
 connection loss makes it unavailable.
+
+The [read-only BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
+can update this same warning on a verified M2 stove. Hardware and firmware
+compatibility still need testing. It reports an active error, not its code or
+a safety assessment, and does not enable alarm reset. The screenshot shows the
+same warning with sample data, not proof of a BLE connection.
 
 [Pellet level low](../pellet-level-low/README.md) is a separate warning and does not by
 itself turn Alarm on.

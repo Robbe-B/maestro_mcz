@@ -8,6 +8,7 @@ not duplicated legacy paths in new exports.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
@@ -22,9 +23,16 @@ from .const import (
     CONF_STOVE_METADATA,
     MOCKED_FOLDER,
 )
-from .coordinator import MczAccountCoordinator, MczConfigEntry, StoveTransportState
-from .maestro.ble.data import SERIAL_REGISTER, SERIAL_WORD_COUNT
+from .coordinator import (
+    ConfiguredTransportReading,
+    MczAccountCoordinator,
+    MczConfigEntry,
+    StoveTransportState,
+)
+from .maestro.ble import feature_bindings as ble_bindings
+from .maestro.ble.data import SERIAL_REGISTER, SERIAL_WORD_COUNT, BleData
 from .maestro.diagnostics_formats import CURRENT_DIAGNOSTICS_VERSION
+from .maestro.features.types import FeatureValue
 from .maestro.stove import MaestroStove
 
 CONFIG_FIELDS_TO_REDACT = [
@@ -85,9 +93,36 @@ def _connection_diagnostics(
         "provisional_rules": {
             "cloud_staleness": "A failed/offline update or 60 seconds without LastSTDT advancing starts BLE failover. Unchanged does not prove a stale stove.",
             "cloud_recovery": "Release BLE; require connected status and two LastSTDT advances beyond the retained baseline. Heuristic, not verified stove freshness.",
-            "ble_source_validity": "Standalone room word 806, signed 16-bit / 10. Firmware sentinel/source validity unverified; not a thermostat probe.",
+            "ble_source_validity": " ".join(
+                binding.limitations
+                for binding in (
+                    *ble_bindings.SENSOR_READINGS,
+                    *ble_bindings.BINARY_READINGS,
+                )
+                if binding.limitations is not None
+            ),
         },
     }
+
+
+def _decoded_readings[T: FeatureValue](
+    readings: Sequence[ConfiguredTransportReading[T]], data: BleData
+) -> dict[str, Any]:
+    """Decode retained evidence through the same typed bindings as live readings."""
+    decoded = {}
+    for configured in readings:
+        binding = configured.ble.binding
+        block = data.block_for(binding.address, binding.word_count)
+        decoded[binding.definition.key] = (
+            {
+                "value": data.read(binding),
+                "captured_at": block.captured_at.isoformat(),
+                "origin": block.origin,
+            }
+            if block is not None
+            else None
+        )
+    return decoded
 
 
 def _ble_diagnostics(
@@ -98,14 +133,17 @@ def _ble_diagnostics(
     if state is not None and state.controller is not None:
         data = state.controller.data
         if data.captured_at is not None:
-            room = data.room_temperature_registers
+            decoded = {
+                **_decoded_readings(state.readings, data),
+                **_decoded_readings(state.binary_readings, data),
+            }
             snapshot = {
                 "captured_at": data.captured_at.isoformat(),
                 "age_seconds": (captured_at - data.captured_at).total_seconds(),
-                "available": room is not None
-                and state.reading is not None
-                and state.reading.reading == room
-                and state.reading.available,
+                "available": any(
+                    configured.ble.data is data and configured.ble.available
+                    for configured in state.iter_readings()
+                ),
                 "registers": [
                     {
                         "address": block.address,
@@ -119,15 +157,7 @@ def _ble_diagnostics(
                     }
                     for block in data.registers
                 ],
-                "state": {
-                    "room_temperature": {
-                        "value": data.room_temperature,
-                        "captured_at": room.captured_at.isoformat(),
-                        "origin": room.origin,
-                    }
-                    if room is not None
-                    else None
-                },
+                "state": decoded,
             }
     return {
         "connection": {

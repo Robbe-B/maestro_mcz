@@ -2,11 +2,17 @@
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from datetime import UTC
+from datetime import UTC, datetime
+from unittest.mock import PropertyMock, patch
 
 import pytest
 
 from custom_components.maestro_mcz.entity_setup import number_features
+from custom_components.maestro_mcz.maestro.ble.controller.controller_interface import (
+    BleRegisterValues,
+)
+from custom_components.maestro_mcz.maestro.ble.data import BleData
+from custom_components.maestro_mcz.maestro.ble.readings import BleReading
 from custom_components.maestro_mcz.maestro.cloud import feature_bindings
 from custom_components.maestro_mcz.maestro.cloud.binding_types import (
     CloudInstallationRule,
@@ -18,6 +24,15 @@ from custom_components.maestro_mcz.maestro.cloud.model_features import (
     installation_facts,
 )
 from custom_components.maestro_mcz.maestro.cloud.model_metadata import SavedModelRequest
+from custom_components.maestro_mcz.maestro.feature_mappings import (
+    ALARM_CLOUD,
+    CURRENT_MODE_BLE,
+    CURRENT_MODE_CLOUD,
+    CURRENT_STATE_BLE,
+    CURRENT_STATE_CLOUD,
+    ROOM_TEMPERATURE_BLE,
+    ROOM_TEMPERATURE_CLOUD,
+)
 from custom_components.maestro_mcz.maestro.features.catalogue import (
     ResolvedFeature,
     StoveFeatures,
@@ -34,6 +49,172 @@ from custom_components.maestro_mcz.maestro.features.types import (
 )
 from custom_components.maestro_mcz.maestro.stove import MaestroStove
 from custom_components.maestro_mcz.model_cache import ModelCache
+
+
+@pytest.mark.parametrize("generation", [StoveGeneration.M1, StoveGeneration.M2_PLUS])
+@pytest.mark.parametrize(
+    ("reported", "expected"),
+    [
+        ("stufa spenta", "off"),
+        ("spegnimento", "turning-off"),
+        ("raffreddamento", "cooling-down"),
+        ("potenza 3", "power-3"),
+        ("working", "working"),
+        ("A01 - Ignition alarm", "alarm-a01"),
+        ("unfamiliar phase", "unfamiliar phase"),
+    ],
+)
+def test_current_state_mapping_preserves_cloud_detail_source_and_identity(
+    stove, generation, reported, expected
+):
+    """BLE's restored phase detail must not reduce Cloud's states or change their source."""
+    # 1. Cloud replies disagree so a source change cannot pass unnoticed.
+    stove.State.state = reported
+    stove.Status.state = "different source"
+    with patch.object(
+        type(stove), "model_generation", PropertyMock(return_value=generation)
+    ):
+        features = get_cloud_features(stove, lambda: UTC)
+        cloud = next(
+            entry.operation
+            for entry in features.readings
+            if entry.operation.definition.key == "current_state"
+        )
+        keys = [entry.operation.definition.key for entry in features.readings]
+
+        # 2. Resolve again and independently decode BLE startup without its finer Cloud phases.
+        repeated = get_cloud_features(stove, lambda: UTC)
+        ble = BleReading(CURRENT_STATE_BLE, lambda: True)
+        ble.data = BleData(
+            (BleRegisterValues(800, (0x0301, 0xFFFF, 3, 0), datetime.now(UTC), "live"),)
+        )
+
+        # 3. Cloud retains its richer vocabulary, original position and stable reader.
+        assert cloud.value == expected
+        assert cloud._binding is CURRENT_STATE_CLOUD
+        assert cloud.definition is ble.definition
+        assert ble.value == "start-1"
+        assert keys.index("last_alarm") < keys.index("current_state")
+        assert keys.index("current_state") < keys.index("room_temperature")
+        retained = next(
+            entry.operation
+            for entry in repeated.readings
+            if entry.operation.definition.key == "current_state"
+        )
+        assert retained is cloud
+
+
+@pytest.mark.parametrize("in_error", [False, True])
+def test_shared_alarm_mapping_preserves_cloud_binary_operation(stove, in_error):
+    """Cloud retains the same error flag and operation when BLE adds an independent observation."""
+    # 1. The existing Cloud reply reports an explicit error flag.
+    stove.Status.is_in_error = in_error
+    stove.State.is_in_error = not in_error
+    features = get_cloud_features(stove, lambda: UTC)
+    cloud = next(
+        entry.operation
+        for entry in features.binary_readings
+        if entry.operation.definition.key == "alarm"
+    )
+
+    # 2. Resolve the model again without changing the Cloud source.
+    repeated = get_cloud_features(stove, lambda: UTC)
+    retained = next(
+        entry.operation
+        for entry in repeated.binary_readings
+        if entry.operation.definition.key == "alarm"
+    )
+
+    # 3. The flag, identity and retained operation remain the existing Cloud behavior.
+    assert cloud.value is in_error
+    assert cloud.definition is FEATURES["alarm"]
+    assert cloud._binding is ALARM_CLOUD
+    assert retained is cloud
+
+
+@pytest.mark.parametrize("generation", [StoveGeneration.M1, StoveGeneration.M2_PLUS])
+@pytest.mark.parametrize(
+    ("reported_mode", "expected_mode"),
+    [
+        ("dynamic", "auto"),
+        ("power", "turbo"),
+        ("manual", "manual"),
+        ("future", "future"),
+    ],
+)
+def test_common_current_mode_preserves_cloud_aliases_and_catalogue_position(
+    stove, generation, reported_mode, expected_mode
+):
+    """Sharing the mode declaration must preserve Cloud aliases, order and operation identity."""
+    # 1. The Cloud stove reports a mode using its existing cached field.
+    stove.State.mode = reported_mode
+    stove.Status.sondaWifi = 19.5
+    stove.State.temp_fumi = 80
+    with patch.object(
+        type(stove), "model_generation", PropertyMock(return_value=generation)
+    ):
+        features = get_cloud_features(stove, lambda: UTC)
+        keys = [entry.operation.definition.key for entry in features.readings]
+        cloud = next(
+            entry.operation
+            for entry in features.readings
+            if entry.operation.definition.key == "current_mode"
+        )
+
+        # 2. Enumerate again and also decode the shared meaning from BLE's actual offset.
+        repeated = get_cloud_features(stove, lambda: UTC)
+        ble = BleReading(CURRENT_MODE_BLE, lambda: True)
+        ble.data = BleData(
+            (BleRegisterValues(800, (0,) * 14 + (4,), datetime.now(UTC), "live"),)
+        )
+
+        # 3. Cloud ordering and canonical values remain unchanged, without replaced readers.
+        assert cloud.value == expected_mode
+        assert cloud.definition is FEATURES["current_mode"]
+        assert cloud._binding is CURRENT_MODE_CLOUD
+        assert keys.index("wifi_probe_temperature") < keys.index("current_mode")
+        assert keys.index("current_mode") < keys.index("exhaust_temperature")
+        retained_cloud = next(
+            entry.operation
+            for entry in repeated.readings
+            if entry.operation.definition.key == "current_mode"
+        )
+        assert retained_cloud is cloud
+        assert ble.definition is cloud.definition
+        assert ble.value == "turbo"
+
+
+@pytest.mark.parametrize("generation", [StoveGeneration.M1, StoveGeneration.M2_PLUS])
+def test_common_temperature_declaration_preserves_cloud_sources_and_ble_decode(
+    stove, generation
+):
+    """One declaration keeps each Cloud generation's field selection and BLE's signed temperature."""
+    # 1. Cloud replies differ, so choosing the wrong response cannot pass by accident.
+    stove.State.temp_amb_install = 23.5
+    stove.Status.temp_amb_install = 17.5
+    with patch.object(
+        type(stove), "model_generation", PropertyMock(return_value=generation)
+    ):
+        features = get_cloud_features(stove, lambda: UTC)
+        cloud = next(
+            entry.operation
+            for entry in features.readings
+            if entry.operation.definition.key == "room_temperature"
+        )
+
+        # 2. Resolve Cloud normally and decode the same semantic reading from cached BLE.
+        ble = BleReading(ROOM_TEMPERATURE_BLE, lambda: True)
+        ble.data = BleData(
+            (BleRegisterValues(800, (0,) * 6 + (0xFFE0,), datetime.now(UTC), "live"),)
+        )
+        expected_cloud = 17.5 if generation is StoveGeneration.M1 else 23.5
+
+        # 3. Transport details differ, but meaning and existing source priority do not.
+        assert cloud.value == expected_cloud
+        assert ble.value == -3.2
+        assert cloud.definition is FEATURES["room_temperature"]
+        assert ble.definition is cloud.definition
+        assert cloud._binding is ROOM_TEMPERATURE_CLOUD
 
 
 @dataclass
