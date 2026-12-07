@@ -26,7 +26,6 @@ from custom_components.maestro_mcz.const import DOMAIN
 from custom_components.maestro_mcz.coordinator import (
     MczAccountCoordinator,
     MczConsumptionCoordinator,
-    MczCountersCoordinator,
     MczRuntimeData,
 )
 from custom_components.maestro_mcz.maestro import MaestroStove
@@ -153,9 +152,11 @@ async def test_setup_entry_initializes_coordinator_and_platforms(
         is entry.runtime_data.account.stoves["SERIAL-001"]
     )
     assert account.update_interval == timedelta(seconds=10)
-    counters = account.counters_coordinators["SERIAL-001"]
     consumption = account.consumption_coordinators["SERIAL-001"]
-    assert counters.update_interval == timedelta(hours=1)
+    assert account.counter_acquisitions
+    controller.get_counters_for_stove.assert_awaited_once_with(
+        "device-1", "Living Room"
+    )
     assert consumption.update_interval == timedelta(hours=1)
     setup_platforms.assert_awaited_once_with(entry, PLATFORMS)
     controller.get_stove_model_for_stove.assert_awaited_once_with(
@@ -202,9 +203,7 @@ async def test_account_logs_distinguish_configured_entries(
     for configured_entry in entries:
         account = configured_entry.runtime_data.coordinator
         assert account.name == configured_entry.title
-        counters = account.counters_coordinators["SERIAL-001"]
         history = account.consumption_coordinators["SERIAL-001"]
-        assert counters.name == f"{configured_entry.title} / Living Room counters"
         assert history.name == f"{configured_entry.title} / Living Room consumption"
         await account.async_refresh()
 
@@ -248,6 +247,7 @@ async def test_accounts_own_separate_clients_stoves_and_membership(
         "get_stove_model_for_stove",
         "get_stove_state_for_stove",
         "get_stove_status_for_stove",
+        "get_counters_for_stove",
     ):
         getattr(second_client, method).return_value = deepcopy(
             getattr(controller, method).return_value
@@ -417,7 +417,7 @@ async def test_setup_preserves_server_requested_retry_delay(hass, entry, control
     ],
 )
 async def test_coordinators_preserve_server_requested_retry_delay(
-    hass, entry, coordinator, stove, controller, data_source, expected_key
+    hass, entry, coordinator, stove, controller, data_source, expected_key, freezer
 ):
     """Preserve server-requested pauses for setup and every independently scheduled reading."""
     # 1. The selected cloud operation asks HA to pause before its next update.
@@ -425,7 +425,7 @@ async def test_coordinators_preserve_server_requested_retry_delay(
         "model": (coordinator, controller.get_stove_model_for_stove),
         "live": (coordinator, controller.do_ping_for_stove),
         "statistics": (
-            MczCountersCoordinator(hass, entry, controller, stove),
+            coordinator,
             controller.get_counters_for_stove,
         ),
         "consumption": (
@@ -436,7 +436,20 @@ async def test_coordinators_preserve_server_requested_retry_delay(
     update_coordinator, request = updates[data_source]
     failure = MaestroConnectionException("Maestro service is busy", retry_after=120)
     request.side_effect = failure
-    # 2. Let the coordinator translate the failure for HA's scheduler.
+    # 2. Counter failures retain their own retry time without failing healthy live updates.
+    if data_source == "statistics":
+        freezer.move_to("2026-01-02T03:04:05+00:00")
+        coordinator._prepare_counter_acquisitions()
+        acquisition = coordinator.counter_acquisitions[stove.UniqueCode]
+        with pytest.raises(UpdateFailed) as raised:
+            await acquisition._async_update_data()
+        assert raised.value.retry_after == 120
+        assert raised.value.translation_key == expected_key
+        assert coordinator.last_update_success
+        assert hass.config_entries.flow.async_progress() == []
+        await coordinator.async_shutdown()
+        return
+    # Other failures still use HA's coordinator error translation.
     with pytest.raises(UpdateFailed) as raised:
         if data_source == "model":
             await update_coordinator._async_setup()
@@ -497,7 +510,7 @@ async def test_update_authentication_starts_reauth(
     updates = {
         "live": (coordinator, controller.do_ping_for_stove),
         "statistics": (
-            MczCountersCoordinator(hass, entry, controller, stove),
+            coordinator,
             controller.get_counters_for_stove,
         ),
         "consumption": (
@@ -514,11 +527,19 @@ async def test_update_authentication_starts_reauth(
     request.side_effect = failure("unavailable")
 
     # 2. Let HA handle the failed scheduled update.
-    await update_coordinator.async_refresh()
+    if data_source == "statistics":
+        coordinator._prepare_counter_acquisitions()
+        await coordinator.counter_acquisitions[stove.UniqueCode].async_refresh()
+    else:
+        await update_coordinator.async_refresh()
     await hass.async_block_till_done()
 
     # 3. Only authentication failures start recovery, always for the same account.
-    assert not update_coordinator.last_update_success
+    if data_source == "statistics":
+        assert not stove._cloud_provider.counters_update_success
+        assert coordinator.last_update_success
+    else:
+        assert not update_coordinator.last_update_success
     pending_flows = hass.config_entries.flow.async_progress()
     if authentication_failed:
         assert len(pending_flows) == 1

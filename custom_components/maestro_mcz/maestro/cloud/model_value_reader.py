@@ -6,7 +6,7 @@ coverage diagnostics and logging policy belong to callers outside this reader.
 """
 
 import re
-from typing import cast
+from typing import assert_never, cast
 
 from .binding_types import (
     CloudCounterBinding,
@@ -27,11 +27,37 @@ def read_response_value(
     state: State | None,
     status: Status | None,
     sensor_name: str,
+    *,
+    counters: Counters | None = None,
 ) -> bool | int | float | str | None:
     """Read one response, preserving None, zero and False."""
-    response = status if source is CloudResponseSource.STATUS else state
+    response: State | Status | Counters | None
+    match source:
+        case CloudResponseSource.STATUS:
+            response = status
+        case CloudResponseSource.STATE:
+            response = state
+        case CloudResponseSource.COUNTERS:
+            response = counters
+        case _:
+            assert_never(source)
     # Field names come from the catalogue; getattr loses the response field types.
     return cast(bool | int | float | str | None, getattr(response, sensor_name, None))
+
+
+def get_response_source(
+    config: CloudFeatureBinding,
+    model_generation: StoveGeneration | None = None,
+) -> CloudResponseSource:
+    """Resolve generation-specific source declarations without choosing a fallback cache."""
+    source = config.value_response_source
+    if isinstance(source, dict):
+        return source[
+            model_generation
+            if model_generation is not None
+            else StoveGeneration.M2_PLUS
+        ]
+    return source
 
 
 def get_response_value(
@@ -40,19 +66,32 @@ def get_response_value(
     status: Status | None,
     model_generation: StoveGeneration | None = None,
     sensor_get_name: str | None = None,
+    *,
+    counters: Counters | None = None,
 ) -> bool | int | float | str | None:
     """Resolve a configured primary or auxiliary reading from one response."""
+    source = get_response_source(config, model_generation)
+    if isinstance(config, CloudCounterBinding) and sensor_get_name is None:
+        # These are ordered alternatives, not constituents to sum or fill with zero.
+        for source_name, divisor in config.value_sources.items():
+            value = read_response_value(
+                source, state, status, source_name, counters=counters
+            )
+            if value is not None:
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise ValueError("Counter reading must be numeric")
+                if isinstance(divisor, dict):
+                    divisor = divisor[
+                        model_generation
+                        if model_generation is not None
+                        else StoveGeneration.M2_PLUS
+                    ]
+                return value if divisor == 1 else value / divisor
+        return None
     name = sensor_get_name or config.sensor_get_name
     if name is None:
         raise ValueError("A response reading requires a sensor name")
-    source = config.value_response_source
-    if isinstance(source, dict):
-        source = source[
-            model_generation
-            if model_generation is not None
-            else StoveGeneration.M2_PLUS
-        ]
-    return read_response_value(source, state, status, name)
+    return read_response_value(source, state, status, name, counters=counters)
 
 
 def is_installation_supported(
@@ -124,18 +163,3 @@ def normalize_sensor_value(
     if config.api_value_renames is not None:
         return config.api_value_renames.get(key, value)
     return value
-
-
-def get_counter_value(
-    config: CloudCounterBinding,
-    counters: Counters | None,
-    model_generation: StoveGeneration,
-) -> int | float | None:
-    """Read the first available declared field and apply its configured unit divisor."""
-    for name, divisor in config.value_sources.items():
-        value = cast(int | float | None, getattr(counters, name, None))
-        if value is not None:
-            if isinstance(divisor, dict):
-                divisor = divisor[model_generation]
-            return value if divisor == 1 else value / divisor
-    return None

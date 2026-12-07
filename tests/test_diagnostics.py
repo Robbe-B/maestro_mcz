@@ -49,6 +49,10 @@ async def test_diagnostics_redaction_and_round_trip(
     assert "Model" not in cloud
     assert "coordinator.stove_data" not in device
     assert device["ble"]["snapshot"] is None
+    assert set(device["connection"]["provisional_rules"]) == {
+        "cloud_staleness",
+        "cloud_recovery",
+    }
 
     # 4. Making the report must not alter the stove or break JSON export.
     assert asdict(stove.Status) == original_status

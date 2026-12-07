@@ -100,7 +100,7 @@ async def test_real_platform_setup_from_storage_needs_no_transport(
         assert entry.runtime_data.account is None
         assert coordinator.update_interval is None
         assert not coordinator.stoves["SERIAL-001"].is_connected
-        assert not coordinator.counters_coordinators
+        assert not coordinator.counter_acquisitions
         assert not coordinator.consumption_coordinators
         registry = er.async_get(hass)
         registered = [

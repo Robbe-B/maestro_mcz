@@ -18,12 +18,16 @@ observation and history; it is not an adjustable heating target.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ Experimental, after verified pairing and with Labs enabled |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. M1 BLE is not supported.
 
 Appears when the stove supplies this reading during setup. If it first becomes available
 later, reload the integration. Live connection loss makes the sensor unavailable.
 
-Interpret the reading using your model's manual. This cloud reading is not an
-independent safety monitor.
+The [read-only BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
+uses this same diagnostic sensor from its shared Live values batch. Hardware and
+firmware compatibility still need testing. A failed Bluetooth update makes the
+live reading unavailable; retained diagnostics are not current measurements.
+
+Interpret the reading using your model's manual. It is not an independent safety monitor.

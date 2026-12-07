@@ -24,14 +24,13 @@ from .const import (
     MOCKED_FOLDER,
 )
 from .coordinator import (
-    ConfiguredTransportReading,
     MczAccountCoordinator,
     MczConfigEntry,
     StoveTransportState,
 )
-from .maestro.ble import feature_bindings as ble_bindings
 from .maestro.ble.data import SERIAL_REGISTER, SERIAL_WORD_COUNT, BleData
 from .maestro.diagnostics_formats import CURRENT_DIAGNOSTICS_VERSION
+from .maestro.feature_mappings import ConfiguredTransportReading
 from .maestro.features.types import FeatureValue
 from .maestro.stove import MaestroStove
 
@@ -93,14 +92,6 @@ def _connection_diagnostics(
         "provisional_rules": {
             "cloud_staleness": "A failed/offline update or 60 seconds without LastSTDT advancing starts BLE failover. Unchanged does not prove a stale stove.",
             "cloud_recovery": "Release BLE; require connected status and two LastSTDT advances beyond the retained baseline. Heuristic, not verified stove freshness.",
-            "ble_source_validity": " ".join(
-                binding.limitations
-                for binding in (
-                    *ble_bindings.SENSOR_READINGS,
-                    *ble_bindings.BINARY_READINGS,
-                )
-                if binding.limitations is not None
-            ),
         },
     }
 
@@ -113,7 +104,7 @@ def _decoded_readings[T: FeatureValue](
     for configured in readings:
         binding = configured.ble.binding
         block = data.block_for(binding.address, binding.word_count)
-        decoded[binding.definition.key] = (
+        decoded[binding.feature.key] = (
             {
                 "value": data.read(binding),
                 "captured_at": block.captured_at.isoformat(),
@@ -132,30 +123,38 @@ def _ble_diagnostics(
     snapshot = None
     if state is not None and state.controller is not None:
         data = state.controller.data
+        information = state.controller.information
+        registers = data.registers + information.registers
         if data.captured_at is not None:
             decoded = {
                 **_decoded_readings(state.readings, data),
                 **_decoded_readings(state.binary_readings, data),
+                **_decoded_readings(state.system_info, information),
             }
             snapshot = {
                 "captured_at": data.captured_at.isoformat(),
                 "age_seconds": (captured_at - data.captured_at).total_seconds(),
                 "available": any(
-                    configured.ble.data is data and configured.ble.available
+                    (configured.ble.data is data or configured.ble.data is information)
+                    and configured.ble.available
                     for configured in state.iter_readings()
                 ),
                 "registers": [
                     {
                         "address": block.address,
-                        # A future wider capture must not reveal the serial words.
+                        # Retain complete safe captures, never serial-containing words.
                         "values": REDACTED
                         if block.address < SERIAL_REGISTER + SERIAL_WORD_COUNT
                         and block.address + len(block.values) > SERIAL_REGISTER
+                        or block.address < 158
+                        and block.address + len(block.values) > 150
+                        or block.address < 108
+                        and block.address + len(block.values) > 100
                         else list(block.values),
                         "captured_at": block.captured_at.isoformat(),
                         "origin": block.origin,
                     }
-                    for block in data.registers
+                    for block in registers
                 ],
                 "state": decoded,
             }
@@ -205,18 +204,16 @@ def _cloud_diagnostics(
             if data is not None
             else None,
         }
-    counters = coordinator.counters_coordinators.get(code)
-    if counters is not None:
-        counter_data = counters.data
-        cloud["counters"] = {
-            "last_update_success": counters.last_update_success,
-            "values": dataclasses.asdict(counter_data.values)
-            if counter_data is not None
-            else None,
-            "last_successful_update": counter_data.last_updated.isoformat()
-            if counter_data is not None
-            else None,
-        }
+    provider = stove._cloud_provider
+    cloud["counters"] = {
+        "last_update_success": provider.counters_update_success,
+        "values": dataclasses.asdict(provider.counters)
+        if provider.counters is not None
+        else None,
+        "last_successful_update": provider.counters_updated_at.isoformat()
+        if provider.counters_updated_at is not None
+        else None,
+    }
     return async_redact_data(cloud, DATA_FIELDS_TO_REDACT)
 
 

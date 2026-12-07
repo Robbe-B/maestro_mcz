@@ -226,7 +226,7 @@ async def test_interpreted_readings_preserve_the_account_response(
     ]
 
     # 3. Reading through the stove reports unsupported text without rewriting it.
-    interpreted = stove.get_sensor_value(feature_bindings.CURRENT_STATE_SENSOR)
+    interpreted = stove.get_sensor_value(feature_bindings.CURRENT_STATE)
     warnings = [
         record
         for record in caplog.records
@@ -254,7 +254,7 @@ async def test_failed_refresh_does_not_diagnose_an_incomplete_reading(
     # 2. Reading after failure does not diagnose an incomplete snapshot.
     await coordinator.async_refresh()
     assert not coordinator.last_update_success
-    stove.get_sensor_value(feature_bindings.CURRENT_STATE_SENSOR)
+    stove.get_sensor_value(feature_bindings.CURRENT_STATE)
     assert not [
         record
         for record in caplog.records
@@ -265,7 +265,7 @@ async def test_failed_refresh_does_not_diagnose_an_incomplete_reading(
     controller.get_stove_status_for_stove.side_effect = None
     await coordinator.async_refresh()
     for _ in range(2):
-        stove.get_sensor_value(feature_bindings.CURRENT_STATE_SENSOR)
+        stove.get_sensor_value(feature_bindings.CURRENT_STATE)
     warnings = [
         record
         for record in caplog.records
@@ -285,7 +285,7 @@ async def test_unrecognized_readings_warn_once_per_stove_lifetime(
     other_stove = MaestroStove(controller, other_info)
     await other_stove.async_init()
     await other_stove.refresh()
-    definition = feature_bindings.CURRENT_STATE_SENSOR
+    definition = feature_bindings.CURRENT_STATE
     raw_states = ["Unseen phase", "Other phase"]
 
     # 2. Each original raw value is reported once, not once per refresh or read.
@@ -1489,6 +1489,7 @@ async def test_mixed_generation_account_keeps_ping_requests_separate(
     )
     addressed_device_ids = [activation.args[0] for activation in activation_calls]
     assert addressed_device_ids == ["device-1", "device-1"]
+    await coordinator.async_shutdown()
 
 
 async def test_stove_identity_connectivity_and_device_info(stove):

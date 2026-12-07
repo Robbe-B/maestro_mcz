@@ -2,7 +2,6 @@
 
 from .types import FeatureDefinition, ValueKind
 
-ROOM_TEMPERATURE = FeatureDefinition("room_temperature", ValueKind.NUMBER, "celsius")
 ROOM_SETPOINT_1 = FeatureDefinition("room_setpoint_1", ValueKind.NUMBER, "celsius")
 ROOM_SETPOINT_2 = FeatureDefinition("room_setpoint_2", ValueKind.NUMBER, "celsius")
 ROOM_SETPOINT_3 = FeatureDefinition("room_setpoint_3", ValueKind.NUMBER, "celsius")
@@ -57,7 +56,7 @@ SCALAR_FEATURES = {
         FeatureDefinition("panel_firmware", ValueKind.TEXT),
         FeatureDefinition("last_alarm", ValueKind.TEXT),
         FeatureDefinition("current_state", ValueKind.TEXT),
-        ROOM_TEMPERATURE,
+        FeatureDefinition("room_temperature", ValueKind.NUMBER, "celsius"),
         FeatureDefinition("water_temperature", ValueKind.NUMBER, "celsius"),
         FeatureDefinition(
             "domestic_hot_water_temperature", ValueKind.NUMBER, "celsius"

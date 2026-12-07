@@ -878,25 +878,22 @@ def _retain[T](
 def _update_readings(stove: CloudStove, model: CloudModelFeatures) -> None:
     """Add genuine Cloud observations without changing the configured controls."""
     features, retained = model.features, model.extras
-    readings: list[ResolvedFeature[SensorReading]] = []
-    for binding in feature_bindings.supported_sensor_readings:
-        reading = CloudReading(stove, binding.feature, binding)
-        if reading.has_value:
-            readings.append(ResolvedFeature(reading, binding.binding_id))
-    features.readings = _retain(retained.readings, readings)
-    diagnostics: list[ResolvedFeature[SensorReading]] = [
-        ResolvedFeature(
-            CloudDeviceInfoReading(stove, binding.feature, binding), binding.binding_id
-        )
-        for binding in feature_bindings.supported_device_info_readings
-    ]
-    features.system_info = [
-        item
-        for item in _retain(retained.system_info, diagnostics)
-        if item.operation.supported and item.operation.value is not None
-    ]
+    features.readings = _retain_observations(
+        retained.readings,
+        [
+            CloudReading(stove, binding.feature, binding)
+            for binding in feature_bindings.SENSOR_READINGS
+        ],
+    )
+    features.system_info = _retain_observations(
+        retained.system_info,
+        [
+            CloudDeviceInfoReading(stove, binding.feature, binding)
+            for binding in feature_bindings.supported_device_info_readings
+        ],
+    )
     binary: list[ResolvedFeature[Reading[bool]]] = []
-    for binary_binding in feature_bindings.supported_binary_readings:
+    for binary_binding in feature_bindings.BINARY_READINGS:
         count = 1
         if (
             binary_binding.sensor_set_name_m1 is not None
@@ -917,3 +914,20 @@ def _update_readings(stove: CloudStove, model: CloudModelFeatures) -> None:
                 for _ in range(count)
             )
     features.binary_readings = _retain(retained.binary_readings, binary)
+
+
+def _retain_observations(
+    previous: list[ResolvedFeature[SensorReading]], readings: list[CloudReading]
+) -> list[ResolvedFeature[SensorReading]]:
+    """Discover from source evidence, retaining supported observations through temporary gaps."""
+    supported = {
+        reading._binding.binding_id for reading in readings if reading.supported
+    }
+    previous[:] = [item for item in previous if item.presentation_key in supported]
+    candidates: list[ResolvedFeature[SensorReading]] = []
+    for reading in readings:
+        presentation_key = reading._binding.binding_id
+        known = any(item.presentation_key == presentation_key for item in previous)
+        if reading.supported and (known or reading.has_value):
+            candidates.append(ResolvedFeature(reading, presentation_key))
+    return _retain(previous, candidates)

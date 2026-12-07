@@ -200,14 +200,7 @@ if TYPE_CHECKING:
         MczAccountCoordinator,
         MczConfigEntry,
         MczConsumptionCoordinator,
-        MczCountersCoordinator,
     )
-
-
-def counter_features(
-    coordinator: MczCountersCoordinator,
-) -> Iterator[tuple[Reading[float], StoveEntityDescription]]:
-    yield from _present(coordinator.features)
 
 
 def consumption_feature(

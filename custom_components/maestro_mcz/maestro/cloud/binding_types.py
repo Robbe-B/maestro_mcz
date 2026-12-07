@@ -6,28 +6,6 @@ from enum import Enum
 from ..features.installation import InstallationSupport
 from ..features.types import FeatureDefinition
 
-CURRENT_STATE_ALIASES = {
-    "attesa allarme sicurezze": "safety-alarm-wait",
-    "clean a caldo": "cleaning-hot",
-    "clean a freddo": "cleaning-cold",
-    "load a caldo": "loading-hot",
-    "load a freddo": "loading-cold",
-    "potenza 1": "power-1",
-    "potenza 2": "power-2",
-    "potenza 3": "power-3",
-    "potenza 4": "power-4",
-    "potenza 5": "power-5",
-    "pulizia high": "cleaning-high",
-    "raffreddamento": "cooling-down",
-    "spegnimento": "turning-off",
-    "stabilizzazione": "stabilization",
-    "standby": "standby",
-    "start 1 a caldo": "start-1-hot",
-    "start 1 a freddo": "start-1-cold",
-    "start 2 a freddo": "start-2-cold",
-    "stufa spenta": "off",
-}
-
 
 class ControlValueType(Enum):
     """Value encodings advertised by the Cloud model."""
@@ -50,6 +28,7 @@ class CloudResponseSource(Enum):
 
     STATUS = 1
     STATE = 2
+    COUNTERS = 3
 
 
 @dataclass(frozen=True)
@@ -68,7 +47,13 @@ type CloudInstallationRules = (
 
 @dataclass(kw_only=True)
 class CloudFeatureBinding:
-    """Declare an ordered Cloud binding alternative."""
+    """Declare an ordered Cloud binding alternative.
+
+    Keyword-only arguments keep feature, binding identity and Cloud source/field
+    names explicit, avoiding positional mix-ups. ``feature`` is the shared meaning;
+    ``binding_id`` is the declaration's presentation reference, not a wire address
+    or a replacement for the feature key.
+    """
 
     feature: FeatureDefinition
     binding_id: str
@@ -200,7 +185,11 @@ class CloudPowerLevelBinding(CloudChoiceSettingBinding):
 
 @dataclass(kw_only=True)
 class CloudBinaryReadingBinding(CloudFeatureBinding):
-    """Declare a binary reading's source, interpretation and enable condition."""
+    """Declare a binary reading's source, interpretation and enable condition.
+
+    These remain separate from sensor bindings because Cloud booleans can need
+    enable fields, inversion and numeric flag conversion rather than value aliases.
+    """
 
     value_response_source: CloudResponseSource = CloudResponseSource.STATUS
     enabled_sensor_get_name: str | None = None
@@ -224,5 +213,5 @@ class CloudCounterBinding(CloudSensorReadingBinding):
 
     value_response_source: (
         CloudResponseSource | dict[StoveGeneration, CloudResponseSource]
-    ) = CloudResponseSource.STATUS
+    ) = CloudResponseSource.COUNTERS
     value_sources: dict[str, int | dict[StoveGeneration, int]]

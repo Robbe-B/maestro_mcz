@@ -12,7 +12,7 @@
   "preview_features": {
     "bluetooth_pairing": {
       "name": "Bluetooth-Erkennung und Kopplung",
-      "description": "Experimentelles Bluetooth-Failover für M2, nur lesend: Über BLE sind nur Umgebungstemperatur, aktueller Modus, eingeschränkter aktueller Zustand und Alarm verfügbar. Andere Messwerte, alle Bedienelemente und der Fernzugriff der offiziellen App fallen bei aktivem BLE aus. Nur Cloud ist Standard; gespeicherte BLE-Auswahlen werden beim Einschalten aktiv. Kompatibilität und Wiederherstellung müssen am Ofen getestet werden. Ausschalten beendet BLE und Einrichtung, behält aber Daten: Modi mit Cloud kehren nach sicherer Trennung dorthin zurück; Nur BLE bleibt nicht verfügbar."
+      "description": "Experimentelles Bluetooth-Failover für M2, nur lesend: Über BLE sind nur Umgebungstemperatur, Abgastemperatur, Platinentemperatur, Förderschneckendrehzahl, Abgasventilatordrehzahl, aktueller Modus, eingeschränkter aktueller Zustand, Alarm, Anzahl der Zündungen, Gesamtbetriebszeit, Betriebszeit auf Leistungsstufe 1 bis 5, Nächste Wartung, Hauptplatinen-Firmware, Aktive Datenbank und Bedienfeld-Firmware verfügbar. Andere Messwerte, alle Bedienelemente und der Fernzugriff der offiziellen App fallen bei aktivem BLE aus. Nur Cloud ist Standard; gespeicherte BLE-Auswahlen werden beim Einschalten aktiv. Kompatibilität und Wiederherstellung müssen am Ofen getestet werden. Ausschalten beendet BLE und Einrichtung, behält aber Daten: Modi mit Cloud kehren nach sicherer Trennung dorthin zurück; Nur BLE bleibt nicht verfügbar."
     }
   },
   "config": {
@@ -23,12 +23,12 @@
     "step": {
       "bluetooth_existing_confirm": {
         "title": "Bluetooth einrichten",
-        "description": "Richte Bluetooth für **{name}** mit deinem gespeicherten Maestro-Konto **{account}** ein. Du musst dich nicht erneut anmelden.\n\nExperimentelles, nur lesendes Failover für M2. Bei aktivem BLE sind nur Umgebungstemperatur, aktueller Modus, eingeschränkter aktueller Zustand und Alarm verfügbar: keine Steuerung, anderen Messwerte oder App-Fernzugriffe. Kompatibilität und Cloud-Wiederherstellung müssen getestet werden. Nur Cloud ist Standard.",
+        "description": "Richte Bluetooth für **{name}** mit deinem gespeicherten Maestro-Konto **{account}** ein. Du musst dich nicht erneut anmelden.\n\nExperimentelles, nur lesendes Failover für M2. Bei aktivem BLE sind nur Umgebungstemperatur, Abgastemperatur, Platinentemperatur, Förderschneckendrehzahl, Abgasventilatordrehzahl, aktueller Modus, eingeschränkter aktueller Zustand, Alarm, Anzahl der Zündungen, Gesamtbetriebszeit, Betriebszeit auf Leistungsstufe 1 bis 5, Nächste Wartung, Hauptplatinen-Firmware, Aktive Datenbank und Bedienfeld-Firmware verfügbar: keine Steuerung, anderen Messwerte oder App-Fernzugriffe. Kompatibilität und Cloud-Wiederherstellung müssen getestet werden. Nur Cloud ist Standard.",
         "submit": "Weiter"
       },
       "bluetooth_confirm": {
         "title": "Bluetooth einrichten",
-        "description": "**{name}** wurde gefunden. Verwende als Nächstes das Maestro-Konto aus der MCZ-App.\n\nExperimentelles, nur lesendes Failover für M2. Bei aktivem BLE sind nur Umgebungstemperatur, aktueller Modus, eingeschränkter aktueller Zustand und Alarm verfügbar: keine Steuerung, anderen Messwerte oder App-Fernzugriffe. Kompatibilität und Cloud-Wiederherstellung müssen getestet werden. Nur Cloud ist Standard.",
+        "description": "**{name}** wurde gefunden. Verwende als Nächstes das Maestro-Konto aus der MCZ-App.\n\nExperimentelles, nur lesendes Failover für M2. Bei aktivem BLE sind nur Umgebungstemperatur, Abgastemperatur, Platinentemperatur, Förderschneckendrehzahl, Abgasventilatordrehzahl, aktueller Modus, eingeschränkter aktueller Zustand, Alarm, Anzahl der Zündungen, Gesamtbetriebszeit, Betriebszeit auf Leistungsstufe 1 bis 5, Nächste Wartung, Hauptplatinen-Firmware, Aktive Datenbank und Bedienfeld-Firmware verfügbar: keine Steuerung, anderen Messwerte oder App-Fernzugriffe. Kompatibilität und Cloud-Wiederherstellung müssen getestet werden. Nur Cloud ist Standard.",
         "submit": "Weiter"
       },
       "ble_account": {
@@ -80,7 +80,7 @@
       },
       "ble_connection_preference": {
         "title": "Verbindungspräferenz für {name}",
-        "description": "**Nur Cloud** behält das bisherige Verhalten. Andere Modi aktivieren experimentelles, nur lesendes Failover, solange Labs eingeschaltet ist; bisher gespeicherte BLE-Auswahlen werden ebenfalls aktiv.\n\nBei aktivem BLE sind nur Umgebungstemperatur, aktueller Modus, eingeschränkter aktueller Zustand und Alarm verfügbar. Andere Messwerte und alle Befehle sind nicht verfügbar und werden nicht heimlich über die Cloud geleitet. Cloud-Uploads des Ofens sowie Cloud-Abfragen, Verlauf und Statistiken dieses Ofens pausieren. Die offizielle MCZ-App bietet dann keinen aktuellen Status oder Fernzugriff.\n\nKompatibilität und Wiederherstellung müssen getestet werden. Labs ausschalten beendet BLE: Modi mit Cloud kehren nach sicherer Trennung dorthin zurück; Nur BLE bleibt ohne Cloud-Fallback nicht verfügbar.",
+        "description": "**Nur Cloud** behält das bisherige Verhalten. Andere Modi aktivieren experimentelles, nur lesendes Failover, solange Labs eingeschaltet ist; bisher gespeicherte BLE-Auswahlen werden ebenfalls aktiv.\n\nBei aktivem BLE sind nur Umgebungstemperatur, Abgastemperatur, Platinentemperatur, Förderschneckendrehzahl, Abgasventilatordrehzahl, aktueller Modus, eingeschränkter aktueller Zustand, Alarm, Anzahl der Zündungen, Gesamtbetriebszeit, Betriebszeit auf Leistungsstufe 1 bis 5, Nächste Wartung, Hauptplatinen-Firmware, Aktive Datenbank und Bedienfeld-Firmware verfügbar. Andere Messwerte und alle Befehle sind nicht verfügbar und werden nicht heimlich über die Cloud geleitet. Cloud-Uploads des Ofens sowie Cloud-Abfragen, Verlauf und Statistiken dieses Ofens pausieren. Die offizielle MCZ-App bietet dann keinen aktuellen Status oder Fernzugriff.\n\nKompatibilität und Wiederherstellung müssen getestet werden. Labs ausschalten beendet BLE: Modi mit Cloud kehren nach sicherer Trennung dorthin zurück; Nur BLE bleibt ohne Cloud-Fallback nicht verfügbar.",
         "data": {
           "connection_preference": "Verbindungspräferenz"
         },
@@ -91,7 +91,7 @@
       },
       "ble_review": {
         "title": "Bluetooth-Daten speichern?",
-        "description": "Die Prüfungen für **{name}** in **{account}** waren erfolgreich.\n\nBluetooth-Adresse: **{address}**. Die Identitätsprüfung ist abgeschlossen und die Verbindung getrennt.\n\n**Speichern** übernimmt die Daten und aktiviert den gewählten Modus. Schließen lässt alles unverändert. Nur Cloud behält das bisherige Verhalten; BLE-Modi werden mit eingeschaltetem Labs aktiv.\n\nBLE ist experimentell und nur lesend: Nur Umgebungstemperatur, aktueller Modus, eingeschränkter aktueller Zustand und Alarm funktionieren. Andere Messwerte und alle Befehle sind bei aktivem BLE nicht verfügbar. Cloud-Updates, Verlauf, Statistiken und App-Fernzugriff pausieren. Kompatibilität und Cloud-Wiederherstellung müssen getestet werden.",
+        "description": "Die Prüfungen für **{name}** in **{account}** waren erfolgreich.\n\nBluetooth-Adresse: **{address}**. Die Identitätsprüfung ist abgeschlossen und die Verbindung getrennt.\n\n**Speichern** übernimmt die Daten und aktiviert den gewählten Modus. Schließen lässt alles unverändert. Nur Cloud behält das bisherige Verhalten; BLE-Modi werden mit eingeschaltetem Labs aktiv.\n\nBLE ist experimentell und nur lesend: Nur Umgebungstemperatur, Abgastemperatur, Platinentemperatur, Förderschneckendrehzahl, Abgasventilatordrehzahl, aktueller Modus, eingeschränkter aktueller Zustand, Alarm, Anzahl der Zündungen, Gesamtbetriebszeit, Betriebszeit auf Leistungsstufe 1 bis 5, Nächste Wartung, Hauptplatinen-Firmware, Aktive Datenbank und Bedienfeld-Firmware funktionieren. Andere Messwerte und alle Befehle sind bei aktivem BLE nicht verfügbar. Cloud-Updates, Verlauf, Statistiken und App-Fernzugriff pausieren. Kompatibilität und Cloud-Wiederherstellung müssen getestet werden.",
         "submit": "Speichern"
       },
       "user": {
@@ -132,7 +132,7 @@
       "ble_cannot_connect": "Maestro ist nicht erreichbar. Prüfe deine Internetverbindung und versuche es erneut. Wenn auch die MCZ-App nicht funktioniert, warte, bis der Dienst wieder verfügbar ist."
     },
     "create_entry": {
-      "ble_associated": "Bluetooth-Daten und Modus für {name} in {account} ({address}) gespeichert. Nur Cloud behält das bisherige Verhalten; BLE-Modi werden mit Labs aktiv. Experimentelles BLE liefert nur Umgebungstemperatur, aktuellen Modus, eingeschränkten aktuellen Zustand und Alarm. Andere Messwerte, alle Befehle und App-Fernzugriff sind bei aktivem BLE nicht verfügbar. Kompatibilität und Wiederherstellung müssen getestet werden."
+      "ble_associated": "Bluetooth-Daten und Modus für {name} in {account} ({address}) gespeichert. Nur Cloud behält das bisherige Verhalten; BLE-Modi werden mit Labs aktiv. Experimentelles BLE liefert nur Umgebungstemperatur, Abgastemperatur, Platinentemperatur, Förderschneckendrehzahl, Abgasventilatordrehzahl, aktuellen Modus, eingeschränkten aktuellen Zustand, Alarm, Anzahl der Zündungen, Gesamtbetriebszeit, Betriebszeit auf Leistungsstufe 1 bis 5, Nächste Wartung, Hauptplatinen-Firmware, Aktive Datenbank und Bedienfeld-Firmware. Andere Messwerte, alle Befehle und App-Fernzugriff sind bei aktivem BLE nicht verfügbar. Kompatibilität und Wiederherstellung müssen getestet werden."
     },
     "abort": {
       "ble_match_changed": "Die Ofen- oder Kontodaten haben sich geändert. Starte die Bluetooth-Einrichtung neu. Es wurde nichts gespeichert.",
@@ -141,7 +141,7 @@
       "ble_not_connectable": "Home Assistant kann keine Verbindung zu diesem Bluetooth-Gerät herstellen. Prüfe deinen Adapter oder Proxy und starte die Erkennung erneut.",
       "ble_already_associated": "Die Bluetooth-Daten für diesen Ofen sind bereits gespeichert. Es ist keine weitere Einrichtung nötig.",
       "ble_account_changed": "Das Konto wurde geändert oder entfernt. Starte die Bluetooth-Einrichtung neu. Es wurde nichts gespeichert.",
-      "ble_associated": "Bluetooth-Daten und Modus für {name} in {account} ({address}) gespeichert. Nur Cloud behält das bisherige Verhalten; BLE-Modi werden mit Labs aktiv. Experimentelles BLE liefert nur Umgebungstemperatur, aktuellen Modus, eingeschränkten aktuellen Zustand und Alarm. Andere Messwerte, alle Befehle und App-Fernzugriff sind bei aktivem BLE nicht verfügbar. Kompatibilität und Wiederherstellung müssen getestet werden.",
+      "ble_associated": "Bluetooth-Daten und Modus für {name} in {account} ({address}) gespeichert. Nur Cloud behält das bisherige Verhalten; BLE-Modi werden mit Labs aktiv. Experimentelles BLE liefert nur Umgebungstemperatur, Abgastemperatur, Platinentemperatur, Förderschneckendrehzahl, Abgasventilatordrehzahl, aktuellen Modus, eingeschränkten aktuellen Zustand, Alarm, Anzahl der Zündungen, Gesamtbetriebszeit, Betriebszeit auf Leistungsstufe 1 bis 5, Nächste Wartung, Hauptplatinen-Firmware, Aktive Datenbank und Bedienfeld-Firmware. Andere Messwerte, alle Befehle und App-Fernzugriff sind bei aktivem BLE nicht verfügbar. Kompatibilität und Wiederherstellung müssen getestet werden.",
       "already_configured": "Das Konto ist bereits konfiguriert",
       "reauth_successful": "Erneute Authentifizierung erfolgreich",
       "unique_id_mismatch": "Melde dich mit dem Maestro-Konto an, das bereits für diesen Eintrag konfiguriert ist.",
@@ -158,7 +158,7 @@
       },
       "connection_preference": {
         "title": "Verbindungsmodus",
-        "description": "Nur Cloud ist Standard und behält das bisherige Verhalten. Andere Modi aktivieren experimentelles, nur lesendes Failover mit eingeschaltetem Labs, auch bisher gespeicherte BLE-Auswahlen.\n\nBei aktivem BLE funktionieren nur Umgebungstemperatur, aktueller Modus, eingeschränkter aktueller Zustand und Alarm. Andere Messwerte und alle Befehle sind nicht verfügbar; Cloud-Updates, Verlauf, Statistiken und App-Fernzugriff pausieren. Kompatibilität und Cloud-Wiederherstellung müssen getestet werden.\n\nLabs ausschalten beendet BLE. Modi mit Cloud kehren nach sicherer Trennung dorthin zurück. Nur BLE bleibt ohne Cloud-Fallback nicht verfügbar. Speichern ändert nur diesen Ofen.",
+        "description": "Nur Cloud ist Standard und behält das bisherige Verhalten. Andere Modi aktivieren experimentelles, nur lesendes Failover mit eingeschaltetem Labs, auch bisher gespeicherte BLE-Auswahlen.\n\nBei aktivem BLE funktionieren nur Umgebungstemperatur, Abgastemperatur, Platinentemperatur, Förderschneckendrehzahl, Abgasventilatordrehzahl, aktueller Modus, eingeschränkter aktueller Zustand, Alarm, Anzahl der Zündungen, Gesamtbetriebszeit, Betriebszeit auf Leistungsstufe 1 bis 5, Nächste Wartung, Hauptplatinen-Firmware, Aktive Datenbank und Bedienfeld-Firmware. Andere Messwerte und alle Befehle sind nicht verfügbar; Cloud-Updates, Verlauf, Statistiken und App-Fernzugriff pausieren. Kompatibilität und Cloud-Wiederherstellung müssen getestet werden.\n\nLabs ausschalten beendet BLE. Modi mit Cloud kehren nach sicherer Trennung dorthin zurück. Nur BLE bleibt ohne Cloud-Fallback nicht verfügbar. Speichern ändert nur diesen Ofen.",
         "data": {"connection_preference": "Verbindungsmodus"},
         "submit": "Speichern"
       }

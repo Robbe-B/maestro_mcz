@@ -1,15 +1,8 @@
 """Supported Cloud fields and commands, in model-matching priority order."""
 
-from ..feature_mappings import (
-    ALARM_CLOUD,
-    CURRENT_MODE_CLOUD,
-    CURRENT_STATE_CLOUD,
-    ROOM_TEMPERATURE_CLOUD,
-)
 from ..features.definitions import FEATURES
 from ..features.installation import InstallationSupport
 from .binding_types import (
-    CURRENT_STATE_ALIASES,
     CloudActionBinding,
     CloudBinaryReadingBinding,
     CloudBooleanSettingBinding,
@@ -28,6 +21,88 @@ from .binding_types import (
     CloudSensorReadingBinding,
     CloudWaterHeaterBinding,
     StoveGeneration,
+)
+
+CURRENT_STATE_ALIASES = {
+    "attesa allarme sicurezze": "safety-alarm-wait",
+    "clean a caldo": "cleaning-hot",
+    "clean a freddo": "cleaning-cold",
+    "load a caldo": "loading-hot",
+    "load a freddo": "loading-cold",
+    "potenza 1": "power-1",
+    "potenza 2": "power-2",
+    "potenza 3": "power-3",
+    "potenza 4": "power-4",
+    "potenza 5": "power-5",
+    "pulizia high": "cleaning-high",
+    "raffreddamento": "cooling-down",
+    "spegnimento": "turning-off",
+    "stabilizzazione": "stabilization",
+    "standby": "standby",
+    "start 1 a caldo": "start-1-hot",
+    "start 1 a freddo": "start-1-cold",
+    "start 2 a freddo": "start-2-cold",
+    "stufa spenta": "off",
+}
+
+# Docs: docs/entities/ambient-temperature/README.md
+ROOM_TEMPERATURE = CloudSensorReadingBinding(
+    feature=FEATURES["room_temperature"],
+    binding_id="room_temperature",
+    sensor_get_name="temp_amb_install",
+    value_response_source={
+        StoveGeneration.M1: CloudResponseSource.STATUS,
+        StoveGeneration.M2_PLUS: CloudResponseSource.STATE,
+    },
+)
+# Docs: docs/entities/current-mode/README.md
+CURRENT_MODE = CloudSensorReadingBinding(
+    feature=FEATURES["current_mode"],
+    binding_id="current_mode",
+    sensor_get_name="mode",
+    api_value_renames={"dynamic": "auto", "power": "turbo"},
+)
+# Docs: docs/entities/alarm/README.md
+ALARM = CloudBinaryReadingBinding(
+    sensor_get_name="is_in_error", feature=FEATURES["alarm"], binding_id="alarm"
+)
+# Docs: docs/entities/current-state/README.md
+CURRENT_STATE = CloudSensorReadingBinding(
+    sensor_get_name="state",
+    api_value_renames=CURRENT_STATE_ALIASES,
+    feature=FEATURES["current_state"],
+    binding_id="current_state",
+)
+# Docs: docs/entities/exhaust-temperature/README.md
+EXHAUST_TEMPERATURE = CloudSensorReadingBinding(
+    sensor_get_name="temp_fumi",
+    feature=FEATURES["exhaust_temperature"],
+    binding_id="exhaust_temperature",
+)
+# Docs: docs/entities/board-temperature/README.md
+BOARD_TEMPERATURE = CloudSensorReadingBinding(
+    sensor_get_name="temp_scheda",
+    feature=FEATURES["board_temperature"],
+    binding_id="board_temperature",
+)
+# Docs: docs/entities/exhaust-fan-speed/README.md
+EXHAUST_FAN_SPEED = CloudSensorReadingBinding(
+    sensor_get_name="vel_real_ventola_fumi",
+    feature=FEATURES["exhaust_fan_speed"],
+    binding_id="exhaust_fan_speed",
+)
+# Docs: docs/entities/auger-screw-speed/README.md
+TRANSPORT_SCREW_SPEED = CloudSensorReadingBinding(
+    sensor_get_name="vel_real_coclea",
+    feature=FEATURES["transport_screw_speed"],
+    binding_id="transport_screw_speed",
+)
+# Docs: docs/entities/next-maintenance/README.md
+NEXT_MAINTENANCE = CloudSensorReadingBinding(
+    sensor_get_name="ore_prox_manut",
+    value_response_source=CloudResponseSource.STATUS,
+    feature=FEATURES["next_maintenance"],
+    binding_id="next_maintenance",
 )
 
 SUPPORTED_ALARM_CODES = frozenset(
@@ -83,8 +158,6 @@ SUPPORTED_CURRENT_STATES = (
     | frozenset(CURRENT_STATE_ALIASES.values())
     | frozenset(f"alarm-{code.lower()}" for code in SUPPORTED_ALARM_CODES)
 )
-# Docs: docs/entities/current-state/README.md
-CURRENT_STATE_SENSOR = CURRENT_STATE_CLOUD
 supported_power_settings = [
     # Docs: docs/entities/climate/README.md
     CloudPowerBinding(
@@ -748,7 +821,7 @@ supported_clock_sync = [
         binding_id="clock_sync:alternative-2",
     ),
 ]
-supported_binary_readings = [
+BINARY_READINGS = [
     # Docs: docs/entities/pump-running/README.md
     CloudBinaryReadingBinding(
         sensor_get_name="pompa",
@@ -765,7 +838,7 @@ supported_binary_readings = [
         binding_id="pump_running",
     ),
     # Docs: docs/entities/alarm/README.md
-    ALARM_CLOUD,
+    ALARM,
     # Docs: docs/entities/pellet-level-low/README.md
     CloudBinaryReadingBinding(
         sensor_get_name="sens_liv_pel",
@@ -802,7 +875,7 @@ supported_device_info_readings = [
         binding_id="panel_firmware",
     ),
 ]
-supported_sensor_readings = [
+SENSOR_READINGS: list[CloudSensorReadingBinding] = [
     # Docs: docs/entities/last-alarm-code/README.md
     CloudSensorReadingBinding(
         sensor_get_name="last_alarm",
@@ -810,9 +883,9 @@ supported_sensor_readings = [
         feature=FEATURES["last_alarm"],
         binding_id="last_alarm",
     ),
-    CURRENT_STATE_SENSOR,
+    CURRENT_STATE,
     # Docs: docs/entities/ambient-temperature/README.md
-    ROOM_TEMPERATURE_CLOUD,
+    ROOM_TEMPERATURE,
     # Docs: docs/entities/heating-water-temperature/README.md
     CloudSensorReadingBinding(
         sensor_get_name="temp_caldaia",
@@ -851,40 +924,17 @@ supported_sensor_readings = [
         binding_id="wifi_probe_temperature",
     ),
     # Docs: docs/entities/current-mode/README.md
-    CURRENT_MODE_CLOUD,
+    CURRENT_MODE,
     # Docs: docs/entities/exhaust-temperature/README.md
-    CloudSensorReadingBinding(
-        sensor_get_name="temp_fumi",
-        feature=FEATURES["exhaust_temperature"],
-        binding_id="exhaust_temperature",
-    ),
+    EXHAUST_TEMPERATURE,
     # Docs: docs/entities/board-temperature/README.md
-    CloudSensorReadingBinding(
-        sensor_get_name="temp_scheda",
-        feature=FEATURES["board_temperature"],
-        binding_id="board_temperature",
-    ),
+    BOARD_TEMPERATURE,
     # Docs: docs/entities/exhaust-fan-speed/README.md
-    CloudSensorReadingBinding(
-        sensor_get_name="vel_real_ventola_fumi",
-        feature=FEATURES["exhaust_fan_speed"],
-        binding_id="exhaust_fan_speed",
-    ),
+    EXHAUST_FAN_SPEED,
     # Docs: docs/entities/auger-screw-speed/README.md
-    CloudSensorReadingBinding(
-        sensor_get_name="vel_real_coclea",
-        feature=FEATURES["transport_screw_speed"],
-        binding_id="transport_screw_speed",
-    ),
+    TRANSPORT_SCREW_SPEED,
     # Docs: docs/entities/next-maintenance/README.md
-    CloudSensorReadingBinding(
-        sensor_get_name="ore_prox_manut",
-        value_response_source=CloudResponseSource.STATUS,
-        feature=FEATURES["next_maintenance"],
-        binding_id="next_maintenance",
-    ),
-]
-supported_counters = [
+    NEXT_MAINTENANCE,
     # Docs: docs/entities/ignition-count/README.md
     CloudCounterBinding(
         sensor_get_name="num_acc",

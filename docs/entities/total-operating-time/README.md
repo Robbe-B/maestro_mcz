@@ -18,13 +18,18 @@ displays whole hours while preserving finer detail when supplied.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ Experimental, after verified pairing |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. M1 remains Cloud-only.
 
-Appears once the cloud supplies this total, including zero; it can appear on a later
+With Cloud, it appears once this total is supplied, including zero, even on a later
 update. Refreshes at startup and hourly. Saved totals can remain visible with the stove
 offline, but not during a cloud or statistics-request failure.
 [More about statistics](../../troubleshooting.md#statistics-and-saved-readings).
+
+With the [M2 BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs),
+the same sensor reports whole hours, including zero, from Bluetooth updates.
+It becomes unavailable when its reading is stale or disconnected.
+Hardware compatibility remains experimental.
 
 This is not a live session timer and cannot be reset from this sensor.

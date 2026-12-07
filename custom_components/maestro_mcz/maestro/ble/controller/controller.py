@@ -10,7 +10,7 @@ from bleak.exc import BleakError
 
 from ...features.identity import StoveIdentity
 from ..ble_client import MczBleClient, MczBleConnectionError, MczBleProtocolError
-from ..data import SERIAL_REGISTER, SERIAL_WORD_COUNT, BleData
+from ..data import INFORMATION_BLOCKS, SERIAL_REGISTER, SERIAL_WORD_COUNT, BleData
 from .controller_interface import BleRegisterValues, MaestroBleControllerInterface
 
 _LOGGER = logging.getLogger(__name__)
@@ -60,6 +60,7 @@ class MaestroBleController(MaestroBleControllerInterface):
         self._identified = False
         self.address: str | None = None
         self.data = BleData()
+        self.information = BleData()
 
     @property
     def identity(self) -> StoveIdentity:
@@ -106,12 +107,38 @@ class MaestroBleController(MaestroBleControllerInterface):
         await self._client.disconnect()
 
     async def read_registers(self, address: int, count: int) -> BleRegisterValues:
+        registers = await self._read_register_values(address, count)
+        self.data = BleData(
+            tuple(
+                block
+                for block in self.data.registers
+                if block.address + len(block.values) <= address
+                or address + count <= block.address
+            )
+            + (registers,)
+        )
+        return registers
+
+    async def _read_register_values(
+        self, address: int, count: int
+    ) -> BleRegisterValues:
         if not self.is_connected:
             raise MczBleConnectionError("BLE identity has not been verified")
         words = await self._client.read_registers(address, count)
-        registers = BleRegisterValues(address, tuple(words), datetime.now(UTC), "live")
-        self.data = BleData((registers,))
-        return registers
+        if len(words) != count:
+            raise MczBleProtocolError("Invalid BLE register reply length")
+        return BleRegisterValues(address, tuple(words), datetime.now(UTC), "live")
+
+    async def async_refresh_information(self) -> None:
+        """Capture both whole information blocks without replacing the live measurement cache."""
+        blocks = {block.address: block for block in self.information.registers}
+        for definition in INFORMATION_BLOCKS:
+            registers = await self._read_register_values(
+                definition.address, definition.word_count
+            )
+            blocks[registers.address] = registers
+            # Retain successful captures for diagnostics even if the following exchange fails.
+            self.information = BleData(tuple(blocks.values()))
 
     async def write_register(self, address: int, value: int) -> None:
         raise NotImplementedError(

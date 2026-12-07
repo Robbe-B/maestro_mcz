@@ -48,7 +48,11 @@ presets may not work; use Manual or Auto if that happens.
 
 While the [read-only BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
 is active, this climate entity is unavailable. The standalone
-[Ambient temperature](../ambient-temperature/README.md) and
+[Ambient temperature](../ambient-temperature/README.md),
+[Exhaust temperature](../exhaust-temperature/README.md),
+[Board temperature](../board-temperature/README.md),
+[Auger screw speed](../auger-screw-speed/README.md),
+[Exhaust fan speed](../exhaust-fan-speed/README.md) and
 [Current mode](../current-mode/README.md) sensors, limited [Current state](../current-state/README.md)
 and the [Alarm](../alarm/README.md)
 warning are read-only BLE observations.

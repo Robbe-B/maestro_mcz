@@ -13,12 +13,87 @@ SERIAL_WORD_COUNT = 8
 
 
 @dataclass(frozen=True)
-class BleData:
-    """The latest successful measurement batch, not a claim of live availability.
+class MeasurementBlock:
+    """A named protocol acquisition block, independent of feature decoding."""
 
-    Each update captures status words 800 through 866 in one read. Bindings
+    name: str
+    address: int
+    word_count: int
+
+
+# State registers, not the Cloud Status response. Raw labels below do not
+# establish feature support, units or scaling; binding decoders are authoritative.
+# 800: low byte phase, high byte subphase.
+# 801: low byte sub-subphase, high byte IM07 limit index.
+# 802: low byte stove category, high byte secondary state (interpretation unconfirmed).
+#      Categories 0..6: power-on, off, standby, working, alarm, cold test, screw loading.
+# 803: low byte alarm number, high byte actual power (not requested power).
+# 804..805: low/high byte speed indices for fans 1/2 and 3/4.
+# 806: installation ambient temperature; 807..809: ducted ambient probes 1..3.
+# 810: pellet autonomy; 811: boiler temperature setting; 812: pump-stop temperature.
+# 813: low byte maximum power, high byte brushless gearmotor unlock phase.
+# 814: current mode (0 manual, 1 auto, 2 overnight, 3 comfort, 4 turbo).
+# 815..817: power time, cycle time, data-bank count (time units unconfirmed).
+# 818..819: 32-bit flags, low word first. Word 819 bits 5/8/10 label hot startup,
+#           air cleaning in progress/cleaning in progress; other bits unconfirmed here.
+# 820..821: lifetime ignition count; 822..831: lifetime work times 1..5,
+#           consecutive two-word minute counters, low word first;
+#           832..833: independent total work minutes. Bindings report whole hours.
+# 834..843: service work times 1..5, same packing; 844..845: service total work time.
+# 846..847: signed remaining service minutes, low word first; whole hours truncate
+#           toward zero, preserving negative overdue hours; 848: device-presence flags.
+# 849..851: reset cause, component-info CRC16, nonvolatile-memory CRC16.
+# 852..854: cleaning duration, limitation duration, cleaning interval.
+# 855: low byte CORE phase, high byte torque-reduction count.
+# 856..860: active power-setting values 1..5.
+# 861: low/high byte reduced-load counts for shutdown/active operation.
+# 862: low byte display test-key flags, high byte pump-feedback frequency.
+# 863: additional state flags; bit 3 labels over-firing shutdown.
+# 864..866: pump feedback, standby-entry time, over-firing time.
+# Unlisted flag bits and timing/scaling semantics remain unconfirmed. Only the
+# ambient, mode, current-state, alarm, lifetime-counter and maintenance bindings
+# decode features from this block.
+STATUS_BLOCK = MeasurementBlock("Status", STATUS_REGISTER, STATUS_WORD_COUNT)
+
+# Live values mixes measurements, settings and equipment signals:
+# 700..702: NTC temperature probes 1..3; 703: boiler/water; 704: buffer;
+# 705: circuit board; 706: domestic hot-water tank; 707: external probe;
+# 708: lower storage-tank probe; 709: exhaust thermocouple; 710: thermocouple
+# temperature setting; 711: panel temperature.
+# 712..714: air pressure (Pascal reading, pressure reading, setting);
+# 715: water pressure; 716: water flow; 717: digital input flags.
+# 718..720: auger requested speed, actual speed, output.
+# 721..723: exhaust-fan requested speed, actual speed, output.
+# 724..727: heat-exchanger fan values 1..4; 728: pump value; 729: digital output flags.
+# Feature bindings currently decode 705/709 temperatures and 719/722 actual speeds.
+# Other labels do not establish units,
+# scaling, supported controls or equivalence to Cloud fields.
+LIVE_VALUES_BLOCK = MeasurementBlock("Live values", 700, 30)
+MEASUREMENT_BLOCKS = (STATUS_BLOCK, LIVE_VALUES_BLOCK)
+
+# Component information, acquired on verified connection and hourly while BLE is active:
+# 108..115: motherboard name; 116..123: bootloader name; 124..131: bootloader version.
+# 132..139: application name; 140..147: application version.
+# 148: motherboard compatibility number; 149: reserved, no interpreted value.
+# 150..157: connection-module serial (private; redact from diagnostic exports).
+# 158..165: connection-module board name; 166..173: bootloader name;
+# 174..181: bootloader version; 182..189: application name; 190..197: version.
+# 198: connection-module compatibility number; 199: reserved, no interpreted value.
+# Text spans contain low-byte-first character pairs, terminated by the first NUL.
+# Motherboard serial 100..107 and panel firmware are outside this block.
+COMPONENT_INFORMATION_BLOCK = MeasurementBlock("Component information", 108, 92)
+# 1991..1998: active data-bank name, using the same text encoding.
+DATABASE_INFORMATION_BLOCK = MeasurementBlock("Database information", 1991, 8)
+INFORMATION_BLOCKS = (COMPONENT_INFORMATION_BLOCK, DATABASE_INFORMATION_BLOCK)
+
+
+@dataclass(frozen=True)
+class BleData:
+    """Retained measurement blocks, not a claim of live availability.
+
+    Updates retain the Status and Live values protocol blocks. Bindings
     decode only declared values; other words remain uninterpreted evidence.
-    Keep the actual block and local capture time. Identity exchanges are separate.
+    Each block keeps its own capture time. Identity exchanges are separate.
     """
 
     registers: tuple[BleRegisterValues, ...] = ()
