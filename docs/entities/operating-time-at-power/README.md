@@ -21,12 +21,17 @@ Power 1 is the representative example; the other levels use the same presentatio
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ Experimental, after verified pairing |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. M1 remains Cloud-only.
 
-Each sensor appears individually when the cloud supplies its total; not all five must
+With Cloud, each sensor appears individually once supplied; not all five must
 appear together. Whole hours are displayed, with finer detail retained when supplied.
 Refreshes at startup and hourly. Saved totals can remain visible with the stove offline,
 but not during a cloud or statistics-request failure.
 [More about statistics](../../troubleshooting.md#statistics-and-saved-readings).
+
+With the [M2 BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs),
+these same five sensors report whole hours, including zero, from Bluetooth updates.
+Stale or disconnected readings become unavailable; hardware compatibility remains
+experimental. These are lifetime totals, not resettable service or session timers.

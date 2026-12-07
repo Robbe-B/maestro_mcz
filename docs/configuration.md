@@ -45,7 +45,8 @@ asks you to choose a connection preference:
 | **BLE only** | Use BLE without Cloud fallback. Initial account and identity setup still require Cloud. |
 
 > [!WARNING]
-> While BLE is active, **only Ambient temperature, Current mode, limited Current state and Alarm work**.
+> While BLE is active, only the [supported BLE readings and lifetime totals](entities.md#reading-the-support-tables)
+> work, including **Next maintenance**, **Motherboard firmware**, **Active database** and **Panel firmware**.
 > Current state includes Standby, startup phases, shutdown, cooling and known alarms, but not Cloud's hot/cold variants, power levels or special cleaning/shutdown labels; see its [limits](entities/current-state/README.md).
 > Current mode is a read-only observation, not support for changing presets.
 > All other stove readings and commands are unavailable, rather than displaying
@@ -117,12 +118,17 @@ The [lifetime statistics](entities.md#lifetime-statistics) and
 on separate schedules. Consumption history also refreshes at 00:05 in the
 stove's timezone.
 
-For a different schedule, follow Home Assistant's [custom polling instructions](https://www.home-assistant.io/common-tasks/general/#defining-a-custom-polling-interval). Turning off **Enable polling for changes** in the account's **System options** also stops automatic statistics and consumption requests; include those sensors in your automation if you still want them to refresh.
+For a different live schedule, follow Home Assistant's [custom polling instructions](https://www.home-assistant.io/common-tasks/general/#defining-a-custom-polling-interval). Turning off **Enable polling for changes** in the account's **System options** stops automatic live updates and consumption requests. Cloud lifetime totals continue refreshing hourly. Include consumption in your automation if you still want it to refresh.
 
 ## Updates and response time
 
 Normal readings and all commands use the cloud. The optional BLE pilot only reads
-Ambient temperature, Current mode, limited Current state and Alarm directly from the stove.
+Ambient temperature, Exhaust temperature, Board temperature, Auger screw speed, Exhaust fan speed, Current mode, limited Current state and Alarm directly from the stove.
+It also reads the existing lifetime ignition and operating-time totals and the
+maintenance countdown. These are readings, not local controls.
+
+Motherboard firmware, Active database and Panel firmware refresh when BLE connects
+and hourly while connected, independently of automatic live polling.
 
 After changing a setting, allow several seconds for the displayed value to update. Slow internet or cloud responses can add to the delay. More frequent updates do not guarantee a faster response to commands.
 

@@ -30,12 +30,23 @@ for Cloud, that generation is excluded; for BLE, support is **not implemented**,
 not a statement about the stove's Bluetooth hardware.
 All commands and almost all readings need the Maestro cloud. The opt-in
 [read-only M2 BLE pilot](configuration.md#bluetooth-discovery-and-pairing-labs)
-only supports the standalone [Ambient temperature](entities/ambient-temperature/README.md)
-and [Current mode](entities/current-mode/README.md) sensors, a limited
+only supports the standalone [Ambient temperature](entities/ambient-temperature/README.md),
+[Exhaust temperature](entities/exhaust-temperature/README.md) and
+[Current mode](entities/current-mode/README.md) sensors, plus diagnostic
+[Board temperature](entities/board-temperature/README.md),
+[Auger screw speed](entities/auger-screw-speed/README.md) and
+[Exhaust fan speed](entities/exhaust-fan-speed/README.md).
+It also supports a limited
 [Current state](entities/current-state/README.md) reading, plus the
 [Alarm](entities/alarm/README.md) warning. Current state includes Standby and startup phases,
 but not Cloud's hot/cold variants or power levels. Current mode is an
-observation, not preset support. Other stove readings, controls, history and statistics are unavailable
+observation, not preset support. The same pilot also reads the
+[lifetime totals](#lifetime-statistics) and
+[Next maintenance](entities/next-maintenance/README.md) countdown.
+It reads [Motherboard firmware](entities/motherboard-firmware/README.md) and
+[Active database](entities/active-database/README.md), plus
+[Panel firmware](entities/panel-firmware/README.md), when connecting and hourly.
+Other stove readings, controls and consumption history are unavailable
 while BLE is active; Cloud requests for that stove pause.
 
 Model-specific choices, limits and required equipment are explained on each
@@ -137,17 +148,21 @@ is a different feature: a temperature threshold, not an on/off switch.
 [Panel firmware](entities/panel-firmware/README.md) are diagnostic sensors, not
 update or configuration controls.
 
+The experimental M2 BLE pilot refreshes all three when connecting and hourly while connected.
+
 ### Lifetime statistics
 
 [Ignition count](entities/ignition-count/README.md),
 [Total operating time](entities/total-operating-time/README.md) and
 [Operating time at power 1 through 5](entities/operating-time-at-power/README.md)
-are lifetime totals. These are separate from live readings and refresh hourly.
+are lifetime totals, not session timers. Cloud refreshes them hourly.
+The experimental M2 BLE pilot reads these same totals during Bluetooth updates.
 
 #### Statistics refresh behavior
 
-Saved totals can remain visible with the stove offline, but need a usable
-cloud update. See [statistics and saved readings](troubleshooting.md#statistics-and-saved-readings)
+Cloud totals can remain visible with the stove offline, but need a usable
+cloud update. Bluetooth totals require a fresh direct reading.
+See [statistics and saved readings](troubleshooting.md#statistics-and-saved-readings)
 for refresh timing, missing values and recovery.
 
 ### Consumption history

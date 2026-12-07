@@ -245,8 +245,8 @@ async def stove(controller, hass, entry):
 
 
 @pytest.fixture
-def coordinator(hass, entry, stove, controller):
-    """Connect the stove to HA's refresh manager without waiting after commands."""
+async def coordinator(hass, entry, stove, controller):
+    """Provide normal refresh ownership and clean up native timers after standalone scenarios."""
     account = MaestroAccount(controller, [stove])
     account_coordinator = MczAccountCoordinator(hass, entry, "test-account", account)
     account_coordinator.last_update_success = True
@@ -254,7 +254,8 @@ def coordinator(hass, entry, stove, controller):
     entry.runtime_data = MczRuntimeData(
         account=account, coordinator=account_coordinator
     )
-    return account_coordinator
+    yield account_coordinator
+    await account_coordinator.async_shutdown()
 
 
 @pytest.fixture

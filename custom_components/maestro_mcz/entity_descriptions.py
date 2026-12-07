@@ -606,6 +606,7 @@ ENTITY_DESCRIPTIONS = {
     ),
     "ignition_count": StoveEntityDescription(
         identity_suffix="num_acc",
+        requires_coordinator_success=False,
         name="Ignition count",
         translation_key="ignition_count",
         display_precision=0,
@@ -614,6 +615,7 @@ ENTITY_DESCRIPTIONS = {
     ),
     "total_operating_time": StoveEntityDescription(
         identity_suffix="total_operating_hours",
+        requires_coordinator_success=False,
         name="Total operating time",
         translation_key="total_operating_time",
         unit=UnitOfTime.HOURS,
@@ -625,6 +627,7 @@ ENTITY_DESCRIPTIONS = {
     **{
         f"operating_time_power_{power}": StoveEntityDescription(
             identity_suffix=f"cont_tot_t_lav{power}",
+            requires_coordinator_success=False,
             name=f"Operating time at power {power}",
             translation_key=f"operating_time_power_{power}",
             unit=UnitOfTime.HOURS,

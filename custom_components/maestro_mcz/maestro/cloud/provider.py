@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Callable
+from datetime import datetime
 
 from ..features.errors import FeatureUnavailable
 from .controller.controller import (
@@ -11,6 +12,7 @@ from .controller.controller import (
 )
 from .controller.controller_interface import MaestroControllerInterface
 from .requests.activate_program import ProgramCommand
+from .responses.counters import Counters
 from .responses.model import SensorConfiguration
 from .responses.state import State
 from .responses.status import Status
@@ -54,6 +56,32 @@ class CloudStoveProvider:
         self._is_stove_connected = False
         self.enabled = True
         self.live_enabled = True
+        self.counters: Counters | None = None
+        self.counters_updated_at: datetime | None = None
+        self.counters_update_success = False
+
+    async def async_refresh_counters(self, now: Callable[[], datetime]) -> None:
+        """Fetch the independent endpoint without occupying the live command lock.
+
+        The main coordinator owns timing and cancels this read before BLE takeover.
+        Retain original values and their successful capture time after a failure.
+        """
+        completed = False
+        try:
+            if not self.live_enabled:
+                raise FeatureUnavailable("Cloud statistics are inactive for this stove")
+            values = await self._controller.get_counters_for_stove(
+                self._device_id, self._name
+            )
+            if not self.live_enabled:
+                raise FeatureUnavailable("Cloud statistics are inactive for this stove")
+            self.counters = values
+            self.counters_updated_at = now()
+            self.counters_update_success = True
+            completed = True
+        finally:
+            if not completed:
+                self.counters_update_success = False
 
     def set_enabled(self, enabled: bool, *, observations_only: bool = False) -> None:
         """Gate this stove only; a resumed path must obtain a new successful reply."""

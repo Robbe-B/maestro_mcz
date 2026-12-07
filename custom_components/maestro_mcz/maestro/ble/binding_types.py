@@ -9,19 +9,26 @@ from ..features.types import FeatureDefinition
 _LOGGER = logging.getLogger(__name__)
 _WARNED_MODE_CODES: set[int] = set()
 _WARNED_STATE_CODES: set[tuple[int, int, int]] = set()
+_WARNED_INFORMATION: set[str] = set()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class BleReadingBinding[T]:
-    """Map a semantic feature to an exact word span and decoder, without polling."""
+    """Map a semantic feature to an exact word span and decoder, without polling.
 
-    definition: FeatureDefinition
+    Keyword-only arguments keep feature, address and count explicit, avoiding
+    positional mix-ups. One typed decoder binding serves numeric, text and boolean
+    readings because each decoder owns the complete register interpretation.
+    ``feature`` is the shared meaning; ``presentation_key`` selects consumer metadata
+    and ``identity_suffix`` preserves instance identity, not register selection.
+    """
+
+    feature: FeatureDefinition
     address: int
     word_count: int
     decode: Callable[[tuple[int, ...]], T | None]
     presentation_key: str
     identity_suffix: str | None = None
-    limitations: str | None = None
 
     def __post_init__(self) -> None:
         if self.word_count < 1:
@@ -32,6 +39,66 @@ def decode_signed_tenths(words: tuple[int, ...]) -> float:
     """Decode a signed 16-bit word in tenths of its declared unit."""
     word = words[0]
     return (word - 0x10000 if word & 0x8000 else word) / 10
+
+
+def decode_unsigned_word(words: tuple[int, ...]) -> int:
+    """Decode an unscaled unsigned register word."""
+    return words[0]
+
+
+def decode_text(words: tuple[int, ...]) -> str | None:
+    """Read low-byte-first, NUL-terminated text without trimming version characters."""
+    raw = b"".join(word.to_bytes(2, "little") for word in words).split(b"\0", 1)[0]
+    if not raw:
+        return None
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError:
+        text = ""
+    if not text or not all(character.isprintable() for character in text):
+        if "invalid_text" not in _WARNED_INFORMATION:
+            _WARNED_INFORMATION.add("invalid_text")
+            _LOGGER.warning(
+                "Invalid BLE information text; the affected diagnostic is unavailable"
+            )
+        return None
+    return text if text.strip() else None
+
+
+def decode_motherboard_firmware(words: tuple[int, ...]) -> str | None:
+    """Match the reported application-name/version format, preserving the complete version."""
+    name = decode_text(words[:8])
+    version = decode_text(words[8:])
+    if version is None:
+        return None
+    return f"{name}.{version}" if name is not None else version
+
+
+def decode_database_name(words: tuple[int, ...]) -> str | None:
+    """Expose a reported name, not an untranslated numeric database identifier."""
+    name = decode_text(words)
+    return name if name is not None and not name.strip().isdecimal() else None
+
+
+def decode_unsigned_dword(words: tuple[int, ...]) -> int:
+    """Decode two unsigned words with the low word first."""
+    return words[0] | words[1] << 16
+
+
+def decode_operating_hours(words: tuple[int, ...]) -> int:
+    """Convert lifetime minutes to the reported whole-hour total, retaining zero."""
+    return decode_unsigned_dword(words) // 60
+
+
+def decode_service_hours(words: tuple[int, ...]) -> int:
+    """Convert signed remaining minutes to hours, truncating toward zero.
+
+    Negative hours mean overdue maintenance. Integer floor division would make
+    partial overdue hours disagree with the reported whole-hour countdown.
+    """
+    value = decode_unsigned_dword(words)
+    minutes = value - 0x100000000 if value & 0x80000000 else value
+    return int(minutes / 60)
 
 
 def decode_current_mode(words: tuple[int, ...]) -> str | None:

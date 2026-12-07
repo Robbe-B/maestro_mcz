@@ -18,9 +18,13 @@ also used in the device details. It does not install firmware or check for updat
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ M1 has no BLE support.
 
 Appears after usable firmware details are received, including on a later update without
 reloading. Enabled by default for history; live connection loss makes it unavailable.
+
+Experimental M2 BLE refreshes this information when connecting and hourly while
+connected, even if automatic live polling is disabled. Hardware compatibility
+still needs testing. Panel firmware is a separate reading.

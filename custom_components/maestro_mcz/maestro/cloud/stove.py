@@ -25,6 +25,7 @@ from .model_value_reader import (
 )
 from .provider import CloudStoveProvider
 from .requests.activate_program import ProgramCommand
+from .responses.counters import Counters
 from .responses.model import (
     Model,
     ModelConfiguration,
@@ -256,7 +257,7 @@ class CloudStove:
     async def cloud_operation(
         self, *, allow_recovery_check: bool = False
     ) -> AsyncIterator[None]:
-        """Serialize this stove's requests, including independent Cloud statistics."""
+        """Serialize live requests and history; composition separately drains counter reads."""
         async with self._operation_lock:
             if not (
                 self.cloud_enabled
@@ -342,6 +343,11 @@ class CloudStove:
         return self._cloud_provider.status
 
     @property
+    def Counters(self) -> Counters | None:
+        """Return the independently cached lifetime counters."""
+        return self._cloud_provider.counters
+
+    @property
     def Model(self) -> Model | None:
         """Return the stove model."""
         return self._model
@@ -356,6 +362,7 @@ class CloudStove:
             self.State,
             self.Status,
             self.model_generation,
+            counters=self.Counters,
         )
         value = normalize_sensor_value(config, raw_value)
         if (

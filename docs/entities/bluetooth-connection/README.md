@@ -25,12 +25,10 @@ BLE only remains unavailable without Cloud fallback.
 | Generation | Connection indicator | BLE pilot |
 |---|---|---|
 | M1 | ❌ | ❌ |
-| M2 | ✅ After confirmed Bluetooth setup | ✅ Ambient temperature, Current mode, limited Current state and Alarm, with Labs enabled |
+| M2 | ✅ After confirmed Bluetooth setup | ✅ [Supported readings and lifetime totals](../../entities.md#reading-the-support-tables), with Labs enabled |
 
-Only the standalone [Ambient temperature](../ambient-temperature/README.md)
-and [Current mode](../current-mode/README.md) sensors, a limited
-[Current state](../current-state/README.md) reading, plus the
-[Alarm](../alarm/README.md) warning, work while BLE is active.
+The [supported BLE readings and lifetime totals](../../entities.md#reading-the-support-tables)
+work while BLE is active, including the maintenance countdown.
 Current mode is an observation, not preset or control support. Other stove readings and all commands are
 unavailable; Cloud updates, history and statistics pause, and the official app
 loses remote status and control. A Connected indicator does not establish that

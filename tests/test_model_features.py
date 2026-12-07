@@ -1,13 +1,17 @@
 """Scenarios for one physical stove's model features across execution backends."""
 
+import ast
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from importlib.util import resolve_name
+from pathlib import Path
 from unittest.mock import PropertyMock, patch
 
 import pytest
 
 from custom_components.maestro_mcz.entity_setup import number_features
+from custom_components.maestro_mcz.maestro.ble import feature_bindings as ble_bindings
 from custom_components.maestro_mcz.maestro.ble.controller.controller_interface import (
     BleRegisterValues,
 )
@@ -25,13 +29,7 @@ from custom_components.maestro_mcz.maestro.cloud.model_features import (
 )
 from custom_components.maestro_mcz.maestro.cloud.model_metadata import SavedModelRequest
 from custom_components.maestro_mcz.maestro.feature_mappings import (
-    ALARM_CLOUD,
-    CURRENT_MODE_BLE,
-    CURRENT_MODE_CLOUD,
-    CURRENT_STATE_BLE,
-    CURRENT_STATE_CLOUD,
-    ROOM_TEMPERATURE_BLE,
-    ROOM_TEMPERATURE_CLOUD,
+    _wire_readings,
 )
 from custom_components.maestro_mcz.maestro.features.catalogue import (
     ResolvedFeature,
@@ -44,11 +42,254 @@ from custom_components.maestro_mcz.maestro.features.installation import (
     InstallationSupport,
 )
 from custom_components.maestro_mcz.maestro.features.types import (
+    CachedReading,
     FeatureDefinition,
     NumericRange,
 )
 from custom_components.maestro_mcz.maestro.stove import MaestroStove
 from custom_components.maestro_mcz.model_cache import ModelCache
+from custom_components.maestro_mcz.transport_failover import TransportFailover
+
+
+@pytest.mark.parametrize("owner", ["cloud", "ble", "features"])
+def test_transport_and_shared_modules_keep_dependency_direction(owner):
+    """Each transport must work without importing the other, and shared features must know neither."""
+    # 1. Inspect the real imports, including each owner's helper modules.
+    maestro_root = Path(feature_bindings.__file__).parent.parent
+    source_paths = sorted((maestro_root / owner).rglob("*.py"))
+    if owner == "features":
+        source_paths.extend([maestro_root / "stove.py", maestro_root / "connection.py"])
+    opposite = {"cloud": "ble", "ble": "cloud"}.get(owner)
+    forbidden_parts = (
+        {opposite, "feature_mappings"}
+        if opposite is not None
+        else {"cloud", "ble", "feature_mappings", "homeassistant"}
+    )
+
+    # 2. Resolve relative imports as Python does, rather than matching source text.
+    forbidden_imports = []
+    for source_path in source_paths:
+        relative_parts = source_path.relative_to(maestro_root).parts[:-1]
+        package = ".".join(
+            ("custom_components", "maestro_mcz", "maestro", *relative_parts)
+        )
+        parsed = ast.parse(source_path.read_text(encoding="utf-8"))
+        for node in ast.walk(parsed):
+            if isinstance(node, ast.ImportFrom):
+                module = resolve_name("." * node.level + (node.module or ""), package)
+                imports = [module, *(f"{module}.{name.name}" for name in node.names)]
+            elif isinstance(node, ast.Import):
+                imports = [name.name for name in node.names]
+            else:
+                continue
+            for imported in imports:
+                if forbidden_parts.intersection(imported.split(".")):
+                    forbidden_imports.append(
+                        (source_path.relative_to(maestro_root), imported)
+                    )
+
+    # 3. Transport helpers and shared contracts cannot form a reverse dependency.
+    assert forbidden_imports == []
+
+
+@pytest.mark.parametrize("with_cloud", [False, True])
+def test_mapping_assembly_retains_all_owned_readings_without_io(with_cloud):
+    """All implemented observations share stable operations, with or without prepared Cloud readings."""
+    # 1. Cloud supplies prepared readings; BLE mappings remain in their own collection.
+    features = StoveFeatures()
+    if with_cloud:
+        for binding in ble_bindings.SENSOR_READINGS:
+            features.readings.append(
+                ResolvedFeature(
+                    CachedReading(binding.feature, lambda: 12, lambda: True),
+                    binding.presentation_key,
+                    binding.identity_suffix,
+                )
+            )
+        for binding in ble_bindings.BINARY_READINGS:
+            features.binary_readings.append(
+                ResolvedFeature(
+                    CachedReading(binding.feature, lambda: False, lambda: True),
+                    binding.presentation_key,
+                    binding.identity_suffix,
+                )
+            )
+    cloud_entries = (*features.readings, *features.binary_readings)
+    cloud_operations = [
+        entry.operation for entry in (*features.readings, *features.binary_readings)
+    ]
+    policy = TransportFailover()
+    readings = []
+    binary_readings = []
+    system_info = []
+
+    # 2. Assemble twice, as after a refresh, retaining the same prepared operations.
+    _wire_readings(
+        features, policy, readings, binary_readings, lambda: False, system_info
+    )
+    entries = (*features.readings, *features.binary_readings)
+    operations = [entry.operation for entry in entries]
+    _wire_readings(
+        features, policy, readings, binary_readings, lambda: False, system_info
+    )
+    retained_entries = (
+        *features.readings,
+        *features.binary_readings,
+    )
+
+    # 3. Each shared feature keeps its owned mapping, presentation and operation.
+    for original, retained in zip(entries, retained_entries, strict=True):
+        assert retained is original
+    if with_cloud:
+        for original, retained in zip(cloud_entries, retained_entries, strict=True):
+            assert retained is original
+    configured = (*readings, *binary_readings)
+    bindings = (
+        *ble_bindings.SENSOR_READINGS,
+        *ble_bindings.BINARY_READINGS,
+    )
+    cloud_bindings = (
+        *feature_bindings.SENSOR_READINGS,
+        *feature_bindings.BINARY_READINGS,
+    )
+    assert len(configured) == 16
+    assert len(features.readings) == 15
+    assert len(features.binary_readings) == 1
+    for index, (entry, resource, binding) in enumerate(
+        zip(entries, configured, bindings, strict=True)
+    ):
+        cloud_binding = next(
+            item for item in cloud_bindings if item.feature.key == binding.feature.key
+        )
+        assert binding.feature is cloud_binding.feature
+        assert resource.ble.binding is binding
+        assert entry.operation is resource.operation
+        assert entry.operation.definition is FEATURES[binding.feature.key]
+        assert entry.presentation_key == binding.presentation_key
+        assert entry.identity_suffix == binding.identity_suffix
+        assert entry.operation is operations[index]
+        if with_cloud:
+            assert resource.cloud is cloud_operations[index]
+            assert entry.operation.value == cloud_operations[index].value
+        else:
+            assert resource.cloud is None
+            assert entry.operation.value is None
+        assert resource.ble.data.registers == ()
+
+
+@pytest.mark.parametrize("generation", [StoveGeneration.M1, StoveGeneration.M2_PLUS])
+@pytest.mark.parametrize(
+    "cloud_binding,ble_binding,source,value",
+    [
+        (
+            feature_bindings.BOARD_TEMPERATURE,
+            ble_bindings.BOARD_TEMPERATURE,
+            "temp_scheda",
+            38,
+        ),
+        (
+            feature_bindings.EXHAUST_FAN_SPEED,
+            ble_bindings.EXHAUST_FAN_SPEED,
+            "vel_real_ventola_fumi",
+            1800,
+        ),
+        (
+            feature_bindings.TRANSPORT_SCREW_SPEED,
+            ble_bindings.TRANSPORT_SCREW_SPEED,
+            "vel_real_coclea",
+            2,
+        ),
+    ],
+)
+def test_diagnostic_mappings_preserve_cloud_source_and_order(
+    stove, generation, cloud_binding, ble_binding, source, value
+):
+    """Adding BLE diagnostics must not alter either generation's Cloud source or sensor ordering."""
+    # 1. Cloud State has the measured value, while Status deliberately disagrees.
+    stove.State.temp_fumi = 145
+    stove.State.temp_scheda = 38
+    stove.State.vel_real_ventola_fumi = 1800
+    stove.State.vel_real_coclea = 2
+    setattr(stove.Status, source, 99)
+    with patch.object(
+        type(stove), "model_generation", PropertyMock(return_value=generation)
+    ):
+        features = get_cloud_features(stove, lambda: UTC)
+        entries = {item.operation.definition.key: item for item in features.readings}
+        original = entries[ble_binding.feature.key]
+
+        # 2. Resolve the same model again without replacing its operation.
+        repeated = get_cloud_features(stove, lambda: UTC)
+        retained = next(
+            item.operation
+            for item in repeated.readings
+            if item.operation.definition.key == ble_binding.feature.key
+        )
+
+        # 3. The same source, shared meaning, presentation and neighbouring order are retained.
+        assert original.operation.value == value
+        assert original.operation._binding is cloud_binding
+        assert original.operation.definition is ble_binding.feature
+        assert original.presentation_key == ble_binding.presentation_key
+        assert retained is original.operation
+        assert [
+            key
+            for key in entries
+            if key
+            in {
+                "exhaust_temperature",
+                "board_temperature",
+                "exhaust_fan_speed",
+                "transport_screw_speed",
+            }
+        ] == [
+            "exhaust_temperature",
+            "board_temperature",
+            "exhaust_fan_speed",
+            "transport_screw_speed",
+        ]
+
+
+@pytest.mark.parametrize("generation", [StoveGeneration.M1, StoveGeneration.M2_PLUS])
+def test_exhaust_mapping_preserves_cloud_source_unit_order_and_operation(
+    stove, generation
+):
+    """The added BLE observation must not change Cloud's temperature source or existing identity."""
+    # 1. Cloud sources disagree so an accidental source change is visible.
+    stove.State.temp_fumi = 183
+    stove.State.temp_scheda = 27
+    stove.Status.temp_fumi = 27
+    with patch.object(
+        type(stove), "model_generation", PropertyMock(return_value=generation)
+    ):
+        features = get_cloud_features(stove, lambda: UTC)
+        entry = next(
+            item
+            for item in features.readings
+            if item.operation.definition.key == "exhaust_temperature"
+        )
+        cloud = entry.operation
+        keys = [item.operation.definition.key for item in features.readings]
+
+        # 2. Resolve Cloud again and decode the corresponding independent BLE sample.
+        repeated = get_cloud_features(stove, lambda: UTC)
+        data = BleData((BleRegisterValues(709, (1830,), datetime.now(UTC), "live"),))
+
+        # 3. Source, Celsius meaning, entity reference and operation identity remain unchanged.
+        assert cloud.value == 183
+        assert cloud._binding is feature_bindings.EXHAUST_TEMPERATURE
+        assert cloud.definition is ble_bindings.EXHAUST_TEMPERATURE.feature
+        assert cloud.definition.unit == "celsius"
+        assert entry.presentation_key == "exhaust_temperature"
+        assert data.read(ble_bindings.EXHAUST_TEMPERATURE) == 183
+        assert keys.index("current_mode") < keys.index("exhaust_temperature")
+        assert keys.index("exhaust_temperature") < keys.index("board_temperature")
+        retained = next(
+            item.operation
+            for item in repeated.readings
+            if item.operation.definition.key == "exhaust_temperature"
+        )
+        assert retained is cloud
 
 
 @pytest.mark.parametrize("generation", [StoveGeneration.M1, StoveGeneration.M2_PLUS])
@@ -84,14 +325,14 @@ def test_current_state_mapping_preserves_cloud_detail_source_and_identity(
 
         # 2. Resolve again and independently decode BLE startup without its finer Cloud phases.
         repeated = get_cloud_features(stove, lambda: UTC)
-        ble = BleReading(CURRENT_STATE_BLE, lambda: True)
+        ble = BleReading(ble_bindings.CURRENT_STATE, lambda: True)
         ble.data = BleData(
             (BleRegisterValues(800, (0x0301, 0xFFFF, 3, 0), datetime.now(UTC), "live"),)
         )
 
         # 3. Cloud retains its richer vocabulary, original position and stable reader.
         assert cloud.value == expected
-        assert cloud._binding is CURRENT_STATE_CLOUD
+        assert cloud._binding is feature_bindings.CURRENT_STATE
         assert cloud.definition is ble.definition
         assert ble.value == "start-1"
         assert keys.index("last_alarm") < keys.index("current_state")
@@ -128,7 +369,7 @@ def test_shared_alarm_mapping_preserves_cloud_binary_operation(stove, in_error):
     # 3. The flag, identity and retained operation remain the existing Cloud behavior.
     assert cloud.value is in_error
     assert cloud.definition is FEATURES["alarm"]
-    assert cloud._binding is ALARM_CLOUD
+    assert cloud._binding is feature_bindings.ALARM
     assert retained is cloud
 
 
@@ -163,7 +404,7 @@ def test_common_current_mode_preserves_cloud_aliases_and_catalogue_position(
 
         # 2. Enumerate again and also decode the shared meaning from BLE's actual offset.
         repeated = get_cloud_features(stove, lambda: UTC)
-        ble = BleReading(CURRENT_MODE_BLE, lambda: True)
+        ble = BleReading(ble_bindings.CURRENT_MODE, lambda: True)
         ble.data = BleData(
             (BleRegisterValues(800, (0,) * 14 + (4,), datetime.now(UTC), "live"),)
         )
@@ -171,7 +412,7 @@ def test_common_current_mode_preserves_cloud_aliases_and_catalogue_position(
         # 3. Cloud ordering and canonical values remain unchanged, without replaced readers.
         assert cloud.value == expected_mode
         assert cloud.definition is FEATURES["current_mode"]
-        assert cloud._binding is CURRENT_MODE_CLOUD
+        assert cloud._binding is feature_bindings.CURRENT_MODE
         assert keys.index("wifi_probe_temperature") < keys.index("current_mode")
         assert keys.index("current_mode") < keys.index("exhaust_temperature")
         retained_cloud = next(
@@ -203,7 +444,7 @@ def test_common_temperature_declaration_preserves_cloud_sources_and_ble_decode(
         )
 
         # 2. Resolve Cloud normally and decode the same semantic reading from cached BLE.
-        ble = BleReading(ROOM_TEMPERATURE_BLE, lambda: True)
+        ble = BleReading(ble_bindings.ROOM_TEMPERATURE, lambda: True)
         ble.data = BleData(
             (BleRegisterValues(800, (0,) * 6 + (0xFFE0,), datetime.now(UTC), "live"),)
         )
@@ -214,7 +455,7 @@ def test_common_temperature_declaration_preserves_cloud_sources_and_ble_decode(
         assert ble.value == -3.2
         assert cloud.definition is FEATURES["room_temperature"]
         assert ble.definition is cloud.definition
-        assert cloud._binding is ROOM_TEMPERATURE_CLOUD
+        assert cloud._binding is feature_bindings.ROOM_TEMPERATURE
 
 
 @dataclass

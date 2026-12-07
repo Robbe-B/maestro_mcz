@@ -340,7 +340,7 @@ async def test_later_sensor_discovery_cannot_duplicate_an_existing_reading(
     diagnostic = copy(
         next(
             definition
-            for definition in feature_bindings.supported_sensor_readings
+            for definition in feature_bindings.SENSOR_READINGS
             if definition.sensor_get_name == "temp_amb_install"
         )
     )
@@ -517,14 +517,17 @@ def test_deferred_readings_reuse_resolved_stove_operations(coordinator, stove):
         for item in shared.features.readings
         if item.operation.definition.key == "room_temperature"
     )
-    # 2. Missing data temporarily prevents discovery, then the same sensor reports again.
+    # 2. Missing data does not remove an already-discovered, still-supported reading.
     previous_temperature = stove.State.temp_amb_install
     stove.State.temp_amb_install = None
     shared = coordinator.stoves[stove.UniqueCode]
-    assert all(
-        item.operation.definition.key != "room_temperature"
+    missing = next(
+        item
         for item in shared.features.readings
+        if item.operation.definition.key == "room_temperature"
     )
+    assert missing.operation is initial.operation
+    assert missing.operation.value is None
     stove.State.temp_amb_install = previous_temperature
     shared = coordinator.stoves[stove.UniqueCode]
     returned = next(
@@ -540,6 +543,34 @@ def test_deferred_readings_reuse_resolved_stove_operations(coordinator, stove):
     )
     assert returned.operation is initial.operation
     assert room._feature is initial.operation
+
+
+def test_observation_discovery_requires_evidence_and_removes_unsupported_sources(
+    coordinator, stove
+):
+    """Unknown metadata is not discovered early, and real support loss cannot keep a stale source."""
+    # 1. A new model has no usable diagnostic metadata yet.
+    stove._model_features = None
+    metadata = stove.device_metadata
+    metadata.firmware_version = None
+    metadata.active_database = None
+    metadata.panel_firmware = None
+    assert not coordinator.stoves[stove.UniqueCode].features.system_info
+    # 2. Genuine source evidence discovers diagnostics even while their connection is unavailable.
+    metadata.firmware_version = "01.02"
+    metadata.active_database = "SAMPLE-DB"
+    metadata.panel_firmware = "03.04"
+    initial = coordinator.stoves[stove.UniqueCode].features.system_info
+    assert len(initial) == 3
+    # 3. Actual support loss removes both public entries and retained sources; restored support uses new readers.
+    with patch.object(stove, "is_feature_supported", return_value=False):
+        assert not coordinator.stoves[stove.UniqueCode].features.system_info
+        assert not stove._model_features.extras.system_info
+    restored = coordinator.stoves[stove.UniqueCode].features.system_info
+    assert len(restored) == 3
+    for previous, current in zip(initial, restored, strict=True):
+        assert current.presentation_key == previous.presentation_key
+        assert current.operation is not previous.operation
 
 
 @pytest.mark.parametrize(
@@ -814,8 +845,8 @@ def test_all_platforms_discover_supported_entities_and_keep_legacy_ids(entities)
                 )
             ],
         ),
-        ("binary_sensor", "supported_binary_readings", "is_in_error", []),
-        ("sensor", "supported_sensor_readings", "temp_amb_install", []),
+        ("binary_sensor", "BINARY_READINGS", "is_in_error", []),
+        ("sensor", "SENSOR_READINGS", "temp_amb_install", []),
         ("sensor", "supported_device_info_readings", "sm_vs_app", []),
     ],
 )
@@ -1082,7 +1113,7 @@ def test_catalogue_names_and_icons_cover_every_entity(language):
         ).read_text(encoding="utf-8")
     )["entity"]
     catalogues = {
-        "binary_sensor": feature_bindings.supported_binary_readings,
+        "binary_sensor": feature_bindings.BINARY_READINGS,
         "button": [
             *feature_bindings.supported_actions,
             *feature_bindings.supported_clock_sync,
@@ -1095,9 +1126,8 @@ def test_catalogue_names_and_icons_cover_every_entity(language):
             *feature_bindings.supported_power_levels,
         ],
         "sensor": [
-            *feature_bindings.supported_sensor_readings,
+            *feature_bindings.SENSOR_READINGS,
             *feature_bindings.supported_device_info_readings,
-            *feature_bindings.supported_counters,
         ],
         "switch": feature_bindings.supported_boolean_settings,
     }
@@ -1107,7 +1137,7 @@ def test_catalogue_names_and_icons_cover_every_entity(language):
     assert set(translated_states) == feature_bindings.SUPPORTED_CURRENT_STATES
     current_state = next(
         definition
-        for definition in feature_bindings.supported_sensor_readings
+        for definition in feature_bindings.SENSOR_READINGS
         if definition.feature.key == "current_state"
     )
     assert current_state.api_value_renames is not None
@@ -1717,7 +1747,7 @@ def test_older_tones_do_not_stringify_null_or_use_another_response(
 def test_sensor_interpretation_preserves_the_cloud_response(raw, expected):
     """Interpret stove readings independently of entity names while retaining the original reply."""
     # 1. A cached stove reply is paired with an unrelated presentation label.
-    definition = copy(feature_bindings.CURRENT_STATE_SENSOR)
+    definition = copy(feature_bindings.CURRENT_STATE)
     description = replace(
         get_entity_description(definition.binding_id),
         translation_key="another_display_name",
@@ -1854,12 +1884,12 @@ def test_probe_and_maintenance_do_not_substitute_another_response(generation):
     status = SimpleNamespace(sondaWifi=None, ore_prox_manut=None)
     probe = next(
         item
-        for item in feature_bindings.supported_sensor_readings
+        for item in feature_bindings.SENSOR_READINGS
         if item.sensor_get_name == "sondaWifi"
     )
     maintenance = next(
         item
-        for item in feature_bindings.supported_sensor_readings
+        for item in feature_bindings.SENSOR_READINGS
         if item.sensor_get_name == "ore_prox_manut"
     )
 
@@ -1950,7 +1980,7 @@ def test_diagnostic_readings_use_their_declared_response(
     for sensor_name, expected in expected_readings.items():
         sensor = next(
             item
-            for item in feature_bindings.supported_sensor_readings
+            for item in feature_bindings.SENSOR_READINGS
             if item.sensor_get_name == sensor_name
         )
         reading = get_response_value(sensor, state, status, generation)
@@ -2117,7 +2147,7 @@ async def test_missing_current_states_do_not_warn(coordinator, stove, caplog, ra
     # 1. A previously reported stove phase is replaced by an absent reading.
     definition = next(
         sensor
-        for sensor in feature_bindings.supported_sensor_readings
+        for sensor in feature_bindings.SENSOR_READINGS
         if sensor.feature.key == "current_state"
     )
     stove.State.state = "on"
@@ -2169,7 +2199,7 @@ async def test_unrecognized_or_malformed_states_stay_visible(
     # 1. The stove reports an unsupported phase/code or an incomplete alarm message.
     definition = next(
         sensor
-        for sensor in feature_bindings.supported_sensor_readings
+        for sensor in feature_bindings.SENSOR_READINGS
         if sensor.feature.key == "current_state"
     )
     item = MczSensorEntity(

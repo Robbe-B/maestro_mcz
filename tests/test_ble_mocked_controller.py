@@ -10,6 +10,8 @@ import pytest
 from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 
+from custom_components.maestro_mcz.maestro.ble import feature_bindings as ble_bindings
+from custom_components.maestro_mcz.maestro.ble import readings as ble_readings
 from custom_components.maestro_mcz.maestro.ble.binding_types import BleReadingBinding
 from custom_components.maestro_mcz.maestro.ble.ble_client import (
     MczBleClient,
@@ -30,15 +32,117 @@ from custom_components.maestro_mcz.maestro.ble.controller.mocked_controller impo
 )
 from custom_components.maestro_mcz.maestro.ble.data import BleData
 from custom_components.maestro_mcz.maestro.ble.readings import BleReading
-from custom_components.maestro_mcz.maestro.feature_mappings import (
-    CURRENT_STATE_BLE,
-    ROOM_TEMPERATURE_BLE,
-)
 from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
 from custom_components.maestro_mcz.maestro.features.types import (
     FeatureDefinition,
     ValueKind,
 )
+
+
+@pytest.mark.parametrize(
+    "words,ignitions,hours",
+    [
+        ((0, 0), 0, 0),
+        ((59, 0), 59, 0),
+        ((60, 0), 60, 1),
+        ((1, 1), 65537, 1092),
+        ((0x5678, 0x1234), 305419896, 5090331),
+        ((0xFFFF, 0x7FFF), 2147483647, 35791394),
+        ((0, 0x8000), 2147483648, 35791394),
+        ((0xFFFF, 0xFFFF), 4294967295, 71582788),
+    ],
+)
+def test_lifetime_counters_decode_low_word_first_minutes(words, ignitions, hours):
+    """Lifetime counts and every power bucket must retain zero and unsigned high bits in the right units."""
+    # 1. Give each lifetime reading its own complete captured two-word span.
+    captured = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    bindings = tuple(
+        binding
+        for binding in ble_bindings.SENSOR_READINGS
+        if 820 <= binding.address <= 832
+    )
+    data = BleData(
+        tuple(
+            BleRegisterValues(binding.address, words, captured, "live")
+            for binding in bindings
+        )
+    )
+
+    # 2. Decode the existing bindings without a controller or request interface.
+    decoded = [data.read(binding) for binding in bindings]
+
+    # 3. Ignitions are unscaled; independent total and power minutes become whole hours.
+    assert decoded == [ignitions, hours, hours, hours, hours, hours, hours]
+    assert all(block.captured_at == captured for block in data.registers)
+
+
+@pytest.mark.parametrize(
+    "words,expected",
+    [
+        ((0, 0), 0),
+        ((59, 0), 0),
+        ((61, 0), 1),
+        ((0xFFFF, 0xFFFF), 0),
+        ((0xFFC5, 0xFFFF), 0),
+        ((0xFFC4, 0xFFFF), -1),
+        ((0xFFC3, 0xFFFF), -1),
+        ((0xFFFF, 0x7FFF), 35791394),
+        ((0, 0x8000), -35791394),
+    ],
+)
+def test_maintenance_preserves_signed_overdue_hours(words, expected):
+    """The countdown must keep overdue hours negative and truncate partial hours toward zero."""
+    # 1. Supply signed remaining minutes, including both signed boundaries.
+    captured = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    data = BleData((BleRegisterValues(846, words, captured, "live"),))
+
+    # 2. Read the declared countdown without treating it as a lifetime counter.
+    maintenance = data.read(ble_bindings.NEXT_MAINTENANCE)
+
+    # 3. Negative values are neither clamped nor rounded down to an extra overdue hour.
+    assert maintenance == expected
+
+
+@pytest.mark.parametrize(
+    "binding",
+    tuple(
+        binding for binding in ble_bindings.SENSOR_READINGS if binding.word_count == 2
+    ),
+)
+@pytest.mark.parametrize(
+    "capture", ["live", "stale", "mocked", "head", "tail", "split"]
+)
+def test_counters_require_complete_current_live_spans(binding, capture):
+    """Fresh neighboring measurements cannot make stale, replayed or incomplete counters available."""
+    # 1. The Live values block is fresh, but the counter's own span may not be usable.
+    now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    captured = now - timedelta(seconds=31) if capture == "stale" else now
+    origin = "mocked_diagnostics" if capture == "mocked" else "live"
+    if capture == "head":
+        blocks = (BleRegisterValues(binding.address + 1, (1,), captured, origin),)
+    elif capture == "tail":
+        blocks = (BleRegisterValues(binding.address, (60,), captured, origin),)
+    elif capture == "split":
+        blocks = (
+            BleRegisterValues(binding.address, (60,), captured, origin),
+            BleRegisterValues(binding.address + 1, (1,), captured, origin),
+        )
+    else:
+        blocks = (BleRegisterValues(binding.address, (60, 1), captured, origin),)
+    data = BleData((*blocks, BleRegisterValues(700, (0,) * 30, now, "live")))
+    reading = BleReading(binding, lambda: True)
+    reading.data = data
+
+    # 2. Observe the cached reading at the fixed sample time; no ranges are joined.
+    with patch.object(ble_readings, "datetime") as clock:
+        clock.now.return_value = now
+        available = reading.available
+        value = reading.value
+
+    # 3. Only a complete, fresh live capture can supply the entity value.
+    assert available is (capture == "live")
+    assert (value is not None) is (capture == "live")
+    assert data.registers[:-1] == blocks
 
 
 @pytest.fixture
@@ -109,9 +213,12 @@ def organized_payload(mocked_payload):
 async def test_old_and_organized_ble_recordings_replay_the_same_words(
     mocked_payload, organized_payload, mocked_identity, wrapped
 ):
-    """A new report keeps exact register offsets and capture times without pretending to connect."""
+    """Older explanatory fields must not prevent replay of the same words and capture times."""
     # 1. Old and new files contain the same actual register words.
     old_recording = parse_mocked_diagnostics(mocked_payload, identity=mocked_identity)
+    organized_payload["devices"]["Sample stove"]["connection"] = {
+        "provisional_rules": {"ble_source_validity": "Historical source note."}
+    }
     payload = {"data": organized_payload} if wrapped else organized_payload
     new_recording = parse_mocked_diagnostics(payload, identity=mocked_identity)
     old_controller = MockedBleController(old_recording)
@@ -234,7 +341,7 @@ async def test_temperature_replay_supports_old_single_word_and_status_blocks(
     # 3. Capture time and signed decoding remain unchanged in both generations.
     assert temperature.values == (0xFFE0,)
     assert temperature.captured_at == datetime.fromisoformat(block["captured_at"])
-    assert BleData((temperature,)).read(ROOM_TEMPERATURE_BLE) == -3.2
+    assert BleData((temperature,)).read(ble_bindings.ROOM_TEMPERATURE) == -3.2
     assert not controller.is_connected
     if bulk:
         complete = await controller.read_registers(800, 67)
@@ -262,15 +369,77 @@ async def test_current_state_replay_retains_span_and_original_capture(
     # 2. Read precisely the declaration's span using the existing replay controller.
     registers = await controller.read_registers(800, 4)
     data = BleData((registers,))
-    reading = BleReading(CURRENT_STATE_BLE, lambda: controller.is_connected)
+    reading = BleReading(ble_bindings.CURRENT_STATE, lambda: controller.is_connected)
     reading.data = data
 
     # 3. The decoder reuses the recorded bytes and time, but the HA-facing value is unavailable.
     assert registers.values == (0, 0xFFFF, 2, 0)
     assert registers.captured_at == datetime.fromisoformat(block["captured_at"])
-    assert data.read(CURRENT_STATE_BLE) == "standby"
+    assert data.read(ble_bindings.CURRENT_STATE) == "standby"
     assert not reading.available
     assert reading.value is None
+    await controller.async_stop()
+
+
+async def test_exhaust_and_status_replay_preserve_independent_captures(
+    organized_payload, mocked_identity
+):
+    """Recorded blocks retain their own ages and decoded diagnostics without claiming live data."""
+    # 1. The recording holds an older exhaust sample and a separate status capture.
+    snapshot = organized_payload["devices"]["Sample stove"]["ble"]["snapshot"]
+    status_time = "2026-01-02T03:04:05+00:00"
+    exhaust_time = "2026-01-02T03:03:55+00:00"
+    live_words = list(range(30))
+    live_words[5] = 380
+    live_words[9] = 1823
+    live_words[19] = 2
+    live_words[22] = 1800
+    snapshot["registers"] = [
+        {
+            "address": 800,
+            "values": [0] * 67,
+            "captured_at": status_time,
+            "origin": "live",
+        },
+        {
+            "address": 700,
+            "values": live_words,
+            "captured_at": exhaust_time,
+            "origin": "live",
+        },
+    ]
+    recording = parse_mocked_diagnostics(organized_payload, identity=mocked_identity)
+    controller = MockedBleController(recording)
+    await controller.async_start()
+
+    # 2. Replay both requested spans using the ordinary controller interface.
+    status = await controller.read_registers(800, 67)
+    exhaust = await controller.read_registers(700, 30)
+    reading = BleReading(ble_bindings.EXHAUST_TEMPERATURE, lambda: True)
+    reading.data = controller.data
+
+    # 3. Decoded diagnostics survive, but the newer status cannot refresh the old exhaust.
+    assert status.captured_at == datetime.fromisoformat(status_time)
+    assert exhaust.captured_at == datetime.fromisoformat(exhaust_time)
+    assert exhaust.values == tuple(live_words)
+    assert controller.data.block_for(709) is not None
+    assert controller.data.read(ble_bindings.EXHAUST_TEMPERATURE) == 182.3
+    for binding, expected in (
+        (ble_bindings.BOARD_TEMPERATURE, 38.0),
+        (ble_bindings.TRANSPORT_SCREW_SPEED, 2),
+        (ble_bindings.EXHAUST_FAN_SPEED, 1800),
+    ):
+        diagnostic = BleReading(binding, lambda: True)
+        diagnostic.data = controller.data
+        assert controller.data.read(binding) == expected
+        assert controller.data.block_for(
+            binding.address
+        ).captured_at == datetime.fromisoformat(exhaust_time)
+        assert not diagnostic.available
+        assert diagnostic.value is None
+    assert not reading.available
+    assert reading.value is None
+    assert not controller.is_connected
     await controller.async_stop()
 
 
@@ -289,11 +458,11 @@ def test_current_state_requires_complete_coherent_alarm_and_phase_span(missing):
             BleRegisterValues(802, (4, 1), captured, "live"),
         )
     data = BleData(blocks)
-    reading = BleReading(CURRENT_STATE_BLE, lambda: True)
+    reading = BleReading(ble_bindings.CURRENT_STATE, lambda: True)
     reading.data = data
 
     # 2. Read and check availability without stitching captures or filling missing words.
-    decoded = data.read(CURRENT_STATE_BLE)
+    decoded = data.read(ble_bindings.CURRENT_STATE)
 
     # 3. Both cached decoding and the live operation reject the incomplete span.
     assert decoded is None
@@ -313,13 +482,13 @@ def test_generic_ble_readings_share_one_cached_batch(temperature_word, expected)
     captured = datetime.now(UTC)
     data = BleData((BleRegisterValues(800, tuple(words), captured, "live"),))
     text_binding = BleReadingBinding(
-        FeatureDefinition("synthetic_text", ValueKind.TEXT),
-        808,
-        1,
-        lambda words: f"{words[0]}",
-        "room_temperature",
+        feature=FeatureDefinition("synthetic_text", ValueKind.TEXT),
+        address=808,
+        word_count=1,
+        decode=lambda words: f"{words[0]}",
+        presentation_key="room_temperature",
     )
-    temperature = BleReading(ROOM_TEMPERATURE_BLE, lambda: True)
+    temperature = BleReading(ble_bindings.ROOM_TEMPERATURE, lambda: True)
     text = BleReading(text_binding, lambda: True)
     temperature.data = text.data = data
 
@@ -332,28 +501,42 @@ def test_generic_ble_readings_share_one_cached_batch(temperature_word, expected)
 
     # 3. Both refer to the same original capture, and diagnostics uses that decoder.
     assert temperature.data is text.data
-    assert data.read(ROOM_TEMPERATURE_BLE) == temperature.value
+    assert data.read(ble_bindings.ROOM_TEMPERATURE) == temperature.value
     assert data.registers[0].values == tuple(words)
 
 
-def test_generic_reading_uses_its_own_blocks_capture_time():
+@pytest.mark.parametrize(
+    "binding",
+    [
+        ble_bindings.ROOM_TEMPERATURE,
+        ble_bindings.EXHAUST_TEMPERATURE,
+        ble_bindings.BOARD_TEMPERATURE,
+        ble_bindings.TRANSPORT_SCREW_SPEED,
+        ble_bindings.EXHAUST_FAN_SPEED,
+    ],
+)
+@pytest.mark.parametrize("offset_seconds", [-31, 1])
+def test_generic_reading_uses_its_own_blocks_capture_time(binding, offset_seconds):
     """A newer adjacent capture must not make an older reading appear fresh."""
     # 1. Temperature is stale, while another block was captured just now.
     now = datetime.now(UTC)
     data = BleData(
         (
-            BleRegisterValues(806, (321,), now - timedelta(seconds=31), "live"),
+            BleRegisterValues(
+                binding.address, (321,), now + timedelta(seconds=offset_seconds), "live"
+            ),
             BleRegisterValues(808, (8,), now, "live"),
         )
     )
-    temperature = BleReading(ROOM_TEMPERATURE_BLE, lambda: True)
+    temperature = BleReading(binding, lambda: True)
     temperature.data = data
 
     # 2. Read live availability independently of the batch's newest time.
-    assert data.captured_at == now
+    assert data.captured_at == max(block.captured_at for block in data.registers)
 
     # 3. Retained diagnostics can show the value, but the live reader cannot.
-    assert data.read(ROOM_TEMPERATURE_BLE) == 32.1
+    expected = binding.decode((321,))
+    assert data.read(binding) == expected
     assert not temperature.available
     assert temperature.value is None
 
@@ -363,11 +546,11 @@ def test_multiword_binding_requires_its_complete_captured_span(missing):
     """A multiword value cannot invent missing words or combine independent captures."""
     # 1. A two-word test reading decodes only its exact slice inside a larger block.
     binding = BleReadingBinding(
-        FeatureDefinition("synthetic_multiword", ValueKind.NUMBER),
-        808,
-        2,
-        lambda words: (words[0] << 16) | words[1],
-        "room_temperature",
+        feature=FeatureDefinition("synthetic_multiword", ValueKind.NUMBER),
+        address=808,
+        word_count=2,
+        decode=lambda words: (words[0] << 16) | words[1],
+        presentation_key="room_temperature",
     )
     captured = datetime.now(UTC)
     complete = BleRegisterValues(807, (99, 1, 2, 88), captured, "live")
@@ -416,11 +599,11 @@ def test_ble_snapshot_decodes_only_the_confirmed_word_at_its_actual_offset(
     data = BleData((block,))
 
     # 3. Signed scaling, zero and offsets survive without guessing another register.
-    assert data.read(ROOM_TEMPERATURE_BLE) == expected
+    assert data.read(ble_bindings.ROOM_TEMPERATURE) == expected
     if expected is not None:
-        assert data.block_for(ROOM_TEMPERATURE_BLE.address) is block
+        assert data.block_for(ble_bindings.ROOM_TEMPERATURE.address) is block
     else:
-        assert data.block_for(ROOM_TEMPERATURE_BLE.address) is None
+        assert data.block_for(ble_bindings.ROOM_TEMPERATURE.address) is None
 
 
 async def test_mocked_lifecycle_never_claims_hardware_connection(

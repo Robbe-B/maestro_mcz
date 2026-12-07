@@ -1,11 +1,143 @@
-"""Ordered implemented BLE readings; mappings are assembled beside their Cloud peers."""
+"""BLE register mappings and ordered implemented readings for shared features."""
 
-from ..feature_mappings import (
-    ALARM_BLE,
-    CURRENT_MODE_BLE,
-    CURRENT_STATE_BLE,
-    ROOM_TEMPERATURE_BLE,
+from ..features.definitions import FEATURES
+from ..features.types import FeatureValue
+from .binding_types import (
+    BleReadingBinding,
+    decode_alarm,
+    decode_current_mode,
+    decode_current_state,
+    decode_database_name,
+    decode_motherboard_firmware,
+    decode_operating_hours,
+    decode_service_hours,
+    decode_signed_tenths,
+    decode_text,
+    decode_unsigned_dword,
+    decode_unsigned_word,
 )
 
-SENSOR_READINGS = (ROOM_TEMPERATURE_BLE, CURRENT_MODE_BLE, CURRENT_STATE_BLE)
-BINARY_READINGS = (ALARM_BLE,)
+ROOM_TEMPERATURE: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["room_temperature"],
+    address=806,
+    word_count=1,
+    decode=decode_signed_tenths,
+    presentation_key="room_temperature",
+)
+CURRENT_MODE: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["current_mode"],
+    address=814,
+    word_count=1,
+    decode=decode_current_mode,
+    presentation_key="current_mode",
+)
+ALARM = BleReadingBinding(
+    feature=FEATURES["alarm"],
+    address=802,
+    word_count=1,
+    decode=decode_alarm,
+    presentation_key="alarm",
+)
+CURRENT_STATE: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["current_state"],
+    address=800,
+    word_count=4,
+    decode=decode_current_state,
+    presentation_key="current_state",
+)
+EXHAUST_TEMPERATURE: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["exhaust_temperature"],
+    address=709,
+    word_count=1,
+    decode=decode_signed_tenths,
+    presentation_key="exhaust_temperature",
+)
+BOARD_TEMPERATURE: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["board_temperature"],
+    address=705,
+    word_count=1,
+    decode=decode_signed_tenths,
+    presentation_key="board_temperature",
+)
+EXHAUST_FAN_SPEED: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["exhaust_fan_speed"],
+    address=722,
+    word_count=1,
+    decode=decode_unsigned_word,
+    presentation_key="exhaust_fan_speed",
+)
+TRANSPORT_SCREW_SPEED: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["transport_screw_speed"],
+    address=719,
+    word_count=1,
+    decode=decode_unsigned_word,
+    presentation_key="transport_screw_speed",
+)
+NEXT_MAINTENANCE: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["next_maintenance"],
+    address=846,
+    word_count=2,
+    decode=decode_service_hours,
+    presentation_key="next_maintenance",
+)
+IGNITION_COUNT: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["ignition_count"],
+    address=820,
+    word_count=2,
+    decode=decode_unsigned_dword,
+    presentation_key="ignition_count",
+)
+TOTAL_OPERATING_TIME: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["total_operating_time"],
+    address=832,
+    word_count=2,
+    decode=decode_operating_hours,
+    presentation_key="total_operating_time",
+)
+
+SENSOR_READINGS = (
+    ROOM_TEMPERATURE,
+    CURRENT_MODE,
+    CURRENT_STATE,
+    EXHAUST_TEMPERATURE,
+    BOARD_TEMPERATURE,
+    EXHAUST_FAN_SPEED,
+    TRANSPORT_SCREW_SPEED,
+    NEXT_MAINTENANCE,
+    IGNITION_COUNT,
+    TOTAL_OPERATING_TIME,
+    *(
+        BleReadingBinding[FeatureValue](
+            feature=FEATURES[f"operating_time_power_{power}"],
+            address=822 + (power - 1) * 2,
+            word_count=2,
+            decode=decode_operating_hours,
+            presentation_key=f"operating_time_power_{power}",
+        )
+        for power in range(1, 6)
+    ),
+)
+BINARY_READINGS = (ALARM,)
+
+MOTHERBOARD_FIRMWARE: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["motherboard_firmware"],
+    address=132,
+    word_count=16,
+    decode=decode_motherboard_firmware,
+    presentation_key="motherboard_firmware",
+)
+ACTIVE_DATABASE: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["active_database"],
+    address=1991,
+    word_count=8,
+    decode=decode_database_name,
+    presentation_key="active_database",
+)
+PANEL_FIRMWARE: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["panel_firmware"],
+    address=190,
+    word_count=8,
+    decode=decode_text,
+    presentation_key="panel_firmware",
+)
+SYSTEM_INFO_READINGS = (MOTHERBOARD_FIRMWARE, ACTIVE_DATABASE, PANEL_FIRMWARE)

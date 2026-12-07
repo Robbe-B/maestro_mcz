@@ -8,9 +8,14 @@ from ..features.types import FeatureDefinition, FeatureValue
 from .binding_types import (
     CloudBinaryReadingBinding,
     CloudFeatureBinding,
+    CloudResponseSource,
     CloudSensorReadingBinding,
 )
-from .model_value_reader import get_response_value, normalize_sensor_value
+from .model_value_reader import (
+    get_response_source,
+    get_response_value,
+    normalize_sensor_value,
+)
 
 if TYPE_CHECKING:
     from .stove import CloudStove
@@ -35,6 +40,17 @@ class CloudReading:
 
     @property
     def available(self) -> bool:
+        if (
+            get_response_source(self._binding, self._stove.model_generation)
+            is CloudResponseSource.COUNTERS
+        ):
+            # Live Status success must not make an independently failed counter cache fresh.
+            return (
+                self.supported
+                and self._stove.is_integration_connected_to_cloud
+                and self._stove._cloud_provider.counters_update_success
+                and self.value is not None
+            )
         return self.supported and self._stove.is_connected
 
     @property
@@ -48,6 +64,7 @@ class CloudReading:
             self._stove.State,
             self._stove.Status,
             self._stove.model_generation,
+            counters=self._stove.Counters,
         )
 
     @property
@@ -92,6 +109,7 @@ class CloudBinaryReading(CloudReading):
                 self._stove.Status,
                 self._stove.model_generation,
                 binding.enabled_sensor_get_name,
+                counters=self._stove.Counters,
             )
             is True
         )
@@ -123,3 +141,8 @@ class CloudDeviceInfoReading(CloudReading):
     @property
     def raw_text(self) -> str | None:
         return self.value
+
+    @property
+    def has_value(self) -> bool:
+        """Use normalized source evidence for discovery, independently of live availability."""
+        return self.supported and self.value is not None

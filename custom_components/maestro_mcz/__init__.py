@@ -51,7 +51,6 @@ from .coordinator import (
     MczAccountCoordinator,
     MczConfigEntry,
     MczConsumptionCoordinator,
-    MczCountersCoordinator,
     MczRuntimeData,
 )
 from .maestro.cloud.account import MaestroAccount
@@ -329,8 +328,8 @@ async def async_setup_entry(
     #    The models must be loaded before checking their generation below.
     await coordinator.async_config_entry_first_refresh()
 
-    # 7. Create per-stove statistics coordinators without fetching their data yet.
-    _prepare_cloud_statistics(hass, entry, controller)
+    # 7. Prepare independently dated consumption without fetching it yet.
+    _prepare_consumption(hass, entry, controller)
     missing_models = {
         code for code, stove in account.stoves.items() if stove.Model is None
     }
@@ -345,7 +344,7 @@ async def async_setup_entry(
                     "Could not rediscover recovered model controls; reload the integration"
                 )
                 return
-            _prepare_cloud_statistics(hass, entry, controller)
+            _prepare_consumption(hass, entry, controller)
             await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         finally:
             refreshing_platforms = False
@@ -370,13 +369,13 @@ async def async_setup_entry(
         entry.async_on_unload(coordinator.async_add_listener(models_updated))
 
     # 8. Set up the entity platforms.
-    #    Sensor setup starts the statistics coordinators' refreshes in the background.
+    #    Sensor setup starts the dated consumption refreshes in the background.
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await coordinator.async_setup_transports()
     return True
 
 
-def _prepare_cloud_statistics(
+def _prepare_consumption(
     hass: HomeAssistant,
     entry: MczConfigEntry,
     controller: MaestroControllerInterface,
@@ -387,12 +386,7 @@ def _prepare_cloud_statistics(
         cloud_stove = coordinator.cloud_stove(stove.UniqueCode)
         if cloud_stove.Model is None:
             continue
-        # 7.1. Create a counters coordinator for both M1 and M2+ stoves.
-        if stove.UniqueCode not in coordinator.counters_coordinators:
-            coordinator.counters_coordinators[stove.UniqueCode] = (
-                MczCountersCoordinator(hass, entry, controller, cloud_stove)
-            )
-        # 7.2. Create a consumption coordinator for M2+ only; skip it for M1.
+        # Create a consumption coordinator for M2+ only; skip it for M1.
         if cloud_stove.model_generation is StoveGeneration.M1:
             continue
         if stove.UniqueCode not in coordinator.consumption_coordinators:

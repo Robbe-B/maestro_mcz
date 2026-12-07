@@ -69,11 +69,17 @@ After correcting a connection problem, try reloading the account entry from **Se
 ### Bluetooth pilot and recovery
 
 The pilot is experimental and read-only. With BLE connected, only the standalone
-**Ambient temperature** and **Current mode** sensors, limited
+**Ambient temperature**, **Exhaust temperature**, **Board temperature**,
+**Auger screw speed**, **Exhaust fan speed** and **Current mode** sensors, limited
 [Current state](entities/current-state/README.md) and the **Alarm** warning
-are supported. Current mode
+and the [lifetime totals](entities.md#lifetime-statistics) and
+[Next maintenance](entities/next-maintenance/README.md) countdown are supported,
+along with [Motherboard firmware](entities/motherboard-firmware/README.md) and
+[Active database](entities/active-database/README.md) and
+[Panel firmware](entities/panel-firmware/README.md). These information readings
+refresh on connection and hourly. Current mode
 does not enable preset changes. Other stove entities, including
-climate controls, history and lifetime statistics, are unavailable rather than
+climate controls and consumption history, are unavailable rather than
 being kept on stale Cloud values. Cloud uploads and requests for that stove
 pause, so the official app loses remote status and control too.
 
@@ -118,8 +124,8 @@ For an individual entity, check whether it is disabled in the entity registry
 and whether the feature applies to your model and operating mode.
 [Date & time](entities/date-time/README.md) is intentionally disabled by default.
 The [entity index](entities.md) links to a support table and model or equipment
-conditions for each feature. The BLE pilot supports only the standalone Ambient
-temperature and Current mode sensors, limited Current state and the Alarm warning,
+conditions for each feature. The BLE pilot supports the
+[listed read-only observations and information](entities.md#reading-the-support-tables),
 not other readings or controls.
 
 Controls need valid adjustment limits or choices from the stove. If these are
@@ -172,15 +178,21 @@ establish support.
 
 ### Statistics and saved readings
 
-Lifetime statistics refresh at startup and hourly, independently of live
+Cloud lifetime statistics refresh at startup and hourly, independently of live
 controls. Yesterday's consumption refreshes at startup, at 00:05 in the stove's
 timezone (or Home Assistant's when none is supplied), and hourly for corrections.
 The old day's value can remain until 00:05. Turning off automatic polling
-stops these scheduled requests too.
+stops live updates and scheduled consumption requests; hourly Cloud lifetime
+totals continue independently.
+
+Manually refreshing an entity also requests available Cloud lifetime totals.
+Slow totals arrive separately without holding up live readings or controls.
 
 The [BLE pilot](#bluetooth-pilot-and-recovery) also pauses history and statistics
-requests for the active BLE stove. Those entities are unavailable until an
-allowed Cloud path resumes; old totals are not presented as live BLE readings.
+requests for the active BLE stove. Consumption remains unavailable until an
+allowed Cloud path resumes. The supported lifetime totals instead use fresh
+Bluetooth readings, in whole hours for operating time; stale or disconnected
+readings become unavailable. Old Cloud totals are not presented as live BLE readings.
 
 Saved readings can remain visible while the stove is offline. A cloud or
 statistics/history request failure makes them unavailable; a statistics failure
@@ -259,17 +271,22 @@ Each stove has the same sections, in this order:
 | Identity and model | Which stove and supported controls the report describes |
 | Connection | Selected mode, actual active path, recent switching decisions and experimental recovery assumptions |
 | Cloud | Last Cloud replies, consumption and lifetime statistics |
-| BLE | Actual direct connection, the collected data block and its decoded temperature, mode, state and alarm |
+| BLE | Actual direct connection, collected data blocks and supported decoded readings, counters and maintenance |
 
 For example, during BLE failover the connection section can show **BLE** active
 while the Cloud section still contains an older reply saying the stove was online.
 That older reply is retained evidence, not the current connection indicator.
 Missing information is shown as `null`, not a zero reading.
 
-Each Bluetooth update collects one block. Only Ambient temperature, Current mode,
-limited Current state and Alarm are interpreted;
+Each Bluetooth update collects two shared batches: **Live values** and
+**Status** (Bluetooth state registers, not the Cloud Status response).
+[Supported BLE observations and lifetime totals](entities.md#reading-the-support-tables),
+including the maintenance countdown, are interpreted;
 the remaining raw values are retained for diagnosis, not exposed as additional sensors.
-The larger read is experimental and still needs confirmation on physical stoves.
+These reads are experimental and still need confirmation on physical stoves.
+If any requested block fails, the whole live update becomes unavailable.
+Successfully collected blocks keep their own capture times in diagnostics;
+a newer block does not make an older reading fresh.
 An unknown BLE mode makes only Current mode unavailable. A warning is logged once
 per distinct code, and diagnostics retain the original reading; no mode is guessed.
 An unmapped status or alarm code makes only Current state unavailable.

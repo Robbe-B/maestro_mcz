@@ -264,15 +264,16 @@ async def test_malformed_write_echo_fails_without_repeating_the_write(
 
 
 @pytest.mark.parametrize("size", [12, 16, 20, 31, 48])
-async def test_status_block_read_accepts_fragmented_notifications(
-    connected_ble_client, ble_gatt, size
+@pytest.mark.parametrize("address,count,offset", [(800, 67, 6), (700, 30, 9)])
+async def test_measurement_block_read_accepts_fragmented_notifications(
+    connected_ble_client, ble_gatt, size, address, count, offset
 ):
-    """A complete status read must fit existing framing limits and preserve all 67 words."""
+    """Both named measurement blocks must survive encrypted fragments without losing words."""
     # 1. The response contains distinct synthetic words, including signed temperature.
     client = connected_ble_client
-    words = list(range(67))
-    words[6] = 0xFFE0
-    response = b"\x01\x03\x86" + struct.pack(">67H", *words)
+    words = list(range(count))
+    words[offset] = 0xFFE0
+    response = b"\x01\x03" + bytes([count * 2]) + struct.pack(f">{count}H", *words)
 
     async def reply(*args, **kwargs):
         frame = client._build_frame(response)
@@ -283,12 +284,12 @@ async def test_status_block_read_accepts_fragmented_notifications(
 
     ble_gatt.write_gatt_char.side_effect = reply
     # 2. Exercise the actual request, encrypted response and notification assembler.
-    result = await client.read_registers(800, 67)
+    result = await client.read_registers(address, count)
 
     # 3. One request returns every word without retries or speculative limit changes.
     assert result == words
     wire = ble_gatt.write_gatt_char.await_args.args[1]
-    assert client._parse_frame(wire) == bytes.fromhex("010303200043")
+    assert client._parse_frame(wire) == b"\x01\x03" + struct.pack(">HH", address, count)
     ble_gatt.write_gatt_char.assert_awaited_once()
     assert client.is_connected
 
