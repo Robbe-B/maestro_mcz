@@ -46,7 +46,7 @@ presets may not work; use Manual or Auto if that happens.
 
 ✅ Subject to the conditions below. ❌ BLE climate readings and controls are not implemented.
 
-While the [read-only BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
+While the [BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
 is active, this climate entity is unavailable. The standalone
 [Ambient temperature](../ambient-temperature/README.md),
 [Exhaust temperature](../exhaust-temperature/README.md),

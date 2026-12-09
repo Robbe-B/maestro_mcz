@@ -35,6 +35,23 @@ class BleReadingBinding[T]:
             raise ValueError("BLE reading word count must be positive")
 
 
+@dataclass(frozen=True, kw_only=True)
+class BleBooleanSettingBinding(BleReadingBinding[bool]):
+    """Pair a boolean observation with its independently confirmed write address."""
+
+    write_address: int
+
+
+def decode_boolean_word(words: tuple[int, ...]) -> bool:
+    """Decode whole-word enable state, preserving a valid disabled zero."""
+    return words[0] != 0
+
+
+def decode_timer_enabled(words: tuple[int, ...]) -> bool:
+    """Read schedule enable, not a currently active heating interval."""
+    return bool(words[0] & (1 << 6))
+
+
 def decode_signed_tenths(words: tuple[int, ...]) -> float:
     """Decode a signed 16-bit word in tenths of its declared unit."""
     word = words[0]

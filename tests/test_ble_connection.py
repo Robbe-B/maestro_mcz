@@ -619,6 +619,37 @@ async def test_requests_are_serialized_without_repeating_writes(
     assert ble_gatt.write_gatt_char.await_count == 2
 
 
+async def test_information_and_eco_write_share_one_serialized_connection(
+    connected_ble_client, ble_gatt
+):
+    """An hourly information response cannot be mistaken for the acknowledgment of an eco command."""
+    # 1. A full information read is pending when the eco command enters the same client.
+    client = connected_ble_client
+    sent = asyncio.Event()
+    ble_gatt.write_gatt_char.side_effect = lambda *args, **kwargs: sent.set()
+    information = asyncio.create_task(client.read_registers(108, 92))
+    await sent.wait()
+    command = asyncio.create_task(client.write_register(1022, 1))
+    await asyncio.sleep(0)
+    assert ble_gatt.write_gatt_char.await_count == 1
+    notify = ble_gatt.start_notify.await_args.args[1]
+
+    # 2. Complete every information fragment before accepting the separate command echo.
+    frame = client._build_frame(b"\x01\x03\xb8" + b"\x00\x01" * 92)
+    parts = [frame[index : index + 32] for index in range(0, len(frame), 32)]
+    sent.clear()
+    for index, part in enumerate(parts, 1):
+        notify(None, bytearray(b"##" + bytes([len(parts), index]) + part))
+    assert await information == [1] * 92
+    await sent.wait()
+    notify(None, bytearray(client._build_frame(bytes.fromhex("010603fe0001"))))
+    await command
+
+    # 3. The same physical link submitted each operation once and kept their responses separate.
+    assert ble_gatt.write_gatt_char.await_count == 2
+    assert client.is_connected
+
+
 @pytest.mark.parametrize("limit", [20, 31, 32])
 async def test_negotiated_write_limit_never_causes_invented_outbound_fragmentation(
     connected_ble_client, ble_gatt, ble_reply, limit

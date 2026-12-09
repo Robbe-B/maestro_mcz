@@ -25,7 +25,7 @@ observation and history; it is not an adjustable heating target.
 Appears when the stove supplies this reading during setup. If it first becomes available
 later, reload the integration. Live connection loss makes the sensor unavailable.
 
-The [read-only BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
+The [BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
 uses this same sensor. Hardware and firmware compatibility still need testing.
 Bluetooth collects two shared batches, **Live values** and **Status**; this sensor
 uses Live values without making a separate sensor request.

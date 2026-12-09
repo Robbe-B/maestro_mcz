@@ -36,8 +36,8 @@ Home Assistant  <-->  Maestro cloud service  <-->  Your stove
 Home Assistant periodically retrieves cloud data and sends supported commands through the same service. A working connection on one side does not guarantee a working connection on the other; the integration provides separate [cloud and device connection indicators](entities.md#connectivity-and-alarms).
 
 > [!NOTE]
-> Initial setup and all controls require the Maestro cloud. The optional
-> [read-only Bluetooth pilot](configuration.md#bluetooth-discovery-and-pairing-labs)
+> Initial setup and most controls require the Maestro cloud. The optional
+> [Bluetooth pilot](configuration.md#bluetooth-discovery-and-pairing-labs)
 > supports the [documented readings and lifetime totals](entities.md#reading-the-support-tables)
 > on verified M2 stoves; it offers no offline
 > controls. See [Configuration](configuration.md#polling-interval) for polling intervals.

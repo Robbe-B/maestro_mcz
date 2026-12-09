@@ -184,7 +184,16 @@ async def test_boundary_register_is_a_valid_single_read(
 
 
 @pytest.mark.parametrize(
-    ("register", "value"), [(0, 0), (65535, 65535), (0x1234, 0xABCD)]
+    ("register", "value"),
+    [
+        (0, 0),
+        (65535, 65535),
+        (0x1234, 0xABCD),
+        (1022, 0),
+        (1022, 1),
+        (2766, 0),
+        (2766, 1),
+    ],
 )
 async def test_write_requires_exact_echo_and_sends_once(
     connected_ble_client, ble_gatt, ble_reply, register, value
@@ -264,7 +273,9 @@ async def test_malformed_write_echo_fails_without_repeating_the_write(
 
 
 @pytest.mark.parametrize("size", [12, 16, 20, 31, 48])
-@pytest.mark.parametrize("address,count,offset", [(800, 67, 6), (700, 30, 9)])
+@pytest.mark.parametrize(
+    "address,count,offset", [(800, 67, 6), (700, 30, 9), (1000, 48, 22)]
+)
 async def test_measurement_block_read_accepts_fragmented_notifications(
     connected_ble_client, ble_gatt, size, address, count, offset
 ):

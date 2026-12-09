@@ -28,8 +28,8 @@ Every feature page has an M1/M2 table for **Cloud** and **BLE** (Bluetooth).
 that page are met**, not guaranteed on every stove. ❌ means unavailable:
 for Cloud, that generation is excluded; for BLE, support is **not implemented**,
 not a statement about the stove's Bluetooth hardware.
-All commands and almost all readings need the Maestro cloud. The opt-in
-[read-only M2 BLE pilot](configuration.md#bluetooth-discovery-and-pairing-labs)
+Most controls and readings need the Maestro cloud. The opt-in
+[M2 BLE pilot](configuration.md#bluetooth-discovery-and-pairing-labs)
 only supports the standalone [Ambient temperature](entities/ambient-temperature/README.md),
 [Exhaust temperature](entities/exhaust-temperature/README.md) and
 [Current mode](entities/current-mode/README.md) sensors, plus diagnostic
@@ -46,6 +46,9 @@ observation, not preset support. The same pilot also reads the
 It reads [Motherboard firmware](entities/motherboard-firmware/README.md) and
 [Active database](entities/active-database/README.md), plus
 [Panel firmware](entities/panel-firmware/README.md), when connecting and hourly.
+The existing [Start / stop](entities/start-stop/README.md) eco-function and
+[Timer](entities/timer/README.md) saved-schedule switches also work on supported
+M2 models. Main power, schedule editing and clock controls remain Cloud-only.
 Other stove readings, controls and consumption history are unavailable
 while BLE is active; Cloud requests for that stove pause.
 
@@ -176,13 +179,13 @@ estimate, not a live meter or electricity measurement.
 |---|---|
 | [Integration to cloud connection](entities/cloud-connection-status/README.md) | Latest integration-to-Maestro-cloud update for this stove |
 | [Stove to cloud connection](entities/device-connection-status/README.md) | Stove-to-cloud connection reported by Maestro |
-| [Integration to stove BLE connection](entities/bluetooth-connection/README.md) | Actual direct Bluetooth link for the verified M2 read-only pilot |
+| [Integration to stove BLE connection](entities/bluetooth-connection/README.md) | Actual direct Bluetooth link for the verified M2 pilot |
 | [Alarm](entities/alarm/README.md) | Current error indication |
 | [Last alarm code](entities/last-alarm-code/README.md) | Last reported alarm code |
 | [Pellet level low](entities/pellet-level-low/README.md) | Hopper-probe warning |
 | [Alarm reset](entities/alarm-reset/README.md) | Remote reset request, where permitted |
 
-Bluetooth pairing and read-only failover are an opt-in
+Bluetooth pairing and failover are an opt-in
 [Labs feature](configuration.md#bluetooth-discovery-and-pairing-labs).
 Cloud only is the default. A saved mode does not prove a connection; see
 [mode and connection diagnostics](configuration.md#connectivity-and-limitations).

@@ -975,24 +975,16 @@ async def test_mocked_controller_reports_unusable_diagnostics_files(
     # 3. No successful controller or invented words are returned.
 
 
-@pytest.mark.parametrize(
-    ("operation", "args"),
-    [
-        ("write_register", (0, 1)),
-    ],
-)
-async def test_real_ble_controller_explicitly_rejects_unimplemented_operations(
-    mocked_identity, operation, args
-):
-    """The read-only hardware pilot must explicitly reject unsupported control writes."""
-    # 1. The structural real controller implements the same transport-only interface.
-    controller: MaestroBleControllerInterface = MaestroBleController(
-        mocked_identity, lambda: None
-    )
-    # 2. Live writes fail explicitly even though read-only operation now exists.
-    with pytest.raises(NotImplementedError, match="Live BLE .* not implemented"):
-        await getattr(controller, operation)(*args)
-    # 3. No successful transport, feature or dummy reading is reported.
+async def test_real_ble_writes_require_verified_identity(mocked_identity):
+    """A controller must not submit a command until this physical stove has been identified."""
+    # 1. Construction alone does not identify the physical stove.
+    controller = MaestroBleController(mocked_identity, lambda: None)
+    # 2. A command is rejected before reaching the underlying register client.
+    with patch.object(controller._client, "write_register") as write:
+        with pytest.raises(MczBleConnectionError, match="identity"):
+            await controller.write_register(1022, 1)
+        write.assert_not_called()
+    # 3. Supplied metadata is unchanged and no connection has been claimed.
     assert controller.identity == mocked_identity
     assert controller.serial == mocked_identity.serial_number
     assert not controller.is_connected

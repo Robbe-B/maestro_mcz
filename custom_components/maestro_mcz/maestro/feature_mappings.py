@@ -1,172 +1,178 @@
-"""Assemble transport readings for the same shared feature and retained operation.
+"""Join prepared semantic operations without knowing their acquisition or transport."""
 
-Concrete fields, registers and decoders belong to each transport's bindings.
-This composition knows the implemented transports; shared feature contracts do not.
-"""
+from collections.abc import Callable, Sequence
 
-from collections.abc import Callable
-from dataclasses import dataclass, field
-
-from ..transport_failover import TransportFailover
-from .ble import feature_bindings as ble_bindings
-from .ble.binding_types import BleReadingBinding
-from .ble.readings import READING_MAX_AGE, BleReading
-from .features.catalogue import ResolvedFeature, StoveFeatures
-from .features.types import CachedReading, FeatureValue, Reading, SensorReading
+from .features.catalogue import ResolvedFeature
+from .features.errors import FeatureUnavailable
+from .features.types import (
+    CachedReading,
+    CachedSetting,
+    FeatureDefinition,
+    Reading,
+    Setting,
+)
 
 
-@dataclass
-class ConfiguredTransportReading[T: FeatureValue]:
-    """Retain one entity-facing operation while its configured live path changes.
+def compose_reading[T](
+    definition: FeatureDefinition, selected: Callable[[], Reading[T] | None]
+) -> CachedReading[T]:
+    """Adapt only the selected prepared source; unknown never falls through to another."""
 
-    Value and availability callbacks read existing caches only; they neither acquire
-    data nor switch the physical transport.
-    """
+    def available() -> bool:
+        source = selected()
+        return source is not None and source.supported and source.available
 
-    policy: TransportFailover
-    ble: BleReading[T]
-    cloud: Reading[T] | None = None
-    operation: CachedReading[T] = field(init=False)
-
-    def __post_init__(self) -> None:
-        self.operation = CachedReading(
-            self.ble.definition, self._value, self._available
-        )
-
-    def _value(self) -> T | None:
-        if self.policy.phase == "ble":
-            return self.ble.value
+    def value() -> T | None:
+        source = selected()
         return (
-            self.cloud.value
-            if self.policy.phase == "cloud"
-            and self.cloud is not None
-            and self.cloud.available
+            source.value
+            if source is not None and source.supported and source.available
             else None
         )
 
-    def _available(self) -> bool:
-        if self.policy.phase == "ble":
-            return self.ble.available
-        return (
-            self.policy.phase == "cloud"
-            and self.cloud is not None
-            and self.cloud.available
-        )
+    return CachedReading(definition, value, available)
 
 
-def _wire_readings(
-    features: StoveFeatures,
-    policy: TransportFailover,
-    readings: list[ConfiguredTransportReading[FeatureValue]],
-    binary_readings: list[ConfiguredTransportReading[bool]],
-    ble_connected: Callable[[], bool],
-    system_info: list[ConfiguredTransportReading[FeatureValue]],
-) -> None:
-    """Join owned BLE mappings to prepared Cloud operations by semantic identity."""
-    _wire_sensor_readings(
-        features.readings, ble_bindings.SENSOR_READINGS, policy, readings, ble_connected
+def compose_setting[T](
+    definition: FeatureDefinition, selected: Callable[[], Setting[T] | None]
+) -> CachedSetting[T]:
+    """Capture one selected command implementation and never reroute an uncertain write."""
+    reading = compose_reading(definition, selected)
+
+    def writable() -> bool:
+        source = selected()
+        return source is not None and source.supported and source.writable
+
+    async def write(value: T) -> None:
+        source = selected()
+        if source is None or not source.supported or not source.writable:
+            raise FeatureUnavailable("The selected setting is unavailable")
+        await source.set_value(value)
+
+    return CachedSetting(
+        definition, reading.read, reading.is_available, writable, write
     )
-    _wire_sensor_readings(
-        features.system_info,
-        ble_bindings.SYSTEM_INFO_READINGS,
-        policy,
-        system_info,
-        ble_connected,
-        max_age=None,
-    )
-    for binary_binding in ble_bindings.BINARY_READINGS:
-        binary_entry = next(
-            (
-                entry
-                for entry in features.binary_readings
-                if entry.operation.definition.key == binary_binding.feature.key
-                and (
-                    binary_binding.identity_suffix is None
-                    or entry.identity_suffix == binary_binding.identity_suffix
-                )
-            ),
-            None,
-        )
-        binary_operation = _configure_reading(
-            policy,
-            binary_binding,
-            binary_readings,
-            ble_connected,
-            binary_entry.operation if binary_entry is not None else None,
-        )
-        if binary_entry is None:
-            features.binary_readings.append(
-                ResolvedFeature(
-                    binary_operation,
-                    binary_binding.presentation_key,
-                    binary_binding.identity_suffix,
-                )
-            )
-        else:
-            binary_entry.operation = binary_operation
 
 
-def _wire_sensor_readings(
-    entries: list[ResolvedFeature[SensorReading]],
-    bindings: tuple[BleReadingBinding[FeatureValue], ...],
-    policy: TransportFailover,
-    resources: list[ConfiguredTransportReading[FeatureValue]],
-    connected: Callable[[], bool],
-    *,
-    max_age: int | None = READING_MAX_AGE,
-) -> None:
-    """Use the same retained sensor operation for live and independently refreshed information."""
-    for binding in bindings:
-        existing = next(
-            (
-                entry
-                for entry in entries
-                if entry.operation.definition.key == binding.feature.key
-                and (
-                    binding.identity_suffix is None
-                    or entry.identity_suffix == binding.identity_suffix
-                )
-            ),
-            None,
-        )
-        operation = _configure_reading(
-            policy,
-            binding,
-            resources,
-            connected,
-            existing.operation if existing is not None else None,
-            max_age=max_age,
-        )
-        if existing is None:
-            entries.append(
-                ResolvedFeature(
-                    operation, binding.presentation_key, binding.identity_suffix
-                )
-            )
-        else:
-            existing.operation = operation
+class ConfiguredFeature[Operation: Reading[object]]:
+    """Retain one consumer operation over caller-named, already-prepared sources.
 
-
-def _configure_reading[T: FeatureValue](
-    policy: TransportFailover,
-    binding: BleReadingBinding[T],
-    resources: list[ConfiguredTransportReading[T]],
-    ble_connected: Callable[[], bool],
-    cloud: Reading[T] | None,
-    *,
-    max_age: int | None = READING_MAX_AGE,
-) -> CachedReading[T]:
-    """Retain typed operations without making the wire decoder own entity lifecycle.
-
-    Re-enumeration can pass our cached wrapper back as ``cloud``. Keep the original
-    Cloud reader instead of making the wrapper its own fallback.
+    The caller owns selection and catalogue eligibility. Source names have no
+    meaning here; construction, freshness and protocol details stay with sources.
     """
-    configured = next((item for item in resources if item.ble.binding == binding), None)
-    if configured is None:
-        configured = ConfiguredTransportReading(
-            policy, BleReading(binding, ble_connected, max_age=max_age)
+
+    def __init__(
+        self,
+        entry: ResolvedFeature[Operation],
+        active_source: Callable[[], str | None],
+        compose: Callable[
+            [FeatureDefinition, Callable[[], Operation | None]], Operation
+        ],
+    ) -> None:
+        self.key = (
+            entry.operation.definition.key,
+            entry.presentation_key,
+            entry.identity_suffix,
         )
-        resources.append(configured)
-    if cloud is not configured.operation:
-        configured.cloud = cloud
-    return configured.operation
+        self.sources: dict[str, Operation] = {}
+        self.eligible = True
+        self._active_source = active_source
+        self.operation = compose(entry.operation.definition, self._selected)
+
+    def _selected(self) -> Operation | None:
+        name = self._active_source()
+        return self.sources.get(name) if self.eligible and name is not None else None
+
+    def bind_entry(
+        self,
+        entry: ResolvedFeature[Operation] | None,
+        existing_source: str | None,
+        require_existing: bool,
+    ) -> None:
+        """Refresh catalogue eligibility without replacing a source with our wrapper."""
+        self.eligible = not require_existing or entry is not None
+        if existing_source is not None:
+            if entry is None:
+                self.sources.pop(existing_source, None)
+            elif entry.operation is not self.operation:
+                self.sources[existing_source] = entry.operation
+        if entry is not None:
+            entry.operation = self.operation
+
+
+def join_features[Operation: Reading[object]](
+    entries: list[ResolvedFeature[Operation]],
+    prepared: Sequence[ResolvedFeature[Operation]],
+    resources: list[ConfiguredFeature[Operation]],
+    *,
+    source: str,
+    active_source: Callable[[], str | None],
+    compose: Callable[[FeatureDefinition, Callable[[], Operation | None]], Operation],
+    existing_source: str | None = None,
+    require_existing: bool = False,
+) -> None:
+    """Join semantic instances, preserving opaque presentation and registry identities.
+
+    ``existing_source`` names the owner of unwrapped catalogue operations, when
+    integrating into an already-populated catalogue. Passing our own wrapper back
+    must not replace that source. Controls require an eligible catalogue entry;
+    independently observed readings may supply their own discovery entries.
+    Repeated instances are paired in order, never collapsed by semantic key.
+    """
+    used_resources: set[int] = set()
+    used_entries: set[int] = set()
+
+    def find_entry(
+        key: tuple[str, str, str | None],
+    ) -> ResolvedFeature[Operation] | None:
+        return next(
+            (
+                item
+                for item in entries
+                if id(item) not in used_entries
+                and item.operation.definition.key == key[0]
+                and (key[2] is None or item.identity_suffix == key[2])
+            ),
+            None,
+        )
+
+    for candidate in prepared:
+        key = (
+            candidate.operation.definition.key,
+            candidate.presentation_key,
+            candidate.identity_suffix,
+        )
+        configured = next(
+            (
+                item
+                for item in resources
+                if item.key == key and id(item) not in used_resources
+            ),
+            None,
+        )
+        entry = find_entry(key)
+        if configured is None:
+            if require_existing and entry is None:
+                continue
+            configured = ConfiguredFeature(candidate, active_source, compose)
+            resources.append(configured)
+        used_resources.add(id(configured))
+        configured.sources[source] = candidate.operation
+        configured.bind_entry(entry, existing_source, require_existing)
+        if entry is None:
+            if require_existing:
+                continue
+            entry = ResolvedFeature(
+                configured.operation,
+                candidate.presentation_key,
+                candidate.identity_suffix,
+            )
+            entries.append(entry)
+        used_entries.add(id(entry))
+    for configured in resources:
+        if id(configured) not in used_resources:
+            configured.sources.pop(source, None)
+            entry = find_entry(configured.key)
+            configured.bind_entry(entry, existing_source, require_existing)
+            if entry is not None:
+                used_entries.add(id(entry))

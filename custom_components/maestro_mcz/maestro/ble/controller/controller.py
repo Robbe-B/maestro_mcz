@@ -1,4 +1,4 @@
-"""Explicit, serial-verified BLE lifecycle and read-only register access."""
+"""Explicit, serial-verified BLE lifecycle and register access."""
 
 import logging
 import struct
@@ -49,7 +49,7 @@ async def async_identify_stove(device: BLEDevice) -> str:
 
 
 class MaestroBleController(MaestroBleControllerInterface):
-    """Own one verified read-only session; callers explicitly schedule retries."""
+    """Own one verified session; callers explicitly schedule connection retries."""
 
     def __init__(
         self, identity: StoveIdentity, resolve_device: Callable[[], BLEDevice | None]
@@ -141,6 +141,6 @@ class MaestroBleController(MaestroBleControllerInterface):
             self.information = BleData(tuple(blocks.values()))
 
     async def write_register(self, address: int, value: int) -> None:
-        raise NotImplementedError(
-            "Live BLE controller register writes are not implemented"
-        )
+        if not self.is_connected:
+            raise MczBleConnectionError("BLE identity has not been verified")
+        await self._client.write_register(address, value)
