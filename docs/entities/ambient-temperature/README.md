@@ -29,7 +29,7 @@ room target through [Stove climate control](../climate/README.md), when offered.
 Appears when the stove supplies this reading during setup. If it first becomes available
 later, reload the integration. Live connection loss makes the sensor unavailable.
 
-The [read-only BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
+The [BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
 can update this standalone sensor on a verified M2 stove. The reading's decoding
 is established, but physical stove and adapter compatibility still need testing.
 It does not establish a thermostat source or enable the climate control.

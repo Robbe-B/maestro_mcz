@@ -1,6 +1,6 @@
 """Shared feature values, readings, settings and commands."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -74,6 +74,21 @@ class Setting[T](Reading[T], Protocol):
     def writable(self) -> bool: ...
 
     async def set_value(self, value: T) -> None: ...
+
+
+@dataclass(frozen=True)
+class CachedSetting[T](CachedReading[T]):
+    """Adapt cached observations and an explicitly supplied command operation."""
+
+    can_write: Callable[[], bool]
+    write: Callable[[T], Awaitable[None]]
+
+    @property
+    def writable(self) -> bool:
+        return self.can_write()
+
+    async def set_value(self, value: T) -> None:
+        await self.write(value)
 
 
 class SensorReading(Reading[FeatureValue], Protocol):

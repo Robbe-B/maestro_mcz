@@ -34,7 +34,7 @@ for the checks to make before considering a reset.
 Appears when the stove supplies the error reading. Missing data stays unknown; live
 connection loss makes it unavailable.
 
-The [read-only BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
+The [BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
 can update this same warning on a verified M2 stove. Hardware and firmware
 compatibility still need testing. It reports an active error, not its code or
 a safety assessment, and does not enable alarm reset. The screenshot shows the

@@ -34,7 +34,8 @@ class MeasurementBlock:
 # 813: low byte maximum power, high byte brushless gearmotor unlock phase.
 # 814: current mode (0 manual, 1 auto, 2 overnight, 3 comfort, 4 turbo).
 # 815..817: power time, cycle time, data-bank count (time units unconfirmed).
-# 818..819: 32-bit flags, low word first. Word 819 bits 5/8/10 label hot startup,
+# 818..819: 32-bit flags, low word first. Word 818 bit 6 is schedule enable.
+#           Word 819 bits 5/8/10 label hot startup,
 #           air cleaning in progress/cleaning in progress; other bits unconfirmed here.
 # 820..821: lifetime ignition count; 822..831: lifetime work times 1..5,
 #           consecutive two-word minute counters, low word first;
@@ -69,7 +70,27 @@ STATUS_BLOCK = MeasurementBlock("Status", STATUS_REGISTER, STATUS_WORD_COUNT)
 # Other labels do not establish units,
 # scaling, supported controls or equivalence to Cloud fields.
 LIVE_VALUES_BLOCK = MeasurementBlock("Live values", 700, 30)
-MEASUREMENT_BLOCKS = (STATUS_BLOCK, LIVE_VALUES_BLOCK)
+# Operational settings cover language, mode, power, temperature, fans, display
+# and HYDRO configuration. These labels do not grant controls:
+# 1000..1002: language, operating mode, temperature display unit.
+# 1003..1007: manual power setting, silent enable, daylight-saving enable,
+#            continuous auger mode, 12/24-hour display.
+# 1008..1010: display brightness, standby delay, buzzer tones.
+# 1011..1014: room negative/positive hysteresis, eco negative/positive hysteresis.
+# 1015..1017: room temperature settings 1..3.
+# 1018..1021: fan settings 1..4; 1022: eco Start / stop enable.
+# 1023..1026: pellet-level sensor, brazier cleaning, room input, display parallel mode.
+# 1027..1030: pump-on minimum temperature, boiler negative/positive hysteresis,
+#            boiler temperature setting.
+# 1031..1034: storage-tank setting, negative/positive hysteresis, hot-water setting.
+# 1035..1038: temperature inputs 2/3, flow input, summer/winter setting.
+# 1039..1043: maximum HYDRO power, buffer negative/positive hysteresis,
+#            buffer setting, installation configuration.
+# 1044..1047: boiler/storage-tank differential, boiler/buffer differential,
+#            auxiliary relay configuration, boiler consent-temperature threshold.
+# Only eco enable is decoded; other fields, scaling and controls remain out of scope.
+OPERATIONAL_SETTINGS_BLOCK = MeasurementBlock("Operational settings", 1000, 48)
+MEASUREMENT_BLOCKS = (STATUS_BLOCK, LIVE_VALUES_BLOCK, OPERATIONAL_SETTINGS_BLOCK)
 
 # Component information, acquired on verified connection and hourly while BLE is active:
 # 108..115: motherboard name; 116..123: bootloader name; 124..131: bootloader version.

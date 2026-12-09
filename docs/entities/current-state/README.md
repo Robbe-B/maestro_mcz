@@ -38,7 +38,7 @@ later, reload the integration. Live connection loss makes the sensor unavailable
 For a label that needs reporting, see
 [untranslated states](../../troubleshooting.md#current-state-is-not-translated).
 
-The [read-only BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
+The [BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
 reports Power on, Off, Standby, Working, On, Cold test and Feed screw loading.
 During startup it shows Startup check, Cleaning, Loading phase, Startup phase 1 or 2,
 Stabilization or Anti-condensation phase. Unrecognized startup detail keeps the

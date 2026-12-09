@@ -26,9 +26,14 @@ or disable it.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ M1 has no BLE support.
 
 Available when your model provides a timer setting. Switching it on does not mean the
 stove is heating now.
+
+BLE control is experimental and requires an enabled, verified M2 pairing and
+a [BLE connection mode](../../configuration.md#bluetooth-discovery-and-pairing-labs).
+It changes only whether the saved schedule is enabled. Schedule editing and
+clock controls remain Cloud-only; use Cloud mode to edit them in the official app.

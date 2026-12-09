@@ -68,7 +68,7 @@ After correcting a connection problem, try reloading the account entry from **Se
 
 ### Bluetooth pilot and recovery
 
-The pilot is experimental and read-only. With BLE connected, only the standalone
+The pilot is experimental. With BLE connected, the standalone
 **Ambient temperature**, **Exhaust temperature**, **Board temperature**,
 **Auger screw speed**, **Exhaust fan speed** and **Current mode** sensors, limited
 [Current state](entities/current-state/README.md) and the **Alarm** warning
@@ -76,7 +76,10 @@ and the [lifetime totals](entities.md#lifetime-statistics) and
 [Next maintenance](entities/next-maintenance/README.md) countdown are supported,
 along with [Motherboard firmware](entities/motherboard-firmware/README.md) and
 [Active database](entities/active-database/README.md) and
-[Panel firmware](entities/panel-firmware/README.md). These information readings
+[Panel firmware](entities/panel-firmware/README.md). The existing
+[Start / stop](entities/start-stop/README.md) eco switch and
+[Timer](entities/timer/README.md) saved-schedule switch also work on supported models.
+No main power or schedule editing is provided over BLE. These information readings
 refresh on connection and hourly. Current mode
 does not enable preset changes. Other stove entities, including
 climate controls and consumption history, are unavailable rather than
@@ -125,7 +128,7 @@ and whether the feature applies to your model and operating mode.
 [Date & time](entities/date-time/README.md) is intentionally disabled by default.
 The [entity index](entities.md) links to a support table and model or equipment
 conditions for each feature. The BLE pilot supports the
-[listed read-only observations and information](entities.md#reading-the-support-tables),
+[listed BLE observations, information and switches](entities.md#reading-the-support-tables),
 not other readings or controls.
 
 Controls need valid adjustment limits or choices from the stove. If these are

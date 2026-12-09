@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from importlib.util import resolve_name
 from pathlib import Path
-from unittest.mock import PropertyMock, patch
+from unittest.mock import AsyncMock, PropertyMock, patch
 
 import pytest
 
@@ -29,7 +29,9 @@ from custom_components.maestro_mcz.maestro.cloud.model_features import (
 )
 from custom_components.maestro_mcz.maestro.cloud.model_metadata import SavedModelRequest
 from custom_components.maestro_mcz.maestro.feature_mappings import (
-    _wire_readings,
+    compose_reading,
+    compose_setting,
+    join_features,
 )
 from custom_components.maestro_mcz.maestro.features.catalogue import (
     ResolvedFeature,
@@ -43,12 +45,15 @@ from custom_components.maestro_mcz.maestro.features.installation import (
 )
 from custom_components.maestro_mcz.maestro.features.types import (
     CachedReading,
+    CachedSetting,
     FeatureDefinition,
     NumericRange,
 )
+from custom_components.maestro_mcz.maestro.features.unavailable import (
+    UnavailableSetting,
+)
 from custom_components.maestro_mcz.maestro.stove import MaestroStove
 from custom_components.maestro_mcz.model_cache import ModelCache
-from custom_components.maestro_mcz.transport_failover import TransportFailover
 
 
 @pytest.mark.parametrize("owner", ["cloud", "ble", "features"])
@@ -92,89 +97,215 @@ def test_transport_and_shared_modules_keep_dependency_direction(owner):
     assert forbidden_imports == []
 
 
-@pytest.mark.parametrize("with_cloud", [False, True])
-def test_mapping_assembly_retains_all_owned_readings_without_io(with_cloud):
-    """All implemented observations share stable operations, with or without prepared Cloud readings."""
-    # 1. Cloud supplies prepared readings; BLE mappings remain in their own collection.
-    features = StoveFeatures()
-    if with_cloud:
-        for binding in ble_bindings.SENSOR_READINGS:
-            features.readings.append(
-                ResolvedFeature(
-                    CachedReading(binding.feature, lambda: 12, lambda: True),
-                    binding.presentation_key,
-                    binding.identity_suffix,
-                )
+@pytest.mark.parametrize(
+    "key,values",
+    [
+        ("room_temperature", (0.0, 12.5, 23.0)),
+        ("alarm", (False, True, False)),
+    ],
+)
+@pytest.mark.parametrize("suffixes", [("left", "right"), (None, None)])
+def test_prepared_readings_select_three_sources_without_replacing_instances(
+    key, values, suffixes
+):
+    """Scalar and binary observations must accept a third source without assuming any transport or collapsing repeated instances."""
+    # 1. Two instances share one semantic key, but keep distinct consumer identities.
+    definition = FEATURES[key]
+    entries = []
+    resources = []
+    active = "first"
+    sources = {}
+    for name, value in zip(("first", "second", "third"), values, strict=True):
+        sources[name] = [
+            ResolvedFeature(
+                CachedReading(definition, lambda value=value: value, lambda: True),
+                "opaque-presentation",
+                suffix,
             )
-        for binding in ble_bindings.BINARY_READINGS:
-            features.binary_readings.append(
-                ResolvedFeature(
-                    CachedReading(binding.feature, lambda: False, lambda: True),
-                    binding.presentation_key,
-                    binding.identity_suffix,
-                )
-            )
-    cloud_entries = (*features.readings, *features.binary_readings)
-    cloud_operations = [
-        entry.operation for entry in (*features.readings, *features.binary_readings)
-    ]
-    policy = TransportFailover()
-    readings = []
-    binary_readings = []
-    system_info = []
-
-    # 2. Assemble twice, as after a refresh, retaining the same prepared operations.
-    _wire_readings(
-        features, policy, readings, binary_readings, lambda: False, system_info
-    )
-    entries = (*features.readings, *features.binary_readings)
-    operations = [entry.operation for entry in entries]
-    _wire_readings(
-        features, policy, readings, binary_readings, lambda: False, system_info
-    )
-    retained_entries = (
-        *features.readings,
-        *features.binary_readings,
-    )
-
-    # 3. Each shared feature keeps its owned mapping, presentation and operation.
-    for original, retained in zip(entries, retained_entries, strict=True):
-        assert retained is original
-    if with_cloud:
-        for original, retained in zip(cloud_entries, retained_entries, strict=True):
-            assert retained is original
-    configured = (*readings, *binary_readings)
-    bindings = (
-        *ble_bindings.SENSOR_READINGS,
-        *ble_bindings.BINARY_READINGS,
-    )
-    cloud_bindings = (
-        *feature_bindings.SENSOR_READINGS,
-        *feature_bindings.BINARY_READINGS,
-    )
-    assert len(configured) == 16
-    assert len(features.readings) == 15
-    assert len(features.binary_readings) == 1
-    for index, (entry, resource, binding) in enumerate(
-        zip(entries, configured, bindings, strict=True)
-    ):
-        cloud_binding = next(
-            item for item in cloud_bindings if item.feature.key == binding.feature.key
+            for suffix in suffixes
+        ]
+        join_features(
+            entries,
+            sources[name],
+            resources,
+            source=name,
+            active_source=lambda: active,
+            compose=compose_reading,
         )
-        assert binding.feature is cloud_binding.feature
-        assert resource.ble.binding is binding
-        assert entry.operation is resource.operation
-        assert entry.operation.definition is FEATURES[binding.feature.key]
-        assert entry.presentation_key == binding.presentation_key
-        assert entry.identity_suffix == binding.identity_suffix
-        assert entry.operation is operations[index]
-        if with_cloud:
-            assert resource.cloud is cloud_operations[index]
-            assert entry.operation.value == cloud_operations[index].value
-        else:
-            assert resource.cloud is None
-            assert entry.operation.value is None
-        assert resource.ble.data.registers == ()
+    retained = [entry.operation for entry in entries]
+
+    # 2. Each source supplies its own cached observation, including valid zero/false.
+    for name, expected in zip(("first", "second", "third"), values, strict=True):
+        active = name
+        assert [entry.operation.value for entry in entries] == [expected, expected]
+        assert all(entry.operation.available for entry in entries)
+    join_features(
+        entries,
+        sources["third"],
+        resources,
+        source="third",
+        active_source=lambda: active,
+        compose=compose_reading,
+    )
+
+    # 3. Enumeration and removal preserve instances; a missing selected source never falls back.
+    assert [entry.identity_suffix for entry in entries] == list(suffixes)
+    assert all(
+        entry.operation is old for entry, old in zip(entries, retained, strict=True)
+    )
+    join_features(
+        entries,
+        [],
+        resources,
+        source="third",
+        active_source=lambda: active,
+        compose=compose_reading,
+    )
+    assert all(entry.operation.value is None for entry in entries)
+    assert all(not entry.operation.available for entry in entries)
+    active = None
+    assert all(not entry.operation.available for entry in entries)
+
+
+@dataclass(frozen=True)
+class PreparedNumber(CachedSetting[float]):
+    """An in-memory numeric source has real bounds, without protocol or HA dependencies."""
+
+    bounds: NumericRange
+
+
+async def test_prepared_numeric_settings_use_three_sources_and_capture_one_write():
+    """The shared setting composition must accept numeric commands and never replay after selection changes mid-write."""
+    # 1. A declared numeric setting has three independent prepared implementations.
+    definition = FEATURES["room_setpoint_1"]
+    active = "third"
+    entries = []
+    resources = []
+    writers = [AsyncMock() for _ in range(3)]
+    for name, value, write in zip(
+        ("first", "second", "third"), (18.0, 20.0, 22.5), writers, strict=True
+    ):
+        prepared = PreparedNumber(
+            definition,
+            lambda value=value: value,
+            lambda: True,
+            lambda: True,
+            write,
+            NumericRange(5, 35),
+        )
+        candidate = ResolvedFeature(prepared, "temperature-control", "room-one")
+        if not entries:
+            entries.append(candidate)
+        join_features(
+            entries,
+            [candidate],
+            resources,
+            source=name,
+            active_source=lambda: active,
+            compose=compose_setting,
+            require_existing=True,
+        )
+    operation = entries[0].operation
+    assert operation.value == 22.5
+    assert operation.writable
+    await operation.set_value(21.5)
+    writers[2].assert_awaited_once_with(21.5)
+    writers[0].assert_not_called()
+    writers[1].assert_not_called()
+
+    # 2. An uncertain third-source command changes selection before reporting its failure.
+    async def uncertain(value):
+        nonlocal active
+        active = "first"
+        raise TimeoutError("Uncertain write")
+
+    writers[2].side_effect = uncertain
+    with pytest.raises(TimeoutError, match="Uncertain"):
+        await operation.set_value(19.5)
+
+    # 3. Failure is exposed without retry; subsequent reads follow the new selector normally.
+    writers[0].assert_not_called()
+    writers[1].assert_not_called()
+    assert writers[2].await_count == 2
+    assert operation.value == 18.0
+    active = None
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_value(20.0)
+
+    # 4. Losing both a prepared source and the catalogue declaration cannot keep another source eligible.
+    entries.clear()
+    active = "first"
+    join_features(
+        entries,
+        [],
+        resources,
+        source="third",
+        active_source=lambda: active,
+        compose=compose_setting,
+        require_existing=True,
+    )
+    assert not operation.available
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_value(20.0)
+
+
+async def test_prepared_setting_eligibility_does_not_depend_on_another_source():
+    """A model-only declaration grants catalogue eligibility, not another transport's implementation or permission after removal."""
+    # 1. The catalogue declares a boolean setting without any initial transport implementation.
+    definition = FEATURES["start_stop"]
+    declaration = UnavailableSetting[bool](definition)
+    entries = [ResolvedFeature(declaration, "opaque-control", "instance")]
+    writer = AsyncMock()
+    available = True
+    prepared = [
+        ResolvedFeature(
+            CachedSetting(
+                definition, lambda: False, lambda: available, lambda: available, writer
+            ),
+            "opaque-control",
+            "instance",
+        )
+    ]
+    resources = []
+
+    def assemble():
+        join_features(
+            entries,
+            prepared,
+            resources,
+            source="third",
+            existing_source="metadata",
+            active_source=lambda: "third",
+            compose=compose_setting,
+            require_existing=True,
+        )
+
+    assemble()
+    retained = entries[0].operation
+    assert not declaration.supported
+    assert retained.available
+    await retained.set_value(True)
+    writer.assert_awaited_once_with(True)
+
+    # 2. A missing selected observation and a genuine catalogue removal each block writes.
+    available = False
+    assert not retained.available
+    with pytest.raises(FeatureUnavailable):
+        await retained.set_value(True)
+    available = True
+    entries.clear()
+    assemble()
+    assert not entries
+    assert not retained.available
+    with pytest.raises(FeatureUnavailable):
+        await retained.set_value(True)
+
+    # 3. Restoring the model declaration reuses the same retained consumer, never the unavailable placeholder.
+    entries.append(ResolvedFeature(declaration, "opaque-control", "instance"))
+    assemble()
+    assert entries[0].operation is retained
+    assert retained.available
+    assert writer.await_count == 1
 
 
 @pytest.mark.parametrize("generation", [StoveGeneration.M1, StoveGeneration.M2_PLUS])

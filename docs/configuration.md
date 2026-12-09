@@ -18,7 +18,7 @@ If a stove is missing, verify that it appears under the same account in the offi
 After setting up your Maestro account, open **Settings > System > Labs** and turn
 on **Bluetooth discovery and pairing** under **Maestro MCZ**. It is off by default,
 and changes take effect without restarting Home Assistant. This enables an
-**experimental, read-only failover pilot for M2 stoves**; M1 remains Cloud-only.
+**experimental failover pilot for M2 stoves**; M1 remains Cloud-only.
 
 Home Assistant needs a working Bluetooth adapter or proxy to discover nearby
 stoves. Turning the Labs feature on also activates previously saved explicit
@@ -47,11 +47,13 @@ asks you to choose a connection preference:
 > [!WARNING]
 > While BLE is active, only the [supported BLE readings and lifetime totals](entities.md#reading-the-support-tables)
 > work, including **Next maintenance**, **Motherboard firmware**, **Active database** and **Panel firmware**.
+> The existing **Start / stop** eco-function and **Timer** saved-schedule switches
+> also work when your model supports them. No main power or schedule-editing control is provided over BLE.
 > Current state includes Standby, startup phases, shutdown, cooling and known alarms, but not Cloud's hot/cold variants, power levels or special cleaning/shutdown labels; see its [limits](entities/current-state/README.md).
 > Current mode is a read-only observation, not support for changing presets.
 > All other stove readings and commands are unavailable, rather than displaying
-> old Cloud values or silently using Cloud. No BLE controls or thermostat-source
-> guesses are implemented. The stove stops normal Cloud uploads, so the official
+> old Cloud values or silently using Cloud. No thermostat-source guesses are
+> implemented. The stove stops normal Cloud uploads, so the official
 > MCZ app cannot show current status or control it remotely. This stove's Cloud
 > updates, consumption history and lifetime-statistics requests also pause.
 
@@ -166,7 +168,8 @@ or a nearby advertisement is not an active BLE connection. Cloud indicators
 cannot establish current stove status while BLE suppresses Cloud updates.
 
 Cloud outages, internet problems, or changes to the Maestro service can interrupt control.
-There are no BLE commands, even when the BLE connection indicator is Connected.
+BLE supports only the existing eco **Start / stop** and **Timer** switches;
+other controls still require Cloud.
 Not every official app feature is available. See
 [pilot troubleshooting and diagnostics](troubleshooting.md#bluetooth-pilot-and-recovery).
 

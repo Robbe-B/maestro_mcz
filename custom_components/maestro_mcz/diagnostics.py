@@ -29,9 +29,10 @@ from .coordinator import (
     StoveTransportState,
 )
 from .maestro.ble.data import SERIAL_REGISTER, SERIAL_WORD_COUNT, BleData
+from .maestro.ble.readings import BleReading
 from .maestro.diagnostics_formats import CURRENT_DIAGNOSTICS_VERSION
-from .maestro.feature_mappings import ConfiguredTransportReading
-from .maestro.features.types import FeatureValue
+from .maestro.feature_mappings import ConfiguredFeature
+from .maestro.features.types import FeatureValue, Reading
 from .maestro.stove import MaestroStove
 
 CONFIG_FIELDS_TO_REDACT = [
@@ -96,13 +97,16 @@ def _connection_diagnostics(
     }
 
 
-def _decoded_readings[T: FeatureValue](
-    readings: Sequence[ConfiguredTransportReading[T]], data: BleData
+def _decoded_readings[Operation: Reading[FeatureValue]](
+    readings: Sequence[ConfiguredFeature[Operation]], data: BleData
 ) -> dict[str, Any]:
     """Decode retained evidence through the same typed bindings as live readings."""
     decoded = {}
     for configured in readings:
-        binding = configured.ble.binding
+        reading = configured.sources.get("ble")
+        if not isinstance(reading, BleReading):
+            continue
+        binding = reading.binding
         block = data.block_for(binding.address, binding.word_count)
         decoded[binding.feature.key] = (
             {
@@ -135,8 +139,8 @@ def _ble_diagnostics(
                 "captured_at": data.captured_at.isoformat(),
                 "age_seconds": (captured_at - data.captured_at).total_seconds(),
                 "available": any(
-                    (configured.ble.data is data or configured.ble.data is information)
-                    and configured.ble.available
+                    (configured.data is data or configured.data is information)
+                    and configured.available
                     for configured in state.iter_readings()
                 ),
                 "registers": [

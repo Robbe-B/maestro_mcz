@@ -1,9 +1,9 @@
 """Live availability for BLE bindings over an already-collected measurement batch."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 
-from ..features.types import FeatureDefinition
+from ..features.types import FeatureDefinition, Reading
 from .binding_types import BleReadingBinding
 from .data import BleData
 
@@ -56,3 +56,23 @@ class BleReading[T]:
         if not self.available:
             return None
         return self.data.read(self.binding)
+
+
+def prepare_readings[T](
+    bindings: Sequence[BleReadingBinding[T]],
+    connected: Callable[[], bool],
+    previous: Iterable[Reading[T]],
+    *,
+    information: bool = False,
+) -> list[BleReading[T]]:
+    """Retain BLE cache owners across enumeration; information owns a separate freshness policy."""
+    retained = [item for item in previous if isinstance(item, BleReading)]
+    prepared = []
+    for binding in bindings:
+        reading = next((item for item in retained if item.binding == binding), None)
+        if reading is None:
+            reading = BleReading(
+                binding, connected, max_age=None if information else READING_MAX_AGE
+            )
+        prepared.append(reading)
+    return prepared

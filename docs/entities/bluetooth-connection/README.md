@@ -13,7 +13,7 @@ and saved the link for an M2 stove.
 *Home Assistant dark-theme example with sample data.*
 
 The screenshot shows an inactive connection. **Connected** means the integration
-owns a live Bluetooth link for the experimental read-only pilot.
+owns a live Bluetooth link for the experimental pilot.
 Saving Bluetooth details, seeing a nearby stove or completing the setup check
 does not mean it is connected.
 It stays available when the cloud fails so you can still see this distinction.

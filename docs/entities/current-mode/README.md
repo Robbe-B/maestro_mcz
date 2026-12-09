@@ -26,7 +26,7 @@ reported. An unknown BLE mode makes only this sensor unavailable.
 Appears when the stove supplies this reading during setup. If it first becomes available
 later, reload the integration. Live connection loss makes the sensor unavailable.
 
-The [read-only BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
+The [BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
 can update this same sensor on a verified M2 stove. Physical stove and adapter
 compatibility still need testing. Unknown modes are logged once per distinct
 code; the original reading is retained in diagnostics. The screenshot shows the

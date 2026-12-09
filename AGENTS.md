@@ -11,8 +11,9 @@ transports. Acquisition timing belongs to transports and the coordinator;
 missing or unsupported observations must not fabricate equivalence.
 
 **Concrete Cloud mappings belong in Cloud; concrete BLE mappings belong in BLE.
-Keep `maestro/feature_mappings.py` as the active assembly point, not a home for
-either transport's declarations. Shared feature contracts know neither.**
+Keep `maestro/feature_mappings.py` as the transport-independent prepared-operation
+assembly point, not a home for either transport's declarations. Shared feature
+contracts know neither.**
 
 Ownership-table paths are relative to `custom_components/maestro_mcz/`.
 Elsewhere, `cloud/`, `ble/` and `features/` refer to subdirectories of `maestro/`.
@@ -25,7 +26,7 @@ Elsewhere, `cloud/`, `ble/` and `features/` refer to subdirectories of `maestro/
 | `maestro/cloud/feature_bindings.py` | Construct ordered Cloud field/command mappings, sources, aliases, generation and installation restrictions using Cloud-owned types. |
 | `maestro/ble/feature_bindings.py` | Construct ordered BLE register/span/decoder mappings using BLE-owned types. |
 | Each transport's `binding_types.py` | Its own mapping types and interpretation helpers; never require another transport's interface. |
-| `maestro/feature_mappings.py` | Reference owned mappings and join them to prepared operations by shared semantic identity, retaining the entity-facing cached operation. |
+| `maestro/feature_mappings.py` | Join prepared `Reading[T]`/`Setting[T]` sources by semantic instance, retaining cached operations with a supplied active-source selector; no concrete transport imports, slots, construction or policy phases. |
 | `maestro/cloud/model_features.py` | Interpret fresh or validated saved Cloud models once; attach Cloud implementations through private command-to-entry references. |
 | `maestro/stove.py` | Physical identity, configured features and injected connection views; no Cloud DTOs, transport construction or HA presentation. |
 | `coordinator.py` | Runtime composition, eligibility, HA polling, failover execution, physical resources, post-command refresh and device-registry synchronization. |
@@ -36,9 +37,13 @@ feature through the binding's keyword-only `feature` field; the shared reading
 operation still exposes `definition`. Equivalent ordered reading collections
 are `SENSOR_READINGS` and `BINARY_READINGS`; keep distinct supported/legacy control
 groups separate. Named mappings need no transport suffix inside their owner.
-Assembly may know the implemented transports for wiring, but must not
-construct Cloud fields/source/alias/generation rules or BLE addresses/spans/
-decoders. Transports must not import their declarations back from assembly.
+The coordinator wires implemented transports and adapts policy to a source selector;
+adding a transport must not require changes in `feature_mappings.py`. Transport
+owners prepare and retain their readers, commands and freshness rules. Generic
+assembly selects one caller-named source, never infers eligibility from a Cloud
+implementation or reroutes a failed write. Catalogue eligibility remains explicit.
+Composition must not construct Cloud fields/source/alias/generation rules or BLE
+addresses/spans/decoders. Transports must not import their declarations back from assembly.
 Generic consumers must not branch on sensor identity or interpret wire metadata.
 
 Use existing `ResolvedFeature`, `StoveFeatures` and reading contracts. Preserve
@@ -216,9 +221,16 @@ shipped locales** aligned whenever text/keys change, including placeholders.
 
 # BLE protocol and acquisition
 
-BLE is experimental and read-only: implemented observations are declared in
+BLE is experimental: implemented observations and boolean settings are declared in
 `ble/feature_bindings.py`, not implied by captured words or model metadata.
 No reading grants control writes, thermostat probe selection or another family.
+Only eco Start / stop and existing-schedule Timer enable have implemented writes.
+Their ordinary `Setting[bool]`/switch identities remain unchanged; no power control
+or schedule editing is implied. `BleBooleanSettingBinding` declares independent
+read and write addresses; `ble/settings.py` sends one acknowledged 0/1 word.
+Composition retains one `CachedSetting`, preserves model support and selects one
+command path. Never retry or fall back after an uncertain write. Mode/unload
+changes join the bounded command via the existing transport lifecycle lock.
 Hardware, firmware source/sentinel validity and larger-read support remain
 provisional; do not invent numeric cutoffs or claim verified compatibility.
 
@@ -242,8 +254,9 @@ provisional; do not invent numeric cutoffs or claim verified compatibility.
   cancellation-safe; expose failures and retain ownership rather than allow
   overlapping physical clients. Respect negotiated write-without-response limits;
   there is no verified outbound fragmentation protocol, so do not invent splitting.
-- `MaestroBleController` verifies the exact serial and owns one read-only session;
-  writes raise `NotImplementedError`. `BleRegisterValues` contains unsigned words,
+- `MaestroBleController` verifies the exact serial and owns one session;
+  writes use the existing serialized client and exact function-06 echo.
+  Mocked controllers still reject writes. `BleRegisterValues` contains unsigned words,
   address, capture time and origin, not feature meanings, units or support.
   `async_read_serial_number` owns the serial span/low-byte-first ASCII decoding.
   `async_identify_stove` owns temporary connect/identify/disconnect and failed or
@@ -253,12 +266,16 @@ provisional; do not invent numeric cutoffs or claim verified compatibility.
 ## Cached batches and decoding
 
 `ble/data.py` owns immutable captures and named acquisition blocks: **Status state
-registers 800/count67** and **Live values 700/count30**, distinct from Cloud
+registers 800/count67**, **Live values 700/count30** and **Operational settings
+1000/count48**, distinct from Cloud
 State/Status endpoints. Read each once per update at the existing cadence;
 bindings select exact slices, never additional requests. Keep block definitions
 separate from semantic features. `BleData` has generic lookup/supplied-binding
 decoding, not named sensor properties; `ble/readings.py` applies live availability
 without I/O.
+Eco readback is word 1022, with writes at the same address. Timer readback is
+word 818 bit 6 in the low-word-first flags span; writes enable the stored schedule
+at word 2766. No schedule or clock blocks are acquired for this switch.
 
 Component information **108/count92** and database information **1991/count8**
 use the same verified BLE controller, acquired at connection and hourly while BLE
@@ -357,7 +374,7 @@ Labs files. Subscriptions belong to component/flow lifecycle and must be release
   activate with Labs and must not be rewritten to the default.
 - Native options atomically changes only the selected stove's preference,
   preserving concurrent other-stove edits and discovery/account fields. Explain
-  activation/read-only limits in all locales.
+  activation and the limited readings/switches in all locales.
 - Keep discovery keys on the account entry despite username entry identity and
   address discovery identity. Permitted device removal clears only that stove's
   association/key, then requests targeted rediscovery through HA's running manager.
@@ -505,7 +522,8 @@ or this contributor file.
 - Use purpose/entity type, AIR/HYDRO applicability, example, optional usage, then
   support/limits as the reading order. Keep headings descriptive and pages short.
   Use small ✅/❌ support tables with nearby model/equipment conditions; BLE is an
-  experimental read-only pilot, not local controls or verified hardware support.
+  experimental pilot with only the declared observations and eco/Timer switches,
+  not complete local control or verified hardware support.
 - Give each logical entity page a meaningful, correctly named screenshot beside
   it. Review captures when names/controls/options/presets/display behavior change;
   replace affected ones, not unrelated backend captures, and remove superseded

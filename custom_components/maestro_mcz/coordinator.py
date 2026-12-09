@@ -40,9 +40,12 @@ from .const import (
     BleConnectionPreference,
 )
 from .device import get_device_info
+from .maestro.ble import feature_bindings as ble_bindings
 from .maestro.ble.ble_client import MczBleConnectionError, MczBleProtocolError
 from .maestro.ble.controller.controller import MaestroBleController
 from .maestro.ble.data import MEASUREMENT_BLOCKS, BleData
+from .maestro.ble.readings import BleReading, prepare_readings
+from .maestro.ble.settings import prepare_settings
 from .maestro.cloud.account import MaestroAccount
 from .maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
@@ -54,9 +57,15 @@ from .maestro.cloud.model_matching import BleModelEligibility, get_ble_model_eli
 from .maestro.cloud.model_metadata import SavedModelDefinition, SavedModelError
 from .maestro.cloud.stove import CloudStove
 from .maestro.connection import TransportConnectionStatus
-from .maestro.feature_mappings import ConfiguredTransportReading, _wire_readings
+from .maestro.feature_mappings import (
+    ConfiguredFeature,
+    compose_reading,
+    compose_setting,
+    join_features,
+)
+from .maestro.features.catalogue import ResolvedFeature
 from .maestro.features.errors import FeatureUnavailable
-from .maestro.features.types import FeatureValue
+from .maestro.features.types import FeatureValue, Reading, SensorReading, Setting
 from .maestro.stove import MaestroStove
 from .transport_failover import TransportFailover
 
@@ -71,35 +80,37 @@ class StoveTransportState(TransportFailover):
     """Composition resources for one optional policy, not another stove or catalogue."""
 
     controller: MaestroBleController | None = None
-    readings: list[ConfiguredTransportReading[FeatureValue]] = field(
+    readings: list[ConfiguredFeature[SensorReading]] = field(default_factory=list)
+    binary_readings: list[ConfiguredFeature[Reading[bool]]] = field(
         default_factory=list
     )
-    binary_readings: list[ConfiguredTransportReading[bool]] = field(
-        default_factory=list
-    )
-    system_info: list[ConfiguredTransportReading[FeatureValue]] = field(
-        default_factory=list
-    )
+    system_info: list[ConfiguredFeature[SensorReading]] = field(default_factory=list)
+    settings: list[ConfiguredFeature[Setting[bool]]] = field(default_factory=list)
     information_acquisition: MczInformationAcquisitionCoordinator | None = None
     task: asyncio.Task[None] | None = None
     owns_ble: bool = False
 
     def iter_readings(
         self,
-    ) -> Iterator[
-        ConfiguredTransportReading[FeatureValue] | ConfiguredTransportReading[bool]
-    ]:
+    ) -> Iterator[BleReading[FeatureValue]]:
         yield from self.iter_measurements()
-        yield from self.system_info
+        for configured in self.system_info:
+            source = configured.sources.get("ble")
+            if isinstance(source, BleReading):
+                yield source
 
     def iter_measurements(
         self,
-    ) -> Iterator[
-        ConfiguredTransportReading[FeatureValue] | ConfiguredTransportReading[bool]
-    ]:
+    ) -> Iterator[BleReading[FeatureValue]]:
         """Select the operations published atomically from the recurring live batches."""
-        yield from self.readings
-        yield from self.binary_readings
+        sources: list[Reading[FeatureValue] | None] = [
+            *(item.sources.get("ble") for item in self.readings),
+            *(item.sources.get("ble") for item in self.binary_readings),
+            *(item.sources.get("ble") for item in self.settings),
+        ]
+        for source in sources:
+            if isinstance(source, BleReading):
+                yield source
 
 
 def _create_stove(
@@ -346,7 +357,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         if state.information_acquisition is not None:
             await state.information_acquisition.async_pause()
         for configured in state.iter_readings():
-            configured.ble.invalidate()
+            configured.invalidate()
         if state.controller is not None and state.owns_ble:
             try:
                 await state.controller.async_stop()
@@ -402,14 +413,121 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             state.mode is BleConnectionPreference.CLOUD_ONLY and not state.readings
         ):
             return
-        _wire_readings(
-            stove.features,
-            state,
-            state.readings,
-            state.binary_readings,
-            partial(self._ble_connected, code),
-            state.system_info,
+        connected = partial(self._ble_connected, code)
+
+        def active_source() -> str | None:
+            return state.phase if state.phase in ("cloud", "ble") else None
+
+        for entries, bindings, resources, information in (
+            (
+                stove.features.readings,
+                ble_bindings.SENSOR_READINGS,
+                state.readings,
+                False,
+            ),
+            (
+                stove.features.system_info,
+                ble_bindings.SYSTEM_INFO_READINGS,
+                state.system_info,
+                True,
+            ),
+        ):
+            readings = prepare_readings(
+                bindings,
+                connected,
+                (item.sources["ble"] for item in resources if "ble" in item.sources),
+                information=information,
+            )
+            prepared: list[ResolvedFeature[SensorReading]] = [
+                ResolvedFeature(
+                    item, item.binding.presentation_key, item.binding.identity_suffix
+                )
+                for item in readings
+            ]
+            join_features(
+                entries,
+                prepared,
+                resources,
+                source="ble",
+                existing_source="cloud",
+                active_source=active_source,
+                compose=compose_reading,
+            )
+        binary = prepare_readings(
+            ble_bindings.BINARY_READINGS,
+            connected,
+            (
+                item.sources["ble"]
+                for item in state.binary_readings
+                if "ble" in item.sources
+            ),
         )
+        prepared_binary: list[ResolvedFeature[Reading[bool]]] = [
+            ResolvedFeature(
+                item, item.binding.presentation_key, item.binding.identity_suffix
+            )
+            for item in binary
+        ]
+        join_features(
+            stove.features.binary_readings,
+            prepared_binary,
+            state.binary_readings,
+            source="ble",
+            existing_source="cloud",
+            active_source=active_source,
+            compose=compose_reading,
+        )
+        settings = prepare_settings(
+            ble_bindings.BOOLEAN_SETTINGS,
+            connected,
+            partial(self._async_write_ble_register, code),
+            (item.sources["ble"] for item in state.settings if "ble" in item.sources),
+        )
+        prepared_settings: list[ResolvedFeature[Setting[bool]]] = [
+            ResolvedFeature(
+                item, item.binding.presentation_key, item.binding.identity_suffix
+            )
+            for item in settings
+        ]
+        join_features(
+            stove.features.switches,
+            prepared_settings,
+            state.settings,
+            source="ble",
+            existing_source="cloud",
+            active_source=active_source,
+            compose=compose_setting,
+            require_existing=True,
+        )
+
+    async def _async_write_ble_register(
+        self, code: str, address: int, value: int
+    ) -> None:
+        """Join mode/unload changes around one bounded write; never replay its outcome."""
+        async with self._transport_lock:
+            state = self.transports[code]
+            if (
+                self._commands_stopped
+                or state.phase != "ble"
+                or state.controller is None
+                or not state.controller.is_connected
+            ):
+                raise FeatureUnavailable("BLE is not the active connection")
+            try:
+                await state.controller.write_register(address, value)
+            except (asyncio.CancelledError, BleakError, TimeoutError) as error:
+                if state.task is not None:
+                    state.task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await state.task
+                if await self._release_ble(state):
+                    cloud_allowed = state.secondary_failed(
+                        now=self.hass.loop.time(),
+                        terminal=isinstance(error, MczBleProtocolError),
+                    )
+                    self._cloud_permission(code, cloud_allowed)
+                self.async_update_listeners()
+                raise
 
     def _schedule_connection_update(
         self, code: str, state: StoveTransportState, *, check_cloud: bool = False
@@ -498,10 +616,12 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 if state.information_acquisition is not None:
                     await state.information_acquisition.async_pause()
                 for information_reading in state.system_info:
-                    information_reading.ble.invalidate()
+                    source = information_reading.sources.get("ble")
+                    if isinstance(source, BleReading):
+                        source.invalidate()
             await state.controller.async_start()
             for configured in state.iter_measurements():
-                configured.ble.invalidate()
+                configured.invalidate()
             blocks = []
             for block in MEASUREMENT_BLOCKS:
                 registers = await state.controller.read_registers(
@@ -515,7 +635,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 blocks.append(registers)
             state.controller.data = BleData(tuple(blocks))
             for configured in state.iter_measurements():
-                configured.ble.data = state.controller.data
+                configured.data = state.controller.data
             state.secondary_available(now=self.hass.loop.time(), reason=reason)
             if new_session or not state.controller.information.registers:
                 if state.information_acquisition is None:
@@ -565,7 +685,9 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         ):
             return
         for configured in state.system_info:
-            configured.ble.data = state.controller.information
+            source = configured.sources.get("ble")
+            if isinstance(source, BleReading):
+                source.data = state.controller.information
         self._update_devices()
         self.async_update_listeners()
 
@@ -844,6 +966,12 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 translation_domain=DOMAIN, translation_key="command_invalid_auth"
             ) from error
         except MaestroConnectionException as error:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_cannot_connect",
+                translation_placeholders={"error": str(error)},
+            ) from error
+        except (BleakError, TimeoutError) as error:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="command_cannot_connect",

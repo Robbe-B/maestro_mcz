@@ -3,8 +3,10 @@
 from ..features.definitions import FEATURES
 from ..features.types import FeatureValue
 from .binding_types import (
+    BleBooleanSettingBinding,
     BleReadingBinding,
     decode_alarm,
+    decode_boolean_word,
     decode_current_mode,
     decode_current_state,
     decode_database_name,
@@ -13,8 +15,28 @@ from .binding_types import (
     decode_service_hours,
     decode_signed_tenths,
     decode_text,
+    decode_timer_enabled,
     decode_unsigned_dword,
     decode_unsigned_word,
+)
+
+BOOLEAN_SETTINGS = (
+    BleBooleanSettingBinding(
+        feature=FEATURES["start_stop"],
+        address=1022,
+        word_count=1,
+        decode=decode_boolean_word,
+        write_address=1022,
+        presentation_key="start_stop",
+    ),
+    BleBooleanSettingBinding(
+        feature=FEATURES["timer"],
+        address=818,
+        word_count=2,
+        decode=decode_timer_enabled,
+        write_address=2766,
+        presentation_key="timer",
+    ),
 )
 
 ROOM_TEMPERATURE: BleReadingBinding[FeatureValue] = BleReadingBinding(
