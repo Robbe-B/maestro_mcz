@@ -26,8 +26,8 @@ from custom_components.maestro_mcz.maestro.cloud.binding_types import (
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroConnectionException,
 )
-from custom_components.maestro_mcz.maestro.cloud.model_features import (
-    get_cloud_features,
+from custom_components.maestro_mcz.maestro.cloud.features import (
+    prepare_features as prepare_cloud_features,
 )
 from custom_components.maestro_mcz.maestro.cloud.responses.model import (
     Model,
@@ -230,7 +230,7 @@ async def test_duplicate_heater_definitions_keep_the_first_control(
     assert len(heating_controls) == 1
     cloud_heating = [
         circuit
-        for item in get_cloud_features(water_stove, lambda: UTC).water_heaters
+        for item in prepare_cloud_features(water_stove, lambda: UTC).water_heaters
         for circuit in [item.operation]
         if circuit.definition.key == "heating_water_setpoint"
     ]

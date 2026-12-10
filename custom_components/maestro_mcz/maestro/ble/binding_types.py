@@ -4,6 +4,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from ..features.errors import FeatureUnavailable
 from ..features.types import FeatureDefinition
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,10 +37,33 @@ class BleReadingBinding[T]:
 
 
 @dataclass(frozen=True, kw_only=True)
-class BleBooleanSettingBinding(BleReadingBinding[bool]):
-    """Pair a boolean observation with its independently confirmed write address."""
+class BleSettingBinding[T](BleReadingBinding[T]):
+    """Pair a typed observation with its independently confirmed word-write address."""
 
     write_address: int
+    encode: Callable[[T], int]
+
+
+def decode_power_level(words: tuple[int, ...]) -> str:
+    """Keep the unscaled requested level as the existing dropdown's string value."""
+    return str(words[0])
+
+
+def encode_power_level(value: str) -> int:
+    """Encode an unscaled requested power level, never truncate a protocol word."""
+    if not value.isascii() or not value.isdecimal():
+        raise FeatureUnavailable("The power level must be a whole unsigned number")
+    encoded = int(value)
+    if not 0 <= encoded <= 0xFFFF:
+        raise FeatureUnavailable("The declared power level does not fit a BLE word")
+    return encoded
+
+
+def encode_boolean(value: bool) -> int:
+    """Only boolean enable commands may become a 0/1 word."""
+    if not isinstance(value, bool):
+        raise FeatureUnavailable("The enable command must be a boolean")
+    return int(value)
 
 
 def decode_boolean_word(words: tuple[int, ...]) -> bool:

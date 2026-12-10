@@ -61,6 +61,7 @@ class MczSelectEntity(CoordinatorEntity[MczAccountCoordinator], SelectEntity):
         self.async_write_ha_state()
 
     def _handle_coordinator_update_internal(self) -> None:
+        self._attr_options = list(self._feature.options)
         self._attr_current_option = self._feature.value
 
 

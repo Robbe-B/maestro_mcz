@@ -3,8 +3,8 @@
 from ..features.definitions import FEATURES
 from ..features.types import FeatureValue
 from .binding_types import (
-    BleBooleanSettingBinding,
     BleReadingBinding,
+    BleSettingBinding,
     decode_alarm,
     decode_boolean_word,
     decode_current_mode,
@@ -12,29 +12,46 @@ from .binding_types import (
     decode_database_name,
     decode_motherboard_firmware,
     decode_operating_hours,
+    decode_power_level,
     decode_service_hours,
     decode_signed_tenths,
     decode_text,
     decode_timer_enabled,
     decode_unsigned_dword,
     decode_unsigned_word,
+    encode_boolean,
+    encode_power_level,
+)
+
+CHOICE_SETTINGS = (
+    BleSettingBinding[str](
+        feature=FEATURES["manual_power"],
+        address=1003,
+        word_count=1,
+        decode=decode_power_level,
+        write_address=1003,
+        encode=encode_power_level,
+        presentation_key="manual_power",
+    ),
 )
 
 BOOLEAN_SETTINGS = (
-    BleBooleanSettingBinding(
+    BleSettingBinding[bool](
         feature=FEATURES["start_stop"],
         address=1022,
         word_count=1,
         decode=decode_boolean_word,
         write_address=1022,
+        encode=encode_boolean,
         presentation_key="start_stop",
     ),
-    BleBooleanSettingBinding(
+    BleSettingBinding[bool](
         feature=FEATURES["timer"],
         address=818,
         word_count=2,
         decode=decode_timer_enabled,
         write_address=2766,
+        encode=encode_boolean,
         presentation_key="timer",
     ),
 )

@@ -48,7 +48,8 @@ asks you to choose a connection preference:
 > While BLE is active, only the [supported BLE readings and lifetime totals](entities.md#reading-the-support-tables)
 > work, including **Next maintenance**, **Motherboard firmware**, **Active database** and **Panel firmware**.
 > The existing **Start / stop** eco-function and **Timer** saved-schedule switches
-> also work when your model supports them. No main power or schedule-editing control is provided over BLE.
+> and **Manual power** dropdown also work when your model supports them.
+> No main power or schedule-editing control is provided over BLE.
 > Current state includes Standby, startup phases, shutdown, cooling and known alarms, but not Cloud's hot/cold variants, power levels or special cleaning/shutdown labels; see its [limits](entities/current-state/README.md).
 > Current mode is a read-only observation, not support for changing presets.
 > All other stove readings and commands are unavailable, rather than displaying
@@ -168,7 +169,8 @@ or a nearby advertisement is not an active BLE connection. Cloud indicators
 cannot establish current stove status while BLE suppresses Cloud updates.
 
 Cloud outages, internet problems, or changes to the Maestro service can interrupt control.
-BLE supports only the existing eco **Start / stop** and **Timer** switches;
+BLE supports only the existing eco **Start / stop** and **Timer** switches and
+the [Manual power](entities/manual-power/README.md) dropdown;
 other controls still require Cloud.
 Not every official app feature is available. See
 [pilot troubleshooting and diagnostics](troubleshooting.md#bluetooth-pilot-and-recovery).

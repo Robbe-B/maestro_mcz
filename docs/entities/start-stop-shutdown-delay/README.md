@@ -15,6 +15,8 @@ standby. It is a setting, not a countdown or the duration of ignition or cooling
 
 Adjust in whole seconds within the displayed range. Its effect depends on
 [Start / stop](../start-stop/README.md) and the stove's own operating rules.
+Fractional seconds or values outside your model's current limits are rejected,
+not rounded.
 
 > [!WARNING]
 > Check your stove manual or installer before changing standby timing.

@@ -48,7 +48,8 @@ It reads [Motherboard firmware](entities/motherboard-firmware/README.md) and
 [Panel firmware](entities/panel-firmware/README.md), when connecting and hourly.
 The existing [Start / stop](entities/start-stop/README.md) eco-function and
 [Timer](entities/timer/README.md) saved-schedule switches also work on supported
-M2 models. Main power, schedule editing and clock controls remain Cloud-only.
+M2 models, along with the existing [Manual power](entities/manual-power/README.md)
+dropdown and its model-declared levels. Main power, schedule editing and clock controls remain Cloud-only.
 Other stove readings, controls and consumption history are unavailable
 while BLE is active; Cloud requests for that stove pause.
 
@@ -56,6 +57,9 @@ Model-specific choices, limits and required equipment are explained on each
 page. An app feature does not guarantee a corresponding Home Assistant entity.
 Controls with missing adjustment limits or choices are left out rather than
 given guessed settings. See [missing-control help](troubleshooting.md#devices-or-entities-are-missing).
+Number controls accept only values within their current model limits. Whole-number
+controls reject fractions rather than rounding; decimal controls keep fractional
+values. Dropdowns accept only their displayed choices, including in automations.
 
 > [!NOTE]
 > Images show the real Home Assistant dark-theme interface with **sample data**,

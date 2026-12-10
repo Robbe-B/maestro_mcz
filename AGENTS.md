@@ -21,13 +21,14 @@ Elsewhere, `cloud/`, `ble/` and `features/` refer to subdirectories of `maestro/
 | Owner | Responsibility |
 |---|---|
 | `maestro/features/definitions.py` | Stable semantic feature keys, value types and units. |
-| `maestro/features/types.py` and family modules | Typed readings, settings, actions, bounds and composite capabilities; no wire metadata, concrete transports, HA enums or mutable live state. |
-| `maestro/features/catalogue.py` | Ordered `ResolvedFeature` operations, `StoveFeatures` and deferral reasons; no second lookup catalogue. |
+| `maestro/features/types.py` and family modules | Typed operations, bounds, composite capabilities and shared semantic request validation; no wire metadata, concrete transports, HA enums or mutable live state. |
+| `maestro/features/catalogue.py` | Ordered `ResolvedFeature` declarations and operations, normalized choice/numeric capabilities, shared semantic-instance matching, `StoveFeatures` and deferrals; no second lookup catalogue. |
 | `maestro/cloud/feature_bindings.py` | Construct ordered Cloud field/command mappings, sources, aliases, generation and installation restrictions using Cloud-owned types. |
-| `maestro/ble/feature_bindings.py` | Construct ordered BLE register/span/decoder mappings using BLE-owned types. |
-| Each transport's `binding_types.py` | Its own mapping types and interpretation helpers; never require another transport's interface. |
+| `maestro/ble/feature_bindings.py` | Construct ordered BLE register/span/decoder/encoder mappings using BLE-owned types. |
+| Each transport's `binding_types.py` | Its own mapping types and protocol decoders/encoders; never require another transport's interface. |
+| Each transport's `features.py` | Prepare its implemented operations from declarations and retained sources; no other transport's implementations or composition state. |
 | `maestro/feature_mappings.py` | Join prepared `Reading[T]`/`Setting[T]` sources by semantic instance, retaining cached operations with a supplied active-source selector; no concrete transport imports, slots, construction or policy phases. |
-| `maestro/cloud/model_features.py` | Interpret fresh or validated saved Cloud models once; attach Cloud implementations through private command-to-entry references. |
+| `maestro/cloud/model_features.py` | Decode fresh or validated saved models into normalized declarations, capabilities and Cloud binding references; runtime preparation belongs in `cloud/features.py`. |
 | `maestro/stove.py` | Physical identity, configured features and injected connection views; no Cloud DTOs, transport construction or HA presentation. |
 | `coordinator.py` | Runtime composition, eligibility, HA polling, failover execution, physical resources, post-command refresh and device-registry synchronization. |
 | `entity_setup.py` and `entity_descriptions.py` | Pair prepared operations with HA presentation and lifecycle rules. Platforms consume those pairs. |
@@ -36,12 +37,27 @@ Both transport mappings reference the **same `FeatureDefinition`** for a logical
 feature through the binding's keyword-only `feature` field; the shared reading
 operation still exposes `definition`. Equivalent ordered reading collections
 are `SENSOR_READINGS` and `BINARY_READINGS`; keep distinct supported/legacy control
-groups separate. Named mappings need no transport suffix inside their owner.
+groups separate. Use the same terminology and comparable module layout for equal
+responsibilities across transports (`binding_types`, `feature_bindings`, `readings`,
+`settings`). Name family-specific preparation explicitly; transport prefixes on
+classes clarify ownership. Named mappings need no transport suffix inside their
+owner. Both transports prepare operations in `features.py`; Cloud-only model
+decoding stays in `model_features.py`. Comparable jobs need clear names, not
+artificially identical signatures or parallel abstractions.
 The coordinator wires implemented transports and adapts policy to a source selector;
 adding a transport must not require changes in `feature_mappings.py`. Transport
 owners prepare and retain their readers, commands and freshness rules. Generic
 assembly selects one caller-named source, never infers eligibility from a Cloud
 implementation or reroutes a failed write. Catalogue eligibility remains explicit.
+Normalized model capabilities belong to the resolved declaration, not an executable
+Cloud source or unavailable-operation sentinel. Changing model metadata updates
+that declaration; missing implementations never erase declared choices or numeric
+limits. Transport implementations consume the same normalized declaration.
+Validate declared choices and finite in-range numbers once at the concrete setting
+using shared semantic helpers, before encoding. Integer settings reject fractions;
+decimal settings preserve them. Codecs own wire representation, not duplicate
+semantic constraints. Generic composition selects once without revalidating or
+replaying; transport-specific availability and command permission remain distinct.
 Composition must not construct Cloud fields/source/alias/generation rules or BLE
 addresses/spans/decoders. Transports must not import their declarations back from assembly.
 Generic consumers must not branch on sensor identity or interpret wire metadata.
@@ -51,15 +67,24 @@ ordered alternatives and repeated instances sharing a semantic key:
 `presentation_key` is an opaque consumer-owned reference, and `identity_suffix`
 preserves an instance's registry identity. Neither grants support or is a command
 address. A semantic key is not a Home Assistant registry suffix.
+Use shared ordered semantic/suffix matching for declaration pairing, including an
+unspecified candidate suffix. Presentation participates in retained source
+identity, not cross-transport matching. Consume each instance once; binding
+equality remains a separate, transport-owned cache identity.
 
 Preserve operation instances across enumeration, failover and temporarily missing
 readings. A genuinely changed model or composite capability set must update
 operations and metadata rather than retain stale ranges/options. Keep
 `CloudModelFeatures` as parsing/binding state, not a second feature API.
 
-New transports add their own mappings, implementation and composition wiring;
-they must not require transport slots/branches in shared contracts, model-defined
-controls or platforms. Do not add speculative routers, managers, feature-source
+Before implementing, map the feature to its existing operation contract and owner,
+then reuse them. New bindings of an existing operation kind require no shared
+composition or entity changes. Prepare families at the transport owner and use
+the single typed `join_prepared_features` boundary; do not expand coordinator
+family wiring. New transports need owner implementation and runtime connection/
+policy wiring, not transport slots/branches in shared contracts or platforms.
+Genuinely new operation contracts may extend the typed boundary once.
+Do not add speculative routers, managers, feature-source
 layers, factories, registries, mutable metadata bags, universal dispatchers,
 duplicate entity hierarchies or one forwarding file per concept. Add files for
 real owners and consumers.
@@ -221,13 +246,16 @@ shipped locales** aligned whenever text/keys change, including placeholders.
 
 # BLE protocol and acquisition
 
-BLE is experimental: implemented observations and boolean settings are declared in
+BLE is experimental: implemented observations and settings are declared in
 `ble/feature_bindings.py`, not implied by captured words or model metadata.
 No reading grants control writes, thermostat probe selection or another family.
-Only eco Start / stop and existing-schedule Timer enable have implemented writes.
-Their ordinary `Setting[bool]`/switch identities remain unchanged; no power control
-or schedule editing is implied. `BleBooleanSettingBinding` declares independent
-read and write addresses; `ble/settings.py` sends one acknowledged 0/1 word.
+Only eco Start / stop, existing-schedule Timer enable and Manual power levels have
+implemented writes. Their ordinary switch and dropdown identities remain unchanged;
+no main power control or schedule editing is implied. `BleSettingBinding[T]`
+declares independent read/write addresses and typed codecs. `ble/settings.py`
+reuses one cached setting/acknowledged word-command implementation. Boolean
+bindings encode 0/1; choice bindings encode their own wire values. The thin choice
+setting validates declared option membership, never power-specific encoding.
 Composition retains one `CachedSetting`, preserves model support and selects one
 command path. Never retry or fall back after an uncertain write. Mode/unload
 changes join the bounded command via the existing transport lifecycle lock.
@@ -276,6 +304,11 @@ without I/O.
 Eco readback is word 1022, with writes at the same address. Timer readback is
 word 818 bit 6 in the low-word-first flags span; writes enable the stored schedule
 at word 2766. No schedule or clock blocks are acquired for this switch.
+Manual power reads and writes the unscaled requested level at word 1003 within
+Operational settings. Its ordinary `ChoiceSetting` retains string options from
+the model, not a universal 1..5 range. BLE writes one acknowledged unsigned word;
+unknown or undeclared levels remain unavailable. Shared composition preserves
+dynamic options, and model changes update the existing select entity.
 
 Component information **108/count92** and database information **1991/count8**
 use the same verified BLE controller, acquired at connection and hourly while BLE
@@ -522,8 +555,8 @@ or this contributor file.
 - Use purpose/entity type, AIR/HYDRO applicability, example, optional usage, then
   support/limits as the reading order. Keep headings descriptive and pages short.
   Use small ✅/❌ support tables with nearby model/equipment conditions; BLE is an
-  experimental pilot with only the declared observations and eco/Timer switches,
-  not complete local control or verified hardware support.
+  experimental pilot with only the declared observations, eco/Timer switches and
+  Manual power dropdown, not complete local control or verified hardware support.
 - Give each logical entity page a meaningful, correctly named screenshot beside
   it. Review captures when names/controls/options/presets/display behavior change;
   replace affected ones, not unrelated backend captures, and remove superseded

@@ -78,7 +78,8 @@ along with [Motherboard firmware](entities/motherboard-firmware/README.md) and
 [Active database](entities/active-database/README.md) and
 [Panel firmware](entities/panel-firmware/README.md). The existing
 [Start / stop](entities/start-stop/README.md) eco switch and
-[Timer](entities/timer/README.md) saved-schedule switch also work on supported models.
+[Timer](entities/timer/README.md) saved-schedule switch also work on supported models,
+as does the [Manual power](entities/manual-power/README.md) dropdown with model-declared levels.
 No main power or schedule editing is provided over BLE. These information readings
 refresh on connection and hourly. Current mode
 does not enable preset changes. Other stove entities, including

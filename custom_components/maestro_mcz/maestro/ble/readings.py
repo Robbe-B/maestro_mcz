@@ -74,5 +74,7 @@ def prepare_readings[T](
             reading = BleReading(
                 binding, connected, max_age=None if information else READING_MAX_AGE
             )
+        else:
+            retained.remove(reading)
         prepared.append(reading)
     return prepared

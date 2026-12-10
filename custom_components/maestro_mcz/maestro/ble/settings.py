@@ -1,46 +1,129 @@
-"""Confirmed boolean commands over the owned BLE connection."""
+"""Confirmed setting commands over the owned BLE connection."""
 
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 
+from ..features.catalogue import (
+    ResolvedFeature,
+    feature_instance_key,
+    match_feature_entry,
+)
 from ..features.errors import FeatureUnavailable
-from ..features.types import Setting
-from .binding_types import BleBooleanSettingBinding
+from ..features.types import (
+    ChoiceSetting,
+    Setting,
+    validate_choice_value,
+)
+from .binding_types import BleSettingBinding
 from .readings import BleReading
 
 
-class BleBooleanSetting(BleReading[bool]):
-    """Keep command acknowledgment distinct from subsequently observed state."""
+class BleSetting[T](BleReading[T]):
+    """Share cached availability and one acknowledged word command across settings."""
 
     def __init__(
         self,
-        binding: BleBooleanSettingBinding,
+        binding: BleSettingBinding[T],
         connected: Callable[[], bool],
         write: Callable[[int, int], Awaitable[None]],
     ) -> None:
         super().__init__(binding, connected)
         self._write_address = binding.write_address
         self._write = write
+        self._encode = binding.encode
 
     @property
     def writable(self) -> bool:
         return self.available
 
-    async def set_value(self, value: bool) -> None:
+    async def set_value(self, value: T) -> None:
         if not self.writable:
             raise FeatureUnavailable("BLE setting has no current observation")
-        await self._write(self._write_address, int(value))
+        word = self._encode(value)
+        if type(word) is not int or not 0 <= word <= 0xFFFF:
+            raise FeatureUnavailable("The encoded command must be an unsigned BLE word")
+        await self._write(self._write_address, word)
 
 
-def prepare_settings(
-    bindings: Sequence[BleBooleanSettingBinding],
+def prepare_boolean_settings(
+    bindings: Sequence[BleSettingBinding[bool]],
     connected: Callable[[], bool],
     write: Callable[[int, int], Awaitable[None]],
     previous: Iterable[Setting[bool]],
-) -> list[BleBooleanSetting]:
+) -> list[BleSetting[bool]]:
     """Attach implemented commands to retained BLE observations, without model inference."""
-    retained = [item for item in previous if isinstance(item, BleBooleanSetting)]
-    return [
-        next((item for item in retained if item.binding == binding), None)
-        or BleBooleanSetting(binding, connected, write)
-        for binding in bindings
-    ]
+    retained = [item for item in previous if isinstance(item, BleSetting)]
+    prepared: list[BleSetting[bool]] = []
+    for binding in bindings:
+        setting: BleSetting[bool] | None = next(
+            (item for item in retained if item.binding == binding), None
+        )
+        if setting is not None:
+            retained.remove(setting)
+        prepared.append(setting or BleSetting(binding, connected, write))
+    return prepared
+
+
+class BleChoiceSetting(BleSetting[str]):
+    """Validate declared options while the binding owns their protocol encoding."""
+
+    def __init__(
+        self,
+        binding: BleSettingBinding[str],
+        connected: Callable[[], bool],
+        write: Callable[[int, int], Awaitable[None]],
+        options: Callable[[], tuple[str, ...]],
+    ) -> None:
+        self._options = options
+        super().__init__(binding, connected, write)
+
+    @property
+    def options(self) -> tuple[str, ...]:
+        return self._options()
+
+    @property
+    def available(self) -> bool:
+        value = self.data.read(self.binding)
+        return super().available and value is not None and value in self.options
+
+    async def set_value(self, value: str) -> None:
+        validate_choice_value(value, self.options)
+        await super().set_value(value)
+
+
+def prepare_choice_settings(
+    bindings: Sequence[BleSettingBinding[str]],
+    connected: Callable[[], bool],
+    write: Callable[[int, int], Awaitable[None]],
+    declarations: Sequence[ResolvedFeature[ChoiceSetting]],
+    previous: Iterable[ChoiceSetting],
+) -> list[BleChoiceSetting]:
+    """Retain cache owners with caller-supplied model options and no model parser."""
+    retained = [item for item in previous if isinstance(item, BleChoiceSetting)]
+    prepared: list[BleChoiceSetting] = []
+    consumed: set[int] = set()
+    for binding in bindings:
+        setting = next((item for item in retained if item.binding == binding), None)
+        declaration = match_feature_entry(
+            declarations,
+            feature_instance_key(
+                binding.feature, binding.presentation_key, binding.identity_suffix
+            ),
+            consumed,
+        )
+
+        def read_options(
+            entry: ResolvedFeature[ChoiceSetting] | None = declaration,
+        ) -> tuple[str, ...]:
+            return (
+                entry.choices.options
+                if entry is not None and entry.choices is not None
+                else ()
+            )
+
+        if setting is None:
+            setting = BleChoiceSetting(binding, connected, write, read_options)
+        else:
+            retained.remove(setting)
+            setting._options = read_options
+        prepared.append(setting)
+    return prepared

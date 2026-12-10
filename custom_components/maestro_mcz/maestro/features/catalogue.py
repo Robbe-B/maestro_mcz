@@ -1,6 +1,8 @@
 """Resolved semantic operations, preserving distinct alternatives and instances."""
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from .climate import ClimateFeature
 from .fan import Fan
@@ -8,12 +10,36 @@ from .types import (
     Action,
     ChoiceSetting,
     Clock,
+    FeatureDefinition,
+    NumericRange,
     NumericSetting,
     Reading,
     SensorReading,
     Setting,
 )
 from .water_heater import WaterHeater
+
+
+@dataclass(frozen=True)
+class ChoiceCapabilities:
+    """Normalized model choices, independent of any executable source."""
+
+    read_options: Callable[[], tuple[str, ...]]
+
+    @property
+    def options(self) -> tuple[str, ...]:
+        return self.read_options()
+
+
+@dataclass(frozen=True)
+class NumericCapabilities:
+    """Normalized model limits, independent of any executable source."""
+
+    read_bounds: Callable[[], NumericRange | None]
+
+    @property
+    def bounds(self) -> NumericRange | None:
+        return self.read_bounds()
 
 
 @dataclass
@@ -28,6 +54,48 @@ class ResolvedFeature[T]:
     operation: T
     presentation_key: str
     identity_suffix: str | None = None
+    choices: ChoiceCapabilities | None = None
+    numeric: NumericCapabilities | None = None
+
+
+class FeatureInstanceKey(NamedTuple):
+    """A retained source reference; presentation is not cross-transport identity."""
+
+    semantic_key: str
+    presentation_key: str
+    identity_suffix: str | None
+
+
+def feature_instance_key(
+    definition: FeatureDefinition, presentation_key: str, identity_suffix: str | None
+) -> FeatureInstanceKey:
+    """Retain consumer presentation within a source, never reinterpret it as wire identity."""
+    return FeatureInstanceKey(definition.key, presentation_key, identity_suffix)
+
+
+def match_feature_entry[Operation: Reading[object]](
+    entries: Sequence[ResolvedFeature[Operation]],
+    key: FeatureInstanceKey,
+    consumed: set[int],
+) -> ResolvedFeature[Operation] | None:
+    """Pair semantic instances in order, allowing an unspecified candidate suffix.
+
+    Presentation references may differ across transports. They distinguish
+    retained source alternatives but do not grant support or constrain pairing.
+    Consume list positions so repeated identical instances remain distinct.
+    """
+    for index, entry in enumerate(entries):
+        if (
+            index not in consumed
+            and entry.operation.definition.key == key.semantic_key
+            and (
+                key.identity_suffix is None
+                or entry.identity_suffix == key.identity_suffix
+            )
+        ):
+            consumed.add(index)
+            return entry
+    return None
 
 
 @dataclass
