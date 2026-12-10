@@ -1,14 +1,27 @@
 """Join prepared semantic operations without knowing their acquisition or transport."""
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 
-from .features.catalogue import ResolvedFeature
+from .features.catalogue import (
+    FeatureInstanceKey,
+    ResolvedFeature,
+    StoveFeatures,
+    feature_instance_key,
+    match_feature_entry,
+)
 from .features.errors import FeatureUnavailable
 from .features.types import (
+    CachedChoiceSetting,
+    CachedNumericSetting,
     CachedReading,
     CachedSetting,
+    ChoiceSetting,
     FeatureDefinition,
+    NumericRange,
+    NumericSetting,
     Reading,
+    SensorReading,
     Setting,
 )
 
@@ -54,6 +67,46 @@ def compose_setting[T](
     )
 
 
+def compose_choice(
+    definition: FeatureDefinition, selected: Callable[[], ChoiceSetting | None]
+) -> CachedChoiceSetting:
+    """Preserve the selected source's choice metadata without adding transport policy."""
+    setting = compose_setting(definition, selected)
+
+    def options() -> tuple[str, ...]:
+        source = selected()
+        return source.options if source is not None else ()
+
+    return CachedChoiceSetting(
+        definition,
+        setting.read,
+        setting.is_available,
+        setting.can_write,
+        setting.write,
+        options,
+    )
+
+
+def compose_numeric(
+    definition: FeatureDefinition, selected: Callable[[], NumericSetting | None]
+) -> CachedNumericSetting:
+    """Preserve selected numeric metadata without duplicating selection or validation."""
+    setting = compose_setting(definition, selected)
+
+    def bounds() -> NumericRange | None:
+        source = selected()
+        return source.bounds if source is not None else None
+
+    return CachedNumericSetting(
+        definition,
+        setting.read,
+        setting.is_available,
+        setting.can_write,
+        setting.write,
+        bounds,
+    )
+
+
 class ConfiguredFeature[Operation: Reading[object]]:
     """Retain one consumer operation over caller-named, already-prepared sources.
 
@@ -69,10 +122,8 @@ class ConfiguredFeature[Operation: Reading[object]]:
             [FeatureDefinition, Callable[[], Operation | None]], Operation
         ],
     ) -> None:
-        self.key = (
-            entry.operation.definition.key,
-            entry.presentation_key,
-            entry.identity_suffix,
+        self.key = feature_instance_key(
+            entry.operation.definition, entry.presentation_key, entry.identity_suffix
         )
         self.sources: dict[str, Operation] = {}
         self.eligible = True
@@ -123,22 +174,13 @@ def join_features[Operation: Reading[object]](
     used_entries: set[int] = set()
 
     def find_entry(
-        key: tuple[str, str, str | None],
+        key: FeatureInstanceKey,
     ) -> ResolvedFeature[Operation] | None:
-        return next(
-            (
-                item
-                for item in entries
-                if id(item) not in used_entries
-                and item.operation.definition.key == key[0]
-                and (key[2] is None or item.identity_suffix == key[2])
-            ),
-            None,
-        )
+        return match_feature_entry(entries, key, used_entries)
 
     for candidate in prepared:
-        key = (
-            candidate.operation.definition.key,
+        key = feature_instance_key(
+            candidate.operation.definition,
             candidate.presentation_key,
             candidate.identity_suffix,
         )
@@ -168,11 +210,120 @@ def join_features[Operation: Reading[object]](
                 candidate.identity_suffix,
             )
             entries.append(entry)
-        used_entries.add(id(entry))
+            used_entries.add(len(entries) - 1)
     for configured in resources:
         if id(configured) not in used_resources:
             configured.sources.pop(source, None)
             entry = find_entry(configured.key)
             configured.bind_entry(entry, existing_source, require_existing)
-            if entry is not None:
-                used_entries.add(id(entry))
+
+
+@dataclass
+class ConfiguredFeatures:
+    """Retained composition resources for the supported prepared operation families."""
+
+    readings: list[ConfiguredFeature[SensorReading]] = field(default_factory=list)
+    binary_readings: list[ConfiguredFeature[Reading[bool]]] = field(
+        default_factory=list
+    )
+    system_info: list[ConfiguredFeature[SensorReading]] = field(default_factory=list)
+    settings: list[ConfiguredFeature[Setting[bool]]] = field(default_factory=list)
+    choices: list[ConfiguredFeature[ChoiceSetting]] = field(default_factory=list)
+    numbers: list[ConfiguredFeature[NumericSetting]] = field(default_factory=list)
+
+    def prepared_source(self, source: str) -> StoveFeatures:
+        """Expose retained source operations to their owner without sharing composition state."""
+
+        def entries[Operation: Reading[object]](
+            resources: list[ConfiguredFeature[Operation]],
+        ) -> list[ResolvedFeature[Operation]]:
+            return [
+                ResolvedFeature(
+                    item.sources[source],
+                    item.key.presentation_key,
+                    item.key.identity_suffix,
+                )
+                for item in resources
+                if source in item.sources
+            ]
+
+        return StoveFeatures(
+            readings=entries(self.readings),
+            binary_readings=entries(self.binary_readings),
+            system_info=entries(self.system_info),
+            switches=entries(self.settings),
+            choices=entries(self.choices),
+            numbers=entries(self.numbers),
+        )
+
+
+def join_prepared_features(
+    catalogue: StoveFeatures,
+    prepared: StoveFeatures,
+    resources: ConfiguredFeatures,
+    *,
+    source: str,
+    active_source: Callable[[], str | None],
+    existing_source: str | None = None,
+) -> None:
+    """Compose supported families once for any owner of prepared operations.
+
+    Controls require declared catalogue entries; observed readings may discover
+    themselves. Adding bindings or another source does not change this dispatch.
+    """
+
+    def join[Operation: Reading[object]](
+        entries: list[ResolvedFeature[Operation]],
+        candidates: list[ResolvedFeature[Operation]],
+        retained: list[ConfiguredFeature[Operation]],
+        compose: Callable[
+            [FeatureDefinition, Callable[[], Operation | None]], Operation
+        ],
+        *,
+        declared: bool = False,
+    ) -> None:
+        join_features(
+            entries,
+            candidates,
+            retained,
+            source=source,
+            existing_source=existing_source,
+            active_source=active_source,
+            compose=compose,
+            require_existing=declared,
+        )
+
+    join(catalogue.readings, prepared.readings, resources.readings, compose_reading)
+    join(
+        catalogue.system_info,
+        prepared.system_info,
+        resources.system_info,
+        compose_reading,
+    )
+    join(
+        catalogue.binary_readings,
+        prepared.binary_readings,
+        resources.binary_readings,
+        compose_reading,
+    )
+    join(
+        catalogue.switches,
+        prepared.switches,
+        resources.settings,
+        compose_setting,
+        declared=True,
+    )
+    join(
+        catalogue.choices,
+        prepared.choices,
+        resources.choices,
+        compose_choice,
+        declared=True,
+    )
+    join(
+        catalogue.numbers,
+        prepared.numbers,
+        resources.numbers,
+        compose_numeric,
+        declared=True,
+    )

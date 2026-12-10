@@ -14,8 +14,8 @@ from custom_components.maestro_mcz.maestro.cloud import (
     binding_types,
     feature_bindings,
 )
-from custom_components.maestro_mcz.maestro.cloud.model_features import (
-    get_cloud_features,
+from custom_components.maestro_mcz.maestro.cloud.features import (
+    prepare_features as prepare_cloud_features,
 )
 from custom_components.maestro_mcz.maestro.cloud.responses.model import (
     Configuration,
@@ -33,7 +33,7 @@ from custom_components.maestro_mcz.maestro.features.errors import FeatureUnavail
 def cloud_climate(stove):
     """Resolve the same composite used by platforms before any platform is set up."""
     stove._model_features = None
-    features = get_cloud_features(stove, lambda: UTC)
+    features = prepare_cloud_features(stove, lambda: UTC)
     return features.climates[0].operation if features.climates else None
 
 

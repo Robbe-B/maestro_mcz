@@ -5,8 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from ..features.errors import FeatureUnavailable
-from ..features.types import FeatureDefinition, FeatureValue, NumericRange
+from ..features.types import (
+    FeatureDefinition,
+    FeatureValue,
+    NumericRange,
+    validate_choice_value,
+    validate_numeric_value,
+)
 from .binding_types import (
     CloudChoiceSettingBinding,
     CloudFeatureBinding,
@@ -56,7 +61,7 @@ class CloudBooleanSetting(CloudSetting):
 
 
 class CloudNumericSetting(CloudSetting):
-    """Preserve advertised number bounds and whole-number command conversion."""
+    """Validate advertised limits before lossless whole-number command conversion."""
 
     def __init__(
         self,
@@ -84,9 +89,7 @@ class CloudNumericSetting(CloudSetting):
         return super().writable and self.bounds is not None
 
     async def set_value(self, value: float) -> None:
-        bounds = self.bounds
-        if bounds is None:
-            raise FeatureUnavailable("The model does not declare valid numeric limits")
+        bounds = validate_numeric_value(value, self.bounds)
         await self._send(int(value) if bounds.integer else value)
 
 
@@ -132,8 +135,7 @@ class CloudChoiceSetting(CloudSetting):
         return text
 
     async def set_value(self, value: str) -> None:
-        if not self.options:
-            raise FeatureUnavailable("The model does not declare usable options")
+        validate_choice_value(value, self.options)
         mappings = self._mappings
         encoded = next(
             (key for key, option in mappings.items() if option == value), value

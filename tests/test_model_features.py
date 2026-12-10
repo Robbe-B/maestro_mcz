@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from importlib.util import resolve_name
 from pathlib import Path
-from unittest.mock import AsyncMock, PropertyMock, patch
+from unittest.mock import AsyncMock, PropertyMock, call, patch
 
 import pytest
 
@@ -16,24 +16,36 @@ from custom_components.maestro_mcz.maestro.ble.controller.controller_interface i
     BleRegisterValues,
 )
 from custom_components.maestro_mcz.maestro.ble.data import BleData
+from custom_components.maestro_mcz.maestro.ble.features import prepare_features
 from custom_components.maestro_mcz.maestro.ble.readings import BleReading
+from custom_components.maestro_mcz.maestro.ble.settings import (
+    BleChoiceSetting,
+    BleSetting,
+)
 from custom_components.maestro_mcz.maestro.cloud import feature_bindings
 from custom_components.maestro_mcz.maestro.cloud.binding_types import (
     CloudInstallationRule,
     StoveGeneration,
 )
+from custom_components.maestro_mcz.maestro.cloud.features import (
+    prepare_features as prepare_cloud_features,
+)
 from custom_components.maestro_mcz.maestro.cloud.model_features import (
     decode_model_features,
-    get_cloud_features,
     installation_facts,
 )
 from custom_components.maestro_mcz.maestro.cloud.model_metadata import SavedModelRequest
 from custom_components.maestro_mcz.maestro.feature_mappings import (
+    ConfiguredFeatures,
+    compose_choice,
     compose_reading,
     compose_setting,
     join_features,
+    join_prepared_features,
 )
 from custom_components.maestro_mcz.maestro.features.catalogue import (
+    ChoiceCapabilities,
+    NumericCapabilities,
     ResolvedFeature,
     StoveFeatures,
 )
@@ -44,12 +56,17 @@ from custom_components.maestro_mcz.maestro.features.installation import (
     InstallationSupport,
 )
 from custom_components.maestro_mcz.maestro.features.types import (
+    CachedChoiceSetting,
+    CachedNumericSetting,
     CachedReading,
     CachedSetting,
     FeatureDefinition,
     NumericRange,
+    validate_numeric_value,
 )
 from custom_components.maestro_mcz.maestro.features.unavailable import (
+    UnavailableChoiceSetting,
+    UnavailableNumericSetting,
     UnavailableSetting,
 )
 from custom_components.maestro_mcz.maestro.stove import MaestroStove
@@ -63,7 +80,13 @@ def test_transport_and_shared_modules_keep_dependency_direction(owner):
     maestro_root = Path(feature_bindings.__file__).parent.parent
     source_paths = sorted((maestro_root / owner).rglob("*.py"))
     if owner == "features":
-        source_paths.extend([maestro_root / "stove.py", maestro_root / "connection.py"])
+        source_paths.extend(
+            [
+                maestro_root / "stove.py",
+                maestro_root / "connection.py",
+                maestro_root / "feature_mappings.py",
+            ]
+        )
     opposite = {"cloud": "ble", "ble": "cloud"}.get(owner)
     forbidden_parts = (
         {opposite, "feature_mappings"}
@@ -308,6 +331,457 @@ async def test_prepared_setting_eligibility_does_not_depend_on_another_source():
     assert writer.await_count == 1
 
 
+async def test_prepared_choices_select_three_sources_and_update_options():
+    """Choice metadata must follow any prepared source without transport-specific branches or stale options."""
+    # 1. Three prepared sources expose different declared choices through one retained operation.
+    definition = FEATURES["manual_power"]
+    entries, resources = [], []
+    active = "third"
+    options = ("2", "3", "4")
+    writers = [AsyncMock() for _ in range(3)]
+    for name, writer in zip(("first", "second", "third"), writers, strict=True):
+        source = CachedChoiceSetting(
+            definition,
+            lambda: "3",
+            lambda: True,
+            lambda: True,
+            writer,
+            (lambda: options) if name == "third" else (lambda: ("1", "3", "5")),
+        )
+        entry = ResolvedFeature(source, "opaque-choice", "same-id")
+        join_features(
+            entries,
+            [entry],
+            resources,
+            source=name,
+            active_source=lambda: active,
+            compose=compose_choice,
+        )
+    operation = entries[0].operation
+    assert operation.options == ("2", "3", "4")
+    await operation.set_value("4")
+    writers[2].assert_awaited_once_with("4")
+    writers[0].assert_not_called()
+    writers[1].assert_not_called()
+
+    # 2. Changed model metadata updates the retained operation; another selected source owns its own options.
+    options = ("3", "4")
+    assert operation.options == ("3", "4")
+    active = "first"
+    assert operation.options == ("1", "3", "5")
+    active = None
+    assert operation.options == ()
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_value("3")
+
+
+async def test_ble_declared_choice_must_fit_one_word_without_truncation():
+    """Even an advertised option outside the protocol word range must fail without physical traffic."""
+    # 1. A prepared power source has a current valid observation and two synthetic advertised options.
+    writer = AsyncMock()
+    setting = BleChoiceSetting(
+        ble_bindings.CHOICE_SETTINGS[0],
+        lambda: True,
+        writer,
+        lambda: ("3", "65536"),
+    )
+    setting.data = BleData((BleRegisterValues(1003, (3,), datetime.now(UTC), "live"),))
+    assert setting.available
+
+    # 2. The larger advertised option cannot be encoded as a single unsigned word.
+    with pytest.raises(FeatureUnavailable, match="does not fit"):
+        await setting.set_value("65536")
+
+    # 3. No truncation or optimistic state update hides the rejected request.
+    writer.assert_not_called()
+    assert setting.value == "3"
+
+
+async def test_prepared_families_use_declared_choices_without_cloud_implementation():
+    """A third transport must use the production family composition API with declarations, not a Cloud command sentinel."""
+    # 1. A model declaration exists, but no Cloud implementation or source is attached.
+    definition = FEATURES["manual_power"]
+    options = ("2", "3", "4")
+    declaration = ResolvedFeature(
+        UnavailableChoiceSetting(definition, options),
+        "manual_power",
+        choices=ChoiceCapabilities(lambda: options),
+    )
+    catalogue = StoveFeatures(choices=[declaration])
+    resources = ConfiguredFeatures()
+    active = "third"
+    writer = AsyncMock()
+    source = CachedChoiceSetting(
+        definition,
+        lambda: "3",
+        lambda: True,
+        lambda: True,
+        writer,
+        lambda: declaration.choices.options,
+    )
+    prepared = StoveFeatures(choices=[ResolvedFeature(source, "manual_power")])
+
+    def assemble():
+        join_prepared_features(
+            catalogue,
+            prepared,
+            resources,
+            source="third",
+            active_source=lambda: active,
+        )
+
+    assemble()
+    operation = catalogue.choices[0].operation
+    assert resources.choices[0].sources == {"third": source}
+    assert operation.available
+    assert operation.options == options
+    await operation.set_value("4")
+    writer.assert_awaited_once_with("4")
+    assert resources.prepared_source("third").choices[0].operation is source
+
+    # 2. Changed declarations and genuine removal update the retained operation.
+    options = ("3", "4")
+    assert operation.options == options
+    catalogue.choices.clear()
+    assemble()
+    assert not operation.available
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_value("3")
+    catalogue.choices.append(declaration)
+    assemble()
+    assert catalogue.choices[0].operation is operation
+    assert operation.available
+
+    # 3. An uncertain selected write cannot be replayed after selection changes.
+    async def uncertain(value):
+        nonlocal active
+        active = "other"
+        raise TimeoutError("Uncertain acknowledged command")
+
+    writer.side_effect = uncertain
+    with pytest.raises(TimeoutError):
+        await operation.set_value("3")
+    assert writer.await_count == 2
+    assert not operation.available
+
+
+async def test_ble_choice_adapter_accepts_nonnumeric_binding_codec():
+    """A second text-choice codec must share the same BLE option and single-write path without power assumptions."""
+    # 1. A synthetic binding maps semantic text choices to independent wire words.
+    words = {"quiet": 7, "boost": 11}
+
+    def encode(value):
+        if value not in words:
+            raise FeatureUnavailable("Unknown test option")
+        return words[value]
+
+    binding = replace(
+        ble_bindings.CHOICE_SETTINGS[0],
+        feature=FEATURES["current_mode"],
+        decode=lambda captured: {7: "quiet", 11: "boost"}.get(captured[0]),
+        encode=encode,
+    )
+    writer = AsyncMock()
+    operation = BleChoiceSetting(binding, lambda: True, writer, lambda: tuple(words))
+    operation.data = BleData(
+        (BleRegisterValues(1003, (7,), datetime.now(UTC), "live"),)
+    )
+    assert operation.value == "quiet"
+
+    # 2. The same adapter validates membership and delegates text encoding to its binding.
+    await operation.set_value("boost")
+    writer.assert_awaited_once_with(1003, 11)
+    with pytest.raises(FeatureUnavailable, match="declare this option"):
+        await operation.set_value("11")
+    assert writer.await_count == 1
+    assert operation.value == "quiet"
+
+
+@pytest.mark.parametrize("invalid", [0, 1, None, "true"])
+async def test_ble_boolean_binding_rejects_nonboolean_command_without_traffic(invalid):
+    """Whole-word enable encoding must reject non-booleans instead of coercing arbitrary values."""
+    # 1. A live disabled observation permits the existing switch's command path.
+    writer = AsyncMock()
+    operation = BleSetting(ble_bindings.BOOLEAN_SETTINGS[0], lambda: True, writer)
+    operation.data = BleData(
+        (BleRegisterValues(1022, (0,), datetime.now(UTC), "live"),)
+    )
+    assert operation.available
+
+    # 2. Invalid values cannot become protocol words or optimistic state.
+    with pytest.raises(FeatureUnavailable, match="boolean"):
+        await operation.set_value(invalid)
+    writer.assert_not_called()
+    assert operation.value is False
+
+
+@pytest.mark.parametrize("encoded", [True, -1, 65536])
+async def test_ble_setting_rejects_invalid_encoder_word_before_dispatch(encoded):
+    """A faulty binding encoder must not send a boolean or out-of-range word through the shared command path."""
+    # 1. A synthetic choice encoder violates the common unsigned-word protocol contract.
+    writer = AsyncMock()
+    binding = replace(ble_bindings.CHOICE_SETTINGS[0], encode=lambda value: encoded)
+    operation = BleChoiceSetting(binding, lambda: True, writer, lambda: ("3",))
+    operation.data = BleData(
+        (BleRegisterValues(1003, (3,), datetime.now(UTC), "live"),)
+    )
+
+    # 2. The common setting guard rejects the encoder output without physical traffic.
+    with pytest.raises(FeatureUnavailable, match="unsigned BLE word"):
+        await operation.set_value("3")
+    writer.assert_not_called()
+    assert operation.value == "3"
+
+
+async def test_ble_preparation_uses_catalogue_choices_after_cloud_source_removal():
+    """BLE option preparation must remain independent of an absent executable Cloud source."""
+    # 1. The only capability evidence is the normalized model declaration.
+    definition = FEATURES["manual_power"]
+    options = ("2", "3", "4")
+    declaration = ResolvedFeature(
+        UnavailableChoiceSetting(definition, options),
+        "manual_power",
+        choices=ChoiceCapabilities(lambda: options),
+    )
+    catalogue = StoveFeatures(choices=[declaration])
+    resources = ConfiguredFeatures()
+    writer = AsyncMock()
+
+    def assemble():
+        prepared = prepare_features(
+            catalogue,
+            resources.prepared_source("local"),
+            connected=lambda: True,
+            write=writer,
+        )
+        join_prepared_features(
+            catalogue,
+            prepared,
+            resources,
+            source="local",
+            active_source=lambda: "local",
+        )
+
+    assemble()
+    source = resources.choices[0].sources["local"]
+    source.data = BleData((BleRegisterValues(1003, (3,), datetime.now(UTC), "live"),))
+    operation = catalogue.choices[0].operation
+    assert "cloud" not in resources.choices[0].sources
+    assert operation.available
+    await operation.set_value("4")
+    writer.assert_awaited_once_with(1003, 4)
+
+    # 2. Enumeration and model metadata updates retain the same BLE cache and consumer.
+    options = ("3", "4")
+    assemble()
+    assert resources.choices[0].sources["local"] is source
+    assert catalogue.choices[0].operation is operation
+    assert operation.options == options
+    catalogue.choices.clear()
+    assemble()
+    assert not operation.available
+    catalogue.choices.append(declaration)
+    assemble()
+    assert catalogue.choices[0].operation is operation
+    assert operation.available
+
+
+@pytest.mark.parametrize(
+    "declared_suffixes,binding_suffixes",
+    [
+        (("left", "right"), (None, None)),
+        (("left", "right"), ("right", "left")),
+        ((None, None), (None, None)),
+    ],
+)
+async def test_repeated_choice_instances_pair_declarations_and_retain_distinct_caches(
+    monkeypatch, declared_suffixes, binding_suffixes
+):
+    """Repeated semantic choices must use their own declarations despite different presentation references or unspecified suffixes."""
+    # 1. Two declared instances share a feature key but have different model choices.
+    definition = FEATURES["manual_power"]
+    options = [("1", "2"), ("3", "4")]
+    declarations = [
+        ResolvedFeature(
+            UnavailableChoiceSetting(definition, options[index]),
+            f"model-instance-{index}",
+            suffix,
+            choices=ChoiceCapabilities(lambda index=index: options[index]),
+        )
+        for index, suffix in enumerate(declared_suffixes)
+    ]
+    bindings = tuple(
+        replace(
+            ble_bindings.CHOICE_SETTINGS[0],
+            presentation_key="transport-choice",
+            identity_suffix=suffix,
+        )
+        for suffix in binding_suffixes
+    )
+    monkeypatch.setattr(ble_bindings, "CHOICE_SETTINGS", bindings)
+    catalogue = StoveFeatures(choices=declarations)
+    resources = ConfiguredFeatures()
+    writer = AsyncMock()
+
+    def assemble():
+        prepared = prepare_features(
+            catalogue,
+            resources.prepared_source("local"),
+            connected=lambda: True,
+            write=writer,
+        )
+        join_prepared_features(
+            catalogue,
+            prepared,
+            resources,
+            source="local",
+            active_source=lambda: "local",
+        )
+        return prepared
+
+    first = assemble()
+    expected = list(reversed(options)) if binding_suffixes[0] == "right" else options
+    for item, declared in zip(first.choices, expected, strict=True):
+        assert item.operation.options == declared
+        item.operation.data = BleData(
+            (BleRegisterValues(1003, (int(declared[0]),), datetime.now(UTC), "live"),)
+        )
+    retained = [item.operation for item in catalogue.choices]
+    assert [item.options for item in retained] == options
+    assert retained[0] is not retained[1]
+    assert [item.identity_suffix for item in catalogue.choices] == list(
+        declared_suffixes
+    )
+
+    # 2. Equal bindings still retain two independent cache owners on enumeration.
+    repeated = assemble()
+    assert [item.operation for item in repeated.choices] == [
+        item.operation for item in first.choices
+    ]
+    assert [item.operation for item in catalogue.choices] == retained
+    for operation, declared in zip(retained, options, strict=True):
+        await operation.set_value(declared[-1])
+    assert writer.await_args_list == [call(1003, 2), call(1003, 4)]
+
+    # 3. Declaration changes update only their own metadata, without replacing identities.
+    options[0] = ("1",)
+    assert retained[0].options == ("1",)
+    assert retained[1].options == ("3", "4")
+
+
+async def test_numeric_declaration_survives_absent_cloud_source_and_metadata_changes(
+    stove, controller
+):
+    """Numeric model capabilities must remain available to prepared sources independently of Cloud execution."""
+    # 1. The actual Cloud decoder attaches one normalized numeric declaration.
+    catalogue = prepare_cloud_features(stove, lambda: UTC)
+    declaration = catalogue.numbers[0]
+    cloud = declaration.operation
+    assert isinstance(declaration.numeric, NumericCapabilities)
+    assert declaration.numeric.bounds == cloud.bounds == NumericRange(0, 120, True)
+    saved = decode_model_features(
+        deepcopy(stove.Model), stove.SensorSetTypeId
+    ).features.numbers[0]
+    assert isinstance(saved.operation, UnavailableNumericSetting)
+    assert saved.numeric.bounds == declaration.numeric.bounds
+    writer = AsyncMock()
+
+    async def write(value):
+        validate_numeric_value(value, declaration.numeric.bounds)
+        await writer(value)
+
+    source = CachedNumericSetting(
+        cloud.definition,
+        lambda: 0.0,
+        lambda: declaration.numeric.bounds is not None,
+        lambda: declaration.numeric.bounds is not None,
+        write,
+        lambda: declaration.numeric.bounds,
+    )
+    resources = ConfiguredFeatures()
+    prepared = StoveFeatures(numbers=[ResolvedFeature(source, "third-presentation")])
+
+    def assemble():
+        join_prepared_features(
+            catalogue,
+            prepared,
+            resources,
+            source="third",
+            active_source=lambda: "third",
+        )
+
+    assemble()
+    retained = catalogue.numbers[0].operation
+    assert resources.numbers[0].sources == {"third": source}
+    assert retained.bounds == declaration.numeric.bounds
+    assert retained.available
+    await retained.set_value(120.0)
+    writer.assert_awaited_once_with(120.0)
+    assert resources.prepared_source("third").numbers[0].operation is source
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+
+    # 2. Both the held Cloud implementation and selected third source use changing model bounds.
+    command = stove.match_supported(feature_bindings.supported_numeric_settings)[0][1]
+    command.configuration.max = "60"
+    assert cloud.bounds == retained.bounds == NumericRange(0, 60, True)
+    with pytest.raises(FeatureUnavailable):
+        await retained.set_value(120)
+    command.configuration.max = None
+    assert cloud.bounds is None
+    assert retained.bounds is None
+    assert not retained.available
+    command.configuration.max = "120"
+    assert retained.bounds == NumericRange(0, 120, True)
+
+    # 3. Genuine declaration removal and restoration preserve the retained operation's identity.
+    catalogue.numbers.remove(declaration)
+    assemble()
+    assert not retained.available
+    with pytest.raises(FeatureUnavailable):
+        await retained.set_value(10)
+    catalogue.numbers.insert(0, declaration)
+    assemble()
+    assert catalogue.numbers[0].operation is retained
+    assert retained.available
+    assert writer.await_count == 1
+
+
+@pytest.mark.parametrize("backend", ["cloud", "ble"])
+def test_actual_reading_contract_preserves_zero_and_unknown_without_fetching(
+    stove, controller, backend
+):
+    """Equivalent cached readings preserve zero and unknown while keeping legitimate transport availability differences."""
+    # 1. Both implementations have a supported, current zero-temperature observation.
+    stove.State.temp_fumi = 0
+    if backend == "cloud":
+        reading = next(
+            item.operation
+            for item in prepare_cloud_features(stove, lambda: UTC).readings
+            if item.operation.definition.key == "exhaust_temperature"
+        )
+    else:
+        reading = BleReading(ble_bindings.EXHAUST_TEMPERATURE, lambda: True)
+        reading.data = BleData(
+            (BleRegisterValues(709, (0,), datetime.now(UTC), "live"),)
+        )
+    requests = list(controller.mock_calls)
+    assert reading.supported
+    assert reading.available
+    assert reading.value == 0
+
+    # 2. Missing observations stay unknown; they do not remove semantic support.
+    if backend == "cloud":
+        stove.State.temp_fumi = None
+    else:
+        reading.invalidate()
+    assert reading.value is None
+    assert reading.supported
+    assert reading.available is (backend == "cloud")
+
+    # 3. Cloud reports the cached service link; BLE requires a current complete capture.
+    assert controller.mock_calls == requests
+
+
 @pytest.mark.parametrize("generation", [StoveGeneration.M1, StoveGeneration.M2_PLUS])
 @pytest.mark.parametrize(
     "cloud_binding,ble_binding,source,value",
@@ -345,12 +819,12 @@ def test_diagnostic_mappings_preserve_cloud_source_and_order(
     with patch.object(
         type(stove), "model_generation", PropertyMock(return_value=generation)
     ):
-        features = get_cloud_features(stove, lambda: UTC)
+        features = prepare_cloud_features(stove, lambda: UTC)
         entries = {item.operation.definition.key: item for item in features.readings}
         original = entries[ble_binding.feature.key]
 
         # 2. Resolve the same model again without replacing its operation.
-        repeated = get_cloud_features(stove, lambda: UTC)
+        repeated = prepare_cloud_features(stove, lambda: UTC)
         retained = next(
             item.operation
             for item in repeated.readings
@@ -393,7 +867,7 @@ def test_exhaust_mapping_preserves_cloud_source_unit_order_and_operation(
     with patch.object(
         type(stove), "model_generation", PropertyMock(return_value=generation)
     ):
-        features = get_cloud_features(stove, lambda: UTC)
+        features = prepare_cloud_features(stove, lambda: UTC)
         entry = next(
             item
             for item in features.readings
@@ -403,7 +877,7 @@ def test_exhaust_mapping_preserves_cloud_source_unit_order_and_operation(
         keys = [item.operation.definition.key for item in features.readings]
 
         # 2. Resolve Cloud again and decode the corresponding independent BLE sample.
-        repeated = get_cloud_features(stove, lambda: UTC)
+        repeated = prepare_cloud_features(stove, lambda: UTC)
         data = BleData((BleRegisterValues(709, (1830,), datetime.now(UTC), "live"),))
 
         # 3. Source, Celsius meaning, entity reference and operation identity remain unchanged.
@@ -446,7 +920,7 @@ def test_current_state_mapping_preserves_cloud_detail_source_and_identity(
     with patch.object(
         type(stove), "model_generation", PropertyMock(return_value=generation)
     ):
-        features = get_cloud_features(stove, lambda: UTC)
+        features = prepare_cloud_features(stove, lambda: UTC)
         cloud = next(
             entry.operation
             for entry in features.readings
@@ -455,7 +929,7 @@ def test_current_state_mapping_preserves_cloud_detail_source_and_identity(
         keys = [entry.operation.definition.key for entry in features.readings]
 
         # 2. Resolve again and independently decode BLE startup without its finer Cloud phases.
-        repeated = get_cloud_features(stove, lambda: UTC)
+        repeated = prepare_cloud_features(stove, lambda: UTC)
         ble = BleReading(ble_bindings.CURRENT_STATE, lambda: True)
         ble.data = BleData(
             (BleRegisterValues(800, (0x0301, 0xFFFF, 3, 0), datetime.now(UTC), "live"),)
@@ -482,7 +956,7 @@ def test_shared_alarm_mapping_preserves_cloud_binary_operation(stove, in_error):
     # 1. The existing Cloud reply reports an explicit error flag.
     stove.Status.is_in_error = in_error
     stove.State.is_in_error = not in_error
-    features = get_cloud_features(stove, lambda: UTC)
+    features = prepare_cloud_features(stove, lambda: UTC)
     cloud = next(
         entry.operation
         for entry in features.binary_readings
@@ -490,7 +964,7 @@ def test_shared_alarm_mapping_preserves_cloud_binary_operation(stove, in_error):
     )
 
     # 2. Resolve the model again without changing the Cloud source.
-    repeated = get_cloud_features(stove, lambda: UTC)
+    repeated = prepare_cloud_features(stove, lambda: UTC)
     retained = next(
         entry.operation
         for entry in repeated.binary_readings
@@ -525,7 +999,7 @@ def test_common_current_mode_preserves_cloud_aliases_and_catalogue_position(
     with patch.object(
         type(stove), "model_generation", PropertyMock(return_value=generation)
     ):
-        features = get_cloud_features(stove, lambda: UTC)
+        features = prepare_cloud_features(stove, lambda: UTC)
         keys = [entry.operation.definition.key for entry in features.readings]
         cloud = next(
             entry.operation
@@ -534,7 +1008,7 @@ def test_common_current_mode_preserves_cloud_aliases_and_catalogue_position(
         )
 
         # 2. Enumerate again and also decode the shared meaning from BLE's actual offset.
-        repeated = get_cloud_features(stove, lambda: UTC)
+        repeated = prepare_cloud_features(stove, lambda: UTC)
         ble = BleReading(ble_bindings.CURRENT_MODE, lambda: True)
         ble.data = BleData(
             (BleRegisterValues(800, (0,) * 14 + (4,), datetime.now(UTC), "live"),)
@@ -567,7 +1041,7 @@ def test_common_temperature_declaration_preserves_cloud_sources_and_ble_decode(
     with patch.object(
         type(stove), "model_generation", PropertyMock(return_value=generation)
     ):
-        features = get_cloud_features(stove, lambda: UTC)
+        features = prepare_cloud_features(stove, lambda: UTC)
         cloud = next(
             entry.operation
             for entry in features.readings
@@ -661,7 +1135,7 @@ def test_fresh_and_saved_model_interpretation_has_backend_independent_metadata(s
     )
 
     # 2. Resolve with real Cloud operations and with no reading/write implementation.
-    cloud_features = get_cloud_features(stove, lambda: UTC)
+    cloud_features = prepare_cloud_features(stove, lambda: UTC)
     saved_features = saved.features
 
     # 3. Every model family keeps its identity and static metadata; values stay unknown.
@@ -744,7 +1218,7 @@ async def test_missing_numeric_limits_never_gain_cloud_only_defaults(
     model = decode_model_features(saved_definition.model, stove.SensorSetTypeId)
 
     # 2. Both model origins pass through the same shared source.
-    live = get_cloud_features(stove, lambda: UTC)
+    live = prepare_cloud_features(stove, lambda: UTC)
     saved = model.features
     live_numbers = live.numbers
     saved_numbers = saved.numbers
@@ -779,7 +1253,7 @@ async def test_held_numeric_operation_refuses_writes_after_limits_become_incompl
 ):
     """An existing entity must not reuse old limits to send a command after metadata becomes unusable."""
     # 1. An entity already holds a supported operation with valid model bounds.
-    features = get_cloud_features(stove, lambda: UTC)
+    features = prepare_cloud_features(stove, lambda: UTC)
     held_number = next(
         entry.operation
         for entry in features.numbers
@@ -804,7 +1278,7 @@ async def test_held_choice_operation_refuses_writes_after_options_become_incompl
 ):
     """An existing selector must not send one of its old options after the model loses usable limits."""
     # 1. An entity already holds a supported selector and one of its valid choices.
-    features = get_cloud_features(stove, lambda: UTC)
+    features = prepare_cloud_features(stove, lambda: UTC)
     held_choice = next(
         entry.operation
         for entry in features.choices
@@ -832,7 +1306,7 @@ def test_oversized_live_numeric_limit_defers_only_its_control(stove):
     command.configuration.min = 10**400
 
     # 2. Interpret the live definition through the same safe feature decoder.
-    features = get_cloud_features(stove, lambda: UTC)
+    features = prepare_cloud_features(stove, lambda: UTC)
 
     # 3. Only this unusable control is deferred; unrelated controls remain discoverable.
     assert "ignition_delay" in features.deferred
@@ -857,24 +1331,24 @@ def test_missing_installation_facts_defer_without_replacing_recovered_operation(
     )
     monkeypatch.setattr(feature_bindings, "supported_numeric_settings", [binding])
     stove.State.conf_imp = None
-    initial_features = get_cloud_features(stove, lambda: UTC)
+    initial_features = prepare_cloud_features(stove, lambda: UTC)
     assert not initial_features.numbers
     assert "ignition_delay" in initial_features.deferred
 
     # 2. Confirm support, lose the observation, then confirm the same installation again.
     stove.State.conf_imp = 1
-    initial = get_cloud_features(stove, lambda: UTC).numbers[0].operation
+    initial = prepare_cloud_features(stove, lambda: UTC).numbers[0].operation
     stove.State.conf_imp = None
-    assert not get_cloud_features(stove, lambda: UTC).numbers
+    assert not prepare_cloud_features(stove, lambda: UTC).numbers
     stove.State.conf_imp = 1
-    restored = get_cloud_features(stove, lambda: UTC).numbers[0].operation
+    restored = prepare_cloud_features(stove, lambda: UTC).numbers[0].operation
 
     # 3. The declaration recovers, but absent execution never becomes a live value.
     assert restored is initial
     assert restored.value == 15
     assert restored.available
     stove.State.conf_imp = 255
-    unsupported = get_cloud_features(stove, lambda: UTC)
+    unsupported = prepare_cloud_features(stove, lambda: UTC)
     assert not unsupported.numbers
     assert "ignition_delay" not in unsupported.deferred
 
@@ -955,16 +1429,16 @@ def test_fixed_fan_priority_respects_support_and_keeps_mode_alias_instances(
         feature_bindings, "supported_fans", [first, second, fixed_binding]
     )
     stove.State.conf_imp = 255
-    initial = get_cloud_features(stove, lambda: UTC).fans
+    initial = prepare_cloud_features(stove, lambda: UTC).fans
     assert [item.presentation_key for item in initial] == ["first", "second"]
 
     # 2. Confirm the fixed alternative, then return to the mode-only installation.
     stove.State.conf_imp = 1
-    fixed = get_cloud_features(stove, lambda: UTC).fans
+    fixed = prepare_cloud_features(stove, lambda: UTC).fans
     assert [item.presentation_key for item in fixed] == ["fixed"]
     assert fixed[0].operation.read_state().speed_count == 5
     stove.State.conf_imp = 255
-    restored = get_cloud_features(stove, lambda: UTC).fans
+    restored = prepare_cloud_features(stove, lambda: UTC).fans
 
     # 3. Fixed priority is conditional; neither alias is lost or replaced on recovery.
     assert len(restored) == 2
@@ -983,7 +1457,7 @@ def test_incomplete_action_mapping_is_deferred_on_both_paths(stove, mapping):
     saved = decode_model_features(deepcopy(stove.Model), stove.SensorSetTypeId).features
 
     # 2. Resolve with and without a Cloud implementation.
-    cloud_features = get_cloud_features(stove, lambda: UTC)
+    cloud_features = prepare_cloud_features(stove, lambda: UTC)
     live_actions = cloud_features.actions
     saved_actions = saved.actions
 
@@ -999,7 +1473,7 @@ async def test_bound_settings_reject_lost_metadata_without_a_wire_command(
 ):
     """Already-created settings must not write after their required metadata becomes invalid."""
     # 1. Hold the same numeric and choice operations already handed to entities.
-    features = get_cloud_features(stove, lambda: UTC)
+    features = prepare_cloud_features(stove, lambda: UTC)
     number = features.numbers[0].operation
     choice = features.choices[0].operation
     number_control = stove.match_supported(feature_bindings.supported_numeric_settings)[
@@ -1023,13 +1497,136 @@ async def test_bound_settings_reject_lost_metadata_without_a_wire_command(
     controller.activate_program_with_commands_for_stove.assert_not_awaited()
 
 
+@pytest.mark.parametrize("backend", ["cloud", "ble"])
+async def test_choice_requests_share_declared_validation_before_transport_encoding(
+    stove, controller, backend
+):
+    """Both actual choice implementations must reject invalid or changed options before sending a command."""
+    # 1. The same normalized power declaration supplies both implementations.
+    catalogue = prepare_cloud_features(stove, lambda: UTC)
+    declaration = next(
+        item
+        for item in catalogue.choices
+        if item.operation.definition.key == "manual_power"
+    )
+    control = stove.match_supported(feature_bindings.supported_power_levels)[0][
+        1
+    ].configuration
+    writer = AsyncMock()
+    if backend == "cloud":
+        operation = declaration.operation
+    else:
+        prepared = prepare_features(
+            catalogue,
+            StoveFeatures(),
+            connected=lambda: True,
+            write=writer,
+        )
+        operation = prepared.choices[0].operation
+        operation.data = BleData(
+            (BleRegisterValues(1003, (3,), datetime.now(UTC), "live"),)
+        )
+    assert operation.options == ("1", "2", "3", "4", "5")
+
+    # 2. A valid semantic string retains numeric wire conversion in each transport.
+    await operation.set_value("4")
+    if backend == "cloud":
+        activation = controller.activate_program_with_commands_for_stove.await_args
+        commands = activation.args[4]
+        assert commands[0].Value == 4
+    else:
+        writer.assert_awaited_once_with(1003, 4)
+    controller.activate_program_with_commands_for_stove.reset_mock()
+    writer.reset_mock()
+
+    # 3. Unknown inputs, narrowed model choices and missing metadata cannot produce traffic.
+    for invalid in ("0", "6", "1.5", "01", "unknown"):
+        with pytest.raises(FeatureUnavailable, match="declare this option"):
+            await operation.set_value(invalid)
+    control.min, control.max = "2", "3"
+    assert operation.options == ("2", "3")
+    with pytest.raises(FeatureUnavailable, match="declare this option"):
+        await operation.set_value("4")
+    control.max = None
+    with pytest.raises(FeatureUnavailable, match="usable options"):
+        await operation.set_value("3")
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+    writer.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "value", [-1, 121, 17.9, float("nan"), float("inf"), True, "17"]
+)
+async def test_cloud_numeric_setting_rejects_invalid_semantic_requests(
+    stove, controller, value
+):
+    """The backend contract must reject invalid values even when no Home Assistant service validates them."""
+    # 1. Hold the real integer setting and its declared limits.
+    operation = prepare_cloud_features(stove, lambda: UTC).numbers[0].operation
+    assert operation.bounds == NumericRange(0, 120, True)
+
+    # 2. Invalid input must fail before Cloud conversion can truncate or send it.
+    with pytest.raises(FeatureUnavailable, match="numeric limits"):
+        await operation.set_value(value)
+
+    # 3. The controller receives no invalid value.
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+
+
+@pytest.mark.parametrize("kind,value", [("int", 0), ("int", 120.0), ("double", 17.5)])
+async def test_cloud_numeric_setting_preserves_valid_integer_and_decimal_commands(
+    stove, controller, kind, value
+):
+    """Validated boundary values and declared decimal inputs must retain their exact Cloud command meaning."""
+    # 1. The model advertises an integer or decimal setting through its existing bounds decoder.
+    operation = prepare_cloud_features(stove, lambda: UTC).numbers[0].operation
+    command = stove.match_supported(feature_bindings.supported_numeric_settings)[0][1]
+    command.configuration.type = kind
+
+    # 2. Send a value that satisfies those actual declared constraints.
+    await operation.set_value(value)
+    activation = controller.activate_program_with_commands_for_stove.await_args
+    commands = activation.args[4]
+
+    # 3. Integer conversion is lossless; decimal values are not rounded.
+    assert commands[0].Value == value
+    assert type(commands[0].Value) is (int if kind == "int" else float)
+
+
+async def test_cloud_choice_aliases_validate_semantics_without_requiring_readback(
+    stove, controller
+):
+    """Cloud choice commands retain canonical aliases and independent permission when the current reading is missing."""
+    # 1. The tone model maps canonical text options to numeric Cloud values.
+    operation = next(
+        item.operation
+        for item in prepare_cloud_features(stove, lambda: UTC).choices
+        if item.presentation_key == "tones"
+    )
+    stove.Status.toni_buzz = None
+    assert operation.value is None
+    assert operation.writable
+
+    # 2. The supported text alias still writes its existing numeric command.
+    await operation.set_value("high")
+    activation = controller.activate_program_with_commands_for_stove.await_args
+    commands = activation.args[4]
+    assert commands[0].Value == 2
+    controller.activate_program_with_commands_for_stove.reset_mock()
+
+    # 3. A wire number is not an advertised semantic choice and cannot bypass the contract.
+    with pytest.raises(FeatureUnavailable, match="declare this option"):
+        await operation.set_value("2")
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+
+
 def test_configured_entries_are_the_entries_bound_and_owned_by_the_stove(
     stove, controller
 ):
     """Keep one control entry from model interpretation through ordinary stove access."""
     # 1. Prepare Cloud operations before any HA platform is created.
     calls_before_setup = list(controller.mock_calls)
-    configured = get_cloud_features(stove, lambda: UTC)
+    configured = prepare_cloud_features(stove, lambda: UTC)
     shared = MaestroStove(
         lambda: stove.identity, lambda: stove.is_connected, features=configured
     )
@@ -1038,7 +1635,7 @@ def test_configured_entries_are_the_entries_bound_and_owned_by_the_stove(
     # 2. Read the stove repeatedly and reconcile an unchanged cached model.
     first_read = shared.features
     second_read = shared.features
-    repeated_setup = get_cloud_features(stove, lambda: UTC)
+    repeated_setup = prepare_cloud_features(stove, lambda: UTC)
 
     # 3. No numbered join, extra wrapper or fetch stands between the operation and HA.
     assert first_read is second_read
@@ -1053,13 +1650,13 @@ def test_model_loading_replaces_initial_empty_configuration(stove):
     # 1. Account discovery knows the stove before the initial model request completes.
     model = stove.Model
     stove._model = None
-    empty = get_cloud_features(stove, lambda: UTC)
+    empty = prepare_cloud_features(stove, lambda: UTC)
     assert not empty.numbers
-    assert get_cloud_features(stove, lambda: UTC) is empty
+    assert prepare_cloud_features(stove, lambda: UTC) is empty
 
     # 2. The normal model request completes; no saved fallback or platform parsing is needed.
     stove._model = model
-    configured = get_cloud_features(stove, lambda: UTC)
+    configured = prepare_cloud_features(stove, lambda: UTC)
 
     # 3. The next runtime update supplies actual controls, with no invented old values.
     assert configured.numbers

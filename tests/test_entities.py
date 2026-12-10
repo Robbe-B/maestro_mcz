@@ -55,8 +55,8 @@ from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
 )
-from custom_components.maestro_mcz.maestro.cloud.model_features import (
-    get_cloud_features,
+from custom_components.maestro_mcz.maestro.cloud.features import (
+    prepare_features as prepare_cloud_features,
 )
 from custom_components.maestro_mcz.maestro.cloud.model_value_reader import (
     get_response_value,
@@ -93,7 +93,7 @@ CLIMATE_PRESENTATION = StoveEntityDescription(
 def cloud_climate(stove):
     """Bind climate through the common model path, without requiring HA platform setup."""
     stove._model_features = None
-    features = get_cloud_features(stove, lambda: UTC)
+    features = prepare_cloud_features(stove, lambda: UTC)
     return features.climates[0].operation if features.climates else None
 
 
@@ -420,9 +420,9 @@ async def test_resolved_features_work_without_entity_command_dispatch(
         if item.operation.definition.key == "ignition_delay"
     )
     assert delay.value == 7
-    await delay.set_value(8.9)
+    await delay.set_value(8.0)
 
-    # 3. Only Cloud encoding is applied; HA refresh scheduling remains outside it.
+    # 3. Valid integer conversion is lossless; HA refresh scheduling remains outside it.
     command = last_sent_command(controller)
     assert command.SensorId == "id-rit_usc_standby"
     assert command.Value == 8
@@ -824,7 +824,7 @@ def test_all_platforms_discover_supported_entities_and_keep_legacy_ids(entities)
             "select",
             "supported_choice_settings",
             "toni_buzz",
-            [("async_select_option", {"option": "2"})],
+            [("async_select_option", {"option": "high"})],
         ),
         (
             "switch",
@@ -2242,7 +2242,7 @@ def test_sensor_mode_aliases(entities, stove, raw, expected):
     assert item.native_value == expected
 
 
-@pytest.mark.parametrize("value", [0.0, 17.9])
+@pytest.mark.parametrize("value", [0.0, 17.0])
 async def test_number_int_commands_are_converted_and_refreshed(
     entities, controller, coordinator, value
 ):
@@ -2260,6 +2260,25 @@ async def test_number_int_commands_are_converted_and_refreshed(
     assert type(command.Value) is int
     # 3. HA should read back the changed setting.
     coordinator.update_data_after_set.assert_awaited_once()
+
+
+@pytest.mark.parametrize("value", [17.9, -1, 121, float("nan"), float("inf"), True])
+async def test_number_rejects_invalid_direct_requests_without_commands(
+    entities, controller, coordinator, value
+):
+    """Direct entity calls must enforce integer limits without truncation or network traffic."""
+    # 1. The ordinary integer number advertises the range zero through 120.
+    control = entity(entities, "number")
+    assert control.native_min_value == 0
+    assert control.native_max_value == 120
+
+    # 2. Invalid semantic inputs are rejected through the normal HA command error path.
+    with pytest.raises(ServiceValidationError):
+        await control.async_set_native_value(value)
+
+    # 3. Neither a command nor a post-command refresh hides the rejected request.
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+    coordinator.update_data_after_set.assert_not_awaited()
 
 
 @pytest.fixture(params=["M1", "M2"])

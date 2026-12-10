@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, tzinfo
 from functools import partial
 
@@ -40,32 +40,32 @@ from .const import (
     BleConnectionPreference,
 )
 from .device import get_device_info
-from .maestro.ble import feature_bindings as ble_bindings
 from .maestro.ble.ble_client import MczBleConnectionError, MczBleProtocolError
 from .maestro.ble.controller.controller import MaestroBleController
 from .maestro.ble.data import MEASUREMENT_BLOCKS, BleData
-from .maestro.ble.readings import BleReading, prepare_readings
-from .maestro.ble.settings import prepare_settings
+from .maestro.ble.features import prepare_features as prepare_ble_features
+from .maestro.ble.readings import BleReading
 from .maestro.cloud.account import MaestroAccount
 from .maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
 )
 from .maestro.cloud.controller.controller_interface import MaestroControllerInterface
-from .maestro.cloud.model_features import decode_model_features, get_cloud_features
+from .maestro.cloud.features import prepare_features as prepare_cloud_features
+from .maestro.cloud.model_features import decode_model_features
 from .maestro.cloud.model_matching import BleModelEligibility, get_ble_model_eligibility
 from .maestro.cloud.model_metadata import SavedModelDefinition, SavedModelError
 from .maestro.cloud.stove import CloudStove
 from .maestro.connection import TransportConnectionStatus
 from .maestro.feature_mappings import (
-    ConfiguredFeature,
-    compose_reading,
-    compose_setting,
-    join_features,
+    ConfiguredFeatures,
+    join_prepared_features,
 )
-from .maestro.features.catalogue import ResolvedFeature
 from .maestro.features.errors import FeatureUnavailable
-from .maestro.features.types import FeatureValue, Reading, SensorReading, Setting
+from .maestro.features.types import (
+    FeatureValue,
+    Reading,
+)
 from .maestro.stove import MaestroStove
 from .transport_failover import TransportFailover
 
@@ -76,16 +76,10 @@ INFORMATION_UPDATE_INTERVAL = timedelta(hours=1)
 
 
 @dataclass
-class StoveTransportState(TransportFailover):
+class StoveTransportState(TransportFailover, ConfiguredFeatures):
     """Composition resources for one optional policy, not another stove or catalogue."""
 
     controller: MaestroBleController | None = None
-    readings: list[ConfiguredFeature[SensorReading]] = field(default_factory=list)
-    binary_readings: list[ConfiguredFeature[Reading[bool]]] = field(
-        default_factory=list
-    )
-    system_info: list[ConfiguredFeature[SensorReading]] = field(default_factory=list)
-    settings: list[ConfiguredFeature[Setting[bool]]] = field(default_factory=list)
     information_acquisition: MczInformationAcquisitionCoordinator | None = None
     task: asyncio.Task[None] | None = None
     owns_ble: bool = False
@@ -107,6 +101,8 @@ class StoveTransportState(TransportFailover):
             *(item.sources.get("ble") for item in self.readings),
             *(item.sources.get("ble") for item in self.binary_readings),
             *(item.sources.get("ble") for item in self.settings),
+            *(item.sources.get("ble") for item in self.choices),
+            *(item.sources.get("ble") for item in self.numbers),
         ]
         for source in sources:
             if isinstance(source, BleReading):
@@ -135,7 +131,7 @@ def _create_stove(
         ble=TransportConnectionStatus(
             configured=ble_associated, connected=ble_connected
         ),
-        features=get_cloud_features(cloud_stove, lambda: dt_util.DEFAULT_TIME_ZONE),
+        features=prepare_cloud_features(cloud_stove, lambda: dt_util.DEFAULT_TIME_ZONE),
     )
 
 
@@ -418,86 +414,19 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         def active_source() -> str | None:
             return state.phase if state.phase in ("cloud", "ble") else None
 
-        for entries, bindings, resources, information in (
-            (
-                stove.features.readings,
-                ble_bindings.SENSOR_READINGS,
-                state.readings,
-                False,
-            ),
-            (
-                stove.features.system_info,
-                ble_bindings.SYSTEM_INFO_READINGS,
-                state.system_info,
-                True,
-            ),
-        ):
-            readings = prepare_readings(
-                bindings,
-                connected,
-                (item.sources["ble"] for item in resources if "ble" in item.sources),
-                information=information,
-            )
-            prepared: list[ResolvedFeature[SensorReading]] = [
-                ResolvedFeature(
-                    item, item.binding.presentation_key, item.binding.identity_suffix
-                )
-                for item in readings
-            ]
-            join_features(
-                entries,
-                prepared,
-                resources,
-                source="ble",
-                existing_source="cloud",
-                active_source=active_source,
-                compose=compose_reading,
-            )
-        binary = prepare_readings(
-            ble_bindings.BINARY_READINGS,
-            connected,
-            (
-                item.sources["ble"]
-                for item in state.binary_readings
-                if "ble" in item.sources
-            ),
+        prepared = prepare_ble_features(
+            stove.features,
+            state.prepared_source("ble"),
+            connected=connected,
+            write=partial(self._async_write_ble_register, code),
         )
-        prepared_binary: list[ResolvedFeature[Reading[bool]]] = [
-            ResolvedFeature(
-                item, item.binding.presentation_key, item.binding.identity_suffix
-            )
-            for item in binary
-        ]
-        join_features(
-            stove.features.binary_readings,
-            prepared_binary,
-            state.binary_readings,
+        join_prepared_features(
+            stove.features,
+            prepared,
+            state,
             source="ble",
             existing_source="cloud",
             active_source=active_source,
-            compose=compose_reading,
-        )
-        settings = prepare_settings(
-            ble_bindings.BOOLEAN_SETTINGS,
-            connected,
-            partial(self._async_write_ble_register, code),
-            (item.sources["ble"] for item in state.settings if "ble" in item.sources),
-        )
-        prepared_settings: list[ResolvedFeature[Setting[bool]]] = [
-            ResolvedFeature(
-                item, item.binding.presentation_key, item.binding.identity_suffix
-            )
-            for item in settings
-        ]
-        join_features(
-            stove.features.switches,
-            prepared_settings,
-            state.settings,
-            source="ble",
-            existing_source="cloud",
-            active_source=active_source,
-            compose=compose_setting,
-            require_existing=True,
         )
 
     async def _async_write_ble_register(
@@ -1072,7 +1001,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 cloud_stove._model_features is not None
                 and self._stoves[code].features is cloud_stove._model_features.features
             ):
-                self._stoves[code].features = get_cloud_features(
+                self._stoves[code].features = prepare_cloud_features(
                     cloud_stove, lambda: dt_util.DEFAULT_TIME_ZONE
                 )
             if (state := self.transports.get(code)) is not None:

@@ -1,18 +1,21 @@
-"""Decode Cloud model declarations once, retaining wire bindings only here."""
+"""Decode Cloud model declarations into normalized capabilities and binding references."""
 
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import tzinfo
 from functools import partial
 from math import isfinite
 from typing import TYPE_CHECKING
 
-from ..features.catalogue import ResolvedFeature, StoveFeatures
+from ..features.catalogue import (
+    ChoiceCapabilities,
+    NumericCapabilities,
+    ResolvedFeature,
+    StoveFeatures,
+)
 from ..features.climate import ClimateCapabilities
 from ..features.fan import Fan, FanCapabilities, FanModes, select_fan_capabilities
 from ..features.installation import (
@@ -26,8 +29,6 @@ from ..features.types import (
     Clock,
     NumericRange,
     NumericSetting,
-    Reading,
-    SensorReading,
     Setting,
 )
 from ..features.unavailable import (
@@ -42,7 +43,7 @@ from ..features.unavailable import (
 )
 from ..features.water_heater import WaterCapabilities, WaterHeater
 from . import feature_bindings
-from .actions import CloudAction, action_identity, get_action_value
+from .actions import action_identity, get_action_value
 from .binding_types import (
     CloudActionBinding,
     CloudBooleanSettingBinding,
@@ -58,20 +59,14 @@ from .binding_types import (
     ControlValueType,
     StoveGeneration,
 )
-from .climate import CloudClimateFeature
-from .clock import CloudClock
-from .fan import CloudFan
 from .model_matching import CloudModelMatcher, get_control_names, get_model_generation
 from .model_value_reader import read_response_value
-from .readings import CloudBinaryReading, CloudDeviceInfoReading, CloudReading
 from .responses.model import (
     Configuration,
     Model,
     SensorConfiguration,
     SensorConfigurationMultipleModes,
 )
-from .settings import CloudBooleanSetting, CloudChoiceSetting, CloudNumericSetting
-from .water_heater import CloudWaterHeater
 
 if TYPE_CHECKING:
     from .stove import CloudStove
@@ -342,6 +337,9 @@ def decode_model_features(
                     ResolvedFeature(
                         UnavailableNumericSetting(binding.feature, bounds),
                         binding.binding_id,
+                        numeric=NumericCapabilities(
+                            partial(get_numeric_bounds, command)
+                        ),
                     ),
                     binding,
                     command,
@@ -375,6 +373,9 @@ def decode_model_features(
                         ResolvedFeature(
                             UnavailableChoiceSetting(choice_binding.feature, options),
                             choice_binding.binding_id,
+                            choices=ChoiceCapabilities(
+                                partial(get_choice_options, choice_binding, command)
+                            ),
                         ),
                         choice_binding,
                         command,
@@ -678,256 +679,3 @@ def installation_facts(stove: CloudStove) -> InstallationFacts:
         domestic_water=domestic if type(domestic) is int else None,
         buffer=buffer if type(buffer) is int else None,
     )
-
-
-def _keep_controls[T, B: CloudFeatureBinding](
-    current: tuple[CloudControl[T, B], ...],
-    previous: tuple[CloudControl[T, B], ...],
-) -> None:
-    """Retain the actual operation when only installation facts have changed."""
-    remaining = list(previous)
-    for item in current:
-        for old in remaining:
-            if (
-                old.binding is item.binding
-                and old.command.configuration is item.command.configuration
-                and old.command.configuration_id == item.command.configuration_id
-            ):
-                item.feature.operation = old.feature.operation
-                remaining.remove(old)
-                break
-
-
-def get_cloud_features(
-    stove: CloudStove, timezone: Callable[[], tzinfo]
-) -> StoveFeatures:
-    """Prepare configured features on model/fact changes and update cached readings."""
-    if stove.Model is None:
-        if stove._model_features is None or stove._model_features.model is not None:
-            stove._model_features = CloudModelFeatures(StoveFeatures())
-        return stove._model_features.features
-    legacy: bool | None = False
-    if stove.model_generation is StoveGeneration.M1:
-        bootloader = read_response_value(
-            CloudPowerBinding.bootloader_response_source,
-            stove.State,
-            stove.Status,
-            "sm_vs_bootloader",
-        )
-        version = (
-            re.fullmatch(r"([0-9]+)\.([0-9]+)(?:\.[0-9]+)*", bootloader)
-            if isinstance(bootloader, str)
-            else None
-        )
-        legacy = (int(version[1]), int(version[2])) < (1, 3) if version else None
-    facts = installation_facts(stove)
-    previous = stove._model_features
-    changed_model = previous is None or previous.model != stove.Model
-    if (
-        changed_model
-        or previous is None
-        or previous.facts != facts
-        or previous.legacy != legacy
-    ):
-        current = decode_model_features(
-            stove.Model, stove.SensorSetTypeId, legacy_climate=legacy, facts=facts
-        )
-        if previous is not None and not changed_model:
-            _keep_controls(current.numbers, previous.numbers)
-            _keep_controls(current.switches, previous.switches)
-            _keep_controls(current.choices, previous.choices)
-            _keep_controls(current.actions, previous.actions)
-            _keep_controls(current.clocks, previous.clocks)
-            _keep_controls(current.clock_sync, previous.clock_sync)
-            _keep_controls(current.water_heaters, previous.water_heaters)
-            remaining_fans = list(previous.fans)
-            for entry, binding, modes, fixed in current.fans:
-                for old in remaining_fans:
-                    old_entry, old_binding, old_modes, old_fixed = old
-                    if (
-                        binding is old_binding
-                        and modes == old_modes
-                        and fixed == old_fixed
-                    ):
-                        entry.operation = old_entry.operation
-                        remaining_fans.remove(old)
-                        break
-            current.extras = previous.extras
-        for number in current.numbers:
-            if isinstance(number.feature.operation, UnavailableNumericSetting):
-                number.feature.operation = CloudNumericSetting(
-                    stove,
-                    number.binding.feature,
-                    number.binding,
-                    number.command,
-                    partial(get_numeric_bounds, number.command),
-                )
-        for switch in current.switches:
-            if isinstance(switch.feature.operation, UnavailableSetting):
-                switch.feature.operation = CloudBooleanSetting(
-                    stove, switch.binding.feature, switch.binding, switch.command
-                )
-        for choice in current.choices:
-            if isinstance(choice.feature.operation, UnavailableChoiceSetting):
-                choice.feature.operation = CloudChoiceSetting(
-                    stove,
-                    choice.binding.feature,
-                    choice.binding,
-                    choice.command,
-                    partial(get_choice_options, choice.binding, choice.command),
-                )
-        for action in current.actions:
-            if isinstance(action.feature.operation, UnavailableAction):
-                action.feature.operation = CloudAction(
-                    stove, action.binding, action.command
-                )
-        for controls in (current.clocks, current.clock_sync):
-            for clock in controls:
-                if isinstance(clock.feature.operation, UnavailableClock):
-                    clock.feature.operation = CloudClock(
-                        stove, clock.binding, clock.command, timezone
-                    )
-        if current.climate is not None:
-            climate = current.features.climates[0]
-            climate.operation = CloudClimateFeature(
-                stove, current.climate, climate.operation.capabilities
-            )
-        for fan, binding, modes, fixed in current.fans:
-            if isinstance(fan.operation, UnavailableFan):
-                fan.operation = CloudFan(
-                    stove,
-                    binding,
-                    SensorConfigurationMultipleModes(modes) if modes else None,
-                    fixed,
-                    partial(decode_fan_capabilities, modes, fixed),
-                )
-            current.features.deferred.pop(binding.feature.key, None)
-        for water in current.water_heaters:
-            if isinstance(water.feature.operation, UnavailableWaterHeater):
-                operation = CloudWaterHeater(
-                    stove,
-                    water.binding,
-                    water.command,
-                    partial(decode_water_capabilities, water.binding, water.command),
-                )
-                water.feature.operation = operation
-                control = water.command.configuration
-                if (
-                    model_requirement(water.binding, stove.model_matcher).evaluate(
-                        facts
-                    )
-                    and control.enabled
-                    and control.visible
-                    and not operation._can_set_target()
-                ):
-                    _LOGGER.warning(
-                        "Hydro control %s has incomplete or invalid command metadata; it is read-only",
-                        water.binding.sensor_get_name,
-                    )
-        # A live implementation may supply a valid reading even without target limits.
-        current.features.water_heaters = [
-            item.feature
-            for item in current.water_heaters
-            if model_requirement(item.binding, stove.model_matcher).evaluate(facts)
-        ]
-        if legacy is None:
-            _LOGGER.warning(
-                "Cannot determine bootloader version for '%s'; preset controls are deferred",
-                stove.Name,
-            )
-        for key in (
-            "sensor_readings",
-            "binary_readings",
-            "device_info_readings",
-            "counters_and_consumption",
-        ):
-            current.features.deferred.pop(key, None)
-        for key, reason in current.features.deferred.items():
-            _LOGGER.warning("Model control %s is deferred: %s", key, reason)
-        stove._model_features = current
-    else:
-        current = previous
-    _update_readings(stove, current)
-    return current.features
-
-
-def _retain[T](
-    previous: list[ResolvedFeature[T]], candidates: list[ResolvedFeature[T]]
-) -> list[ResolvedFeature[T]]:
-    """Keep reading instances through temporary gaps in cached observations."""
-    remaining = list(previous)
-    result = []
-    for candidate in candidates:
-        existing = next(
-            (
-                item
-                for item in remaining
-                if item.presentation_key == candidate.presentation_key
-                and item.identity_suffix == candidate.identity_suffix
-            ),
-            None,
-        )
-        if existing is not None:
-            remaining.remove(existing)
-        else:
-            previous.append(candidate)
-        result.append(existing if existing is not None else candidate)
-    return result
-
-
-def _update_readings(stove: CloudStove, model: CloudModelFeatures) -> None:
-    """Add genuine Cloud observations without changing the configured controls."""
-    features, retained = model.features, model.extras
-    features.readings = _retain_observations(
-        retained.readings,
-        [
-            CloudReading(stove, binding.feature, binding)
-            for binding in feature_bindings.SENSOR_READINGS
-        ],
-    )
-    features.system_info = _retain_observations(
-        retained.system_info,
-        [
-            CloudDeviceInfoReading(stove, binding.feature, binding)
-            for binding in feature_bindings.supported_device_info_readings
-        ],
-    )
-    binary: list[ResolvedFeature[Reading[bool]]] = []
-    for binary_binding in feature_bindings.BINARY_READINGS:
-        count = 1
-        if (
-            binary_binding.sensor_set_name_m1 is not None
-            or binary_binding.sensor_set_name_m2 is not None
-        ):
-            count = len(stove.match_supported([binary_binding]) or ())
-        feature = CloudBinaryReading(stove, binary_binding.feature, binary_binding)
-        if (
-            feature.supported
-            and feature.enabled
-            and (
-                binary_binding.sensor_get_name in dir(stove.State)
-                or feature._raw_value() is not None
-            )
-        ):
-            binary.extend(
-                ResolvedFeature(feature, binary_binding.binding_id)
-                for _ in range(count)
-            )
-    features.binary_readings = _retain(retained.binary_readings, binary)
-
-
-def _retain_observations(
-    previous: list[ResolvedFeature[SensorReading]], readings: list[CloudReading]
-) -> list[ResolvedFeature[SensorReading]]:
-    """Discover from source evidence, retaining supported observations through temporary gaps."""
-    supported = {
-        reading._binding.binding_id for reading in readings if reading.supported
-    }
-    previous[:] = [item for item in previous if item.presentation_key in supported]
-    candidates: list[ResolvedFeature[SensorReading]] = []
-    for reading in readings:
-        presentation_key = reading._binding.binding_id
-        known = any(item.presentation_key == presentation_key for item in previous)
-        if reading.supported and (known or reading.has_value):
-            candidates.append(ResolvedFeature(reading, presentation_key))
-    return _retain(previous, candidates)

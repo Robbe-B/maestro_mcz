@@ -4,7 +4,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from math import isfinite
 from typing import ClassVar, Protocol
+
+from .errors import FeatureUnavailable
 
 type FeatureValue = bool | int | float | str
 
@@ -115,11 +118,26 @@ class Action(Protocol):
 
 @dataclass(frozen=True)
 class NumericRange:
-    """A supported number range and whether commands require whole numbers."""
+    """Finite ordered model limits and whether commands require whole numbers."""
 
     minimum: float
     maximum: float
     integer: bool = False
+
+
+def validate_numeric_value(value: float, bounds: NumericRange | None) -> NumericRange:
+    """Reject invalid semantic requests before any transport conversion."""
+    if bounds is None:
+        raise FeatureUnavailable("The model does not declare valid numeric limits")
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or (isinstance(value, float) and not isfinite(value))
+        or not bounds.minimum <= value <= bounds.maximum
+        or (bounds.integer and value != int(value))
+    ):
+        raise FeatureUnavailable("The value must satisfy the declared numeric limits")
+    return bounds
 
 
 class NumericSetting(Setting[float], Protocol):
@@ -129,11 +147,41 @@ class NumericSetting(Setting[float], Protocol):
     def bounds(self) -> NumericRange | None: ...
 
 
+@dataclass(frozen=True)
+class CachedNumericSetting(CachedSetting[float]):
+    """Retain a numeric operation while its prepared source updates declared limits."""
+
+    read_bounds: Callable[[], NumericRange | None]
+
+    @property
+    def bounds(self) -> NumericRange | None:
+        return self.read_bounds()
+
+
 class ChoiceSetting(Setting[str], Protocol):
     """An option setting expressed in stable semantic values."""
 
     @property
     def options(self) -> tuple[str, ...]: ...
+
+
+def validate_choice_value(value: str, options: tuple[str, ...]) -> None:
+    """Use canonical declared choices, never a transport's encoded aliases."""
+    if not options:
+        raise FeatureUnavailable("The model does not declare usable options")
+    if value not in options:
+        raise FeatureUnavailable("The model does not declare this option")
+
+
+@dataclass(frozen=True)
+class CachedChoiceSetting(CachedSetting[str]):
+    """Retain a choice operation while its prepared source updates model options."""
+
+    read_options: Callable[[], tuple[str, ...]]
+
+    @property
+    def options(self) -> tuple[str, ...]:
+        return self.read_options()
 
 
 class Clock(Setting[datetime], Protocol):

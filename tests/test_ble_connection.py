@@ -619,17 +619,18 @@ async def test_requests_are_serialized_without_repeating_writes(
     assert ble_gatt.write_gatt_char.await_count == 2
 
 
-async def test_information_and_eco_write_share_one_serialized_connection(
-    connected_ble_client, ble_gatt
+@pytest.mark.parametrize("address,value", [(1022, 1), (1003, 4)])
+async def test_information_and_setting_write_share_one_serialized_connection(
+    connected_ble_client, ble_gatt, address, value
 ):
-    """An hourly information response cannot be mistaken for the acknowledgment of an eco command."""
-    # 1. A full information read is pending when the eco command enters the same client.
+    """An hourly information response cannot be mistaken for the acknowledgment of an eco or power-level command."""
+    # 1. A full information read is pending when the setting command enters the same client.
     client = connected_ble_client
     sent = asyncio.Event()
     ble_gatt.write_gatt_char.side_effect = lambda *args, **kwargs: sent.set()
     information = asyncio.create_task(client.read_registers(108, 92))
     await sent.wait()
-    command = asyncio.create_task(client.write_register(1022, 1))
+    command = asyncio.create_task(client.write_register(address, value))
     await asyncio.sleep(0)
     assert ble_gatt.write_gatt_char.await_count == 1
     notify = ble_gatt.start_notify.await_args.args[1]
@@ -642,7 +643,8 @@ async def test_information_and_eco_write_share_one_serialized_connection(
         notify(None, bytearray(b"##" + bytes([len(parts), index]) + part))
     assert await information == [1] * 92
     await sent.wait()
-    notify(None, bytearray(client._build_frame(bytes.fromhex("010603fe0001"))))
+    echo = b"\x01\x06" + address.to_bytes(2, "big") + value.to_bytes(2, "big")
+    notify(None, bytearray(client._build_frame(echo)))
     await command
 
     # 3. The same physical link submitted each operation once and kept their responses separate.

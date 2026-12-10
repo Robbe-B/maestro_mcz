@@ -160,6 +160,311 @@ async def test_existing_switches_keep_identity_and_observe_ble_command_readback(
     )
 
 
+@pytest.mark.parametrize("level", ["1", "5"])
+async def test_manual_power_keeps_select_identity_and_exact_ble_command(
+    hass, controller, pilot, entity_registry, level
+):
+    """A model-declared power dropdown must keep its identity and wait for actual BLE readback."""
+    # 1. Cloud supplies the existing string choices and converts a choice to a numeric command.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.CLOUD_WITH_BLE_FAILOVER)
+    entity_id = entity_registry.async_get_entity_id(
+        "select", DOMAIN, f"{CODE}-set_pot_man"
+    )
+    original_entity = entity_registry.async_get(entity_id)
+    operation = coordinator.stoves[CODE].features.choices[0].operation
+    cloud = coordinator.cloud_stove(CODE)
+    original_state = hass.states.get(entity_id)
+    assert original_state.state == "3"
+    assert original_state.attributes["options"] == ["1", "2", "3", "4", "5"]
+    assert "unit_of_measurement" not in original_state.attributes
+    with (
+        patch.object(coordinator, "update_data_after_set", new_callable=AsyncMock),
+        patch.object(cloud, "activateProgram", new_callable=AsyncMock) as cloud_write,
+    ):
+        await hass.services.async_call(
+            "select",
+            "select_option",
+            {"entity_id": entity_id, "option": level},
+            blocking=True,
+        )
+        assert cloud_write.await_args.args[2] == int(level)
+        cloud_write.reset_mock()
+
+        # 2. The same dropdown selects one acknowledged BLE word, with no optimistic state.
+        cloud.Status.is_connected = False
+        await coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(entity_id).state == "3"
+        await hass.services.async_call(
+            "select",
+            "select_option",
+            {"entity_id": entity_id, "option": level},
+            blocking=True,
+        )
+        clients[0].write_register.assert_awaited_once_with(1003, int(level))
+        cloud_write.assert_not_called()
+        assert hass.states.get(entity_id).state == "3"
+        original_read = clients[0].read_registers.side_effect
+
+        async def readback(address, count):
+            words = list(await original_read(address, count))
+            if address == 1000:
+                words[3] = int(level)
+            return words
+
+        clients[0].read_registers.side_effect = readback
+        clients[0].read_registers.reset_mock()
+        await coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # 3. Only the three existing live batches publish the new level to the retained entity.
+    assert hass.states.get(entity_id).state == level
+    assert (
+        hass.states.get(entity_id).attributes["options"]
+        == original_state.attributes["options"]
+    )
+    assert entity_registry.async_get(entity_id).id == original_entity.id
+    assert operation is coordinator.stoves[CODE].features.choices[0].operation
+    assert clients[0].read_registers.await_args_list == [
+        call(800, 67),
+        call(700, 30),
+        call(1000, 48),
+    ]
+
+
+@pytest.mark.parametrize("invalid", ["0", "6", "1.5", "-1", "nan", "65536", "01"])
+async def test_manual_power_rejects_undeclared_levels_without_ble_traffic(
+    hass, pilot, invalid
+):
+    """Discrete model choices must reject fractional and out-of-range requests before any write."""
+    # 1. A verified BLE connection observes the model's supported level three.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY)
+    operation = coordinator.stoves[CODE].features.choices[0].operation
+    assert operation.available
+    assert operation.options == ("1", "2", "3", "4", "5")
+
+    # 2. Direct feature calls receive the same explicit rejection as invalid service choices.
+    with pytest.raises(FeatureUnavailable, match="declare this option"):
+        await operation.set_value(invalid)
+
+    # 3. No truncation, retry or Cloud command can turn the invalid choice into a write.
+    clients[0].write_register.assert_not_called()
+    assert operation.value == "3"
+
+
+async def test_saved_manual_power_retains_choices_and_rejects_unknown_readback(
+    hass, entry, controller, pilot, entity_registry
+):
+    """An offline BLE restart uses confirmed model choices, not unavailable Cloud implementation support."""
+    # 1. Save a model with a non-default range and the existing select registry entry.
+    control = next(
+        group.configurations[0]
+        for group in controller.get_stove_model_for_stove.return_value.model_configurations
+        if group.configuration_name == "Set_pot"
+    )
+    control.min, control.max = "2", "4"
+    start, clients, _, _ = pilot
+    await start(Mode.BLE_ONLY)
+    entity_id = entity_registry.async_get_entity_id(
+        "select", DOMAIN, f"{CODE}-set_pot_man"
+    )
+    original_entity = entity_registry.async_get(entity_id)
+    controller.reset_mock()
+    controller.retrieve_linked_stove_infos.side_effect = AssertionError(
+        "Unexpected Cloud request"
+    )
+
+    # 2. Reload account-free metadata and use BLE's current level with the saved options.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = entry.runtime_data.coordinator
+    resource = coordinator.transports[CODE].choices[0]
+    assert not resource.sources["cloud"].supported
+    resource.sources.pop("cloud")
+    coordinator._wire_readings(
+        CODE, coordinator.stoves[CODE], coordinator.transports[CODE]
+    )
+    assert "cloud" not in resource.sources
+    assert resource.operation.available
+    assert resource.operation.options == ("2", "3", "4")
+    assert hass.states.get(entity_id).state == "3"
+    assert hass.states.get(entity_id).attributes["options"] == ["2", "3", "4"]
+    assert entity_registry.async_get(entity_id).id == original_entity.id
+    with pytest.raises(FeatureUnavailable, match="declare this option"):
+        await resource.operation.set_value("1")
+    await resource.operation.set_value("4")
+    clients[-1].write_register.assert_awaited_once_with(1003, 4)
+    controller.retrieve_linked_stove_infos.assert_not_awaited()
+    controller.get_stove_model_for_stove.assert_not_awaited()
+
+    # 3. A complete but unsupported observation is unknown; disabling BLE also rejects commands.
+    original_read = clients[-1].read_registers.side_effect
+
+    async def unknown(address, count):
+        words = list(await original_read(address, count))
+        if address == 1000:
+            words[3] = 0xFFFF
+        return words
+
+    clients[-1].read_registers.side_effect = unknown
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert resource.operation.value is None
+    assert hass.states.get(entity_id).state == "unavailable"
+    with pytest.raises(FeatureUnavailable):
+        await resource.operation.set_value("3")
+    await async_update_preview_feature(hass, DOMAIN, PREVIEW_BLE_PAIRING, False)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not resource.operation.writable
+    assert clients[-1].write_register.await_count == 1
+
+
+async def test_manual_power_model_change_updates_options_without_replacing_entity(
+    hass, pilot, entity_registry
+):
+    """Changed model options and true support loss must update retained controls instead of leaving stale permissions."""
+    # 1. The existing BLE dropdown starts with five model-declared choices.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY)
+    cloud = coordinator.cloud_stove(CODE)
+    model = deepcopy(cloud.Model)
+    operation = coordinator.transports[CODE].choices[0].operation
+    entity_id = "select.living_room_manual_power"
+    original_entity = entity_registry.async_get(entity_id)
+
+    # 2. Fresh model bounds narrow the choices, then the declaration disappears entirely.
+    narrowed = deepcopy(model)
+    control = next(
+        group.configurations[0]
+        for group in narrowed.model_configurations
+        if group.configuration_name == "Set_pot"
+    )
+    control.min, control.max = "2", "4"
+    cloud._model = narrowed
+    await coordinator.async_reconcile_transports()
+    coordinator.async_update_listeners()
+    await hass.async_block_till_done()
+    assert operation.options == ("2", "3", "4")
+    assert hass.states.get(entity_id).attributes["options"] == ["2", "3", "4"]
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_value("5")
+    removed = deepcopy(narrowed)
+    removed.model_configurations = [
+        group
+        for group in removed.model_configurations
+        if group.configuration_name != "Set_pot"
+    ]
+    cloud._model = removed
+    await coordinator.async_reconcile_transports()
+    coordinator.async_update_listeners()
+    assert not operation.available
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_value("3")
+
+    # 3. Restoration reuses the same operation and registry identity with fresh model options.
+    cloud._model = model
+    await coordinator.async_reconcile_transports()
+    coordinator.async_update_listeners()
+    await hass.async_block_till_done()
+    assert coordinator.stoves[CODE].features.choices[0].operation is operation
+    assert operation.options == ("1", "2", "3", "4", "5")
+    assert operation.available
+    assert entity_registry.async_get(entity_id).id == original_entity.id
+    clients[0].write_register.assert_not_called()
+
+
+@pytest.mark.parametrize("minimum,maximum", [(None, "5"), ("5", "1"), ("invalid", "5")])
+async def test_manual_power_without_usable_model_choices_is_not_invented(
+    hass, controller, pilot, entity_registry, minimum, maximum
+):
+    """A captured power word cannot manufacture a dropdown when the model has no usable discrete choices."""
+    # 1. The model advertises an incomplete, reversed or unusable range.
+    control = next(
+        group.configurations[0]
+        for group in controller.get_stove_model_for_stove.return_value.model_configurations
+        if group.configuration_name == "Set_pot"
+    )
+    control.min, control.max = minimum, maximum
+    start, clients, _, _ = pilot
+
+    # 2. BLE still acquires its existing complete operational batch.
+    coordinator = await start(Mode.BLE_ONLY)
+    assert coordinator.transports[CODE].controller.is_connected
+
+    # 3. No model-supported select or command source appears just because register 1003 was captured.
+    assert (
+        entity_registry.async_get_entity_id("select", DOMAIN, f"{CODE}-set_pot_man")
+        is None
+    )
+    assert not coordinator.transports[CODE].choices
+    clients[0].write_register.assert_not_called()
+
+
+async def test_manual_power_missing_ble_observation_never_uses_cached_cloud_value(
+    hass, pilot
+):
+    """An unavailable selected BLE source must not borrow Cloud's old level to authorize a command."""
+    # 1. A live BLE dropdown has a different source from its retained Cloud observation.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.CLOUD_WITH_BLE_FAILOVER)
+    resource = coordinator.transports[CODE].choices[0]
+    assert resource.sources["cloud"].value == "3"
+    coordinator.cloud_stove(CODE).Status.is_connected = False
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # 2. Losing the selected complete capture makes the retained operation unavailable.
+    resource.sources["ble"].invalidate()
+    coordinator.async_update_listeners()
+    await hass.async_block_till_done()
+    assert resource.operation.value is None
+    assert not resource.operation.available
+    with pytest.raises(FeatureUnavailable):
+        await resource.operation.set_value("4")
+
+    # 3. The same select stays unavailable, with no fallback write or optimistic state.
+    assert hass.states.get("select.living_room_manual_power").state == "unavailable"
+    clients[0].write_register.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "failure", [TimeoutError, MczBleProtocolError, asyncio.CancelledError]
+)
+async def test_uncertain_manual_power_command_never_replays_on_cloud(
+    hass, pilot, failure
+):
+    """An uncertain power-level acknowledgment must close BLE and report failure without resending on another source."""
+    # 1. The ordinary select entity has a live BLE readback on a Cloud-capable mode.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_WITH_CLOUD_FAILOVER)
+    clients[0].write_register.side_effect = failure("Uncertain command outcome")
+    error_type = (
+        asyncio.CancelledError
+        if failure is asyncio.CancelledError
+        else HomeAssistantError
+    )
+
+    # 2. The selected command fails through the existing HA error boundary.
+    with patch.object(
+        coordinator.cloud_stove(CODE), "activateProgram", new_callable=AsyncMock
+    ) as cloud_write:
+        with pytest.raises(error_type):
+            await hass.services.async_call(
+                "select",
+                "select_option",
+                {"entity_id": "select.living_room_manual_power", "option": "4"},
+                blocking=True,
+            )
+
+        # 3. There is one attempt, no replay and no claimed successful state.
+        clients[0].write_register.assert_awaited_once_with(1003, 4)
+        cloud_write.assert_not_called()
+    assert not clients[0].is_connected
+    assert hass.states.get("select.living_room_manual_power").state == "unavailable"
+
+
 @pytest.mark.parametrize(
     "failure", [TimeoutError, MczBleProtocolError, asyncio.CancelledError]
 )
@@ -196,7 +501,22 @@ async def test_uncertain_ble_switch_write_disconnects_without_cloud_replay(
     assert hass.states.get("switch.living_room_start_stop").state == "unavailable"
 
 
-async def test_ble_switch_write_is_joined_before_unload(hass, entry, pilot):
+@pytest.mark.parametrize(
+    "platform,service,payload,address,value",
+    [
+        ("switch", "turn_on", {"entity_id": "switch.living_room_start_stop"}, 1022, 1),
+        (
+            "select",
+            "select_option",
+            {"entity_id": "select.living_room_manual_power", "option": "4"},
+            1003,
+            4,
+        ),
+    ],
+)
+async def test_ble_setting_write_is_joined_before_unload(
+    hass, entry, pilot, platform, service, payload, address, value
+):
     """Unload must not release or replace the shared connection while a command is awaiting acknowledgment."""
     # 1. A command is held at the physical boundary, without blocking the Home Assistant event loop.
     start, clients, _, _ = pilot
@@ -212,9 +532,9 @@ async def test_ble_switch_write_is_joined_before_unload(hass, entry, pilot):
     with patch.object(coordinator, "update_data_after_set", new_callable=AsyncMock):
         command = asyncio.create_task(
             hass.services.async_call(
-                "switch",
-                "turn_on",
-                {"entity_id": "switch.living_room_start_stop"},
+                platform,
+                service,
+                payload,
                 blocking=True,
             )
         )
@@ -231,7 +551,7 @@ async def test_ble_switch_write_is_joined_before_unload(hass, entry, pilot):
         # 3. Only after command completion is the actual connection released, with no extra command.
         assert await unload
     assert not clients[0].is_connected
-    clients[0].write_register.assert_awaited_once_with(1022, 1)
+    clients[0].write_register.assert_awaited_once_with(address, value)
 
 
 async def test_ble_does_not_invent_switch_support_and_requires_current_readback(
@@ -1075,7 +1395,7 @@ async def pilot(hass, entry, controller):
                 return sample_live_values()
             if address == 1000:
                 assert count == 48
-                return [0] * 48
+                return [0] * 3 + [3] + [0] * 44
             if address == 108:
                 assert count == 92
                 return [0] * 92
