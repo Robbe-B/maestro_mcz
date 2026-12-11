@@ -12,10 +12,12 @@ import pytest
 
 from custom_components.maestro_mcz.entity_setup import number_features
 from custom_components.maestro_mcz.maestro.ble import feature_bindings as ble_bindings
+from custom_components.maestro_mcz.maestro.ble.climate import BleClimateFeature
 from custom_components.maestro_mcz.maestro.ble.controller.controller_interface import (
     BleRegisterValues,
 )
 from custom_components.maestro_mcz.maestro.ble.data import BleData
+from custom_components.maestro_mcz.maestro.ble.fan import BleFan
 from custom_components.maestro_mcz.maestro.ble.features import prepare_features
 from custom_components.maestro_mcz.maestro.ble.readings import BleReading
 from custom_components.maestro_mcz.maestro.ble.settings import (
@@ -49,8 +51,17 @@ from custom_components.maestro_mcz.maestro.features.catalogue import (
     ResolvedFeature,
     StoveFeatures,
 )
+from custom_components.maestro_mcz.maestro.features.climate import (
+    ClimateCapabilities,
+    ClimateState,
+    HeatingActivity,
+)
 from custom_components.maestro_mcz.maestro.features.definitions import FEATURES
 from custom_components.maestro_mcz.maestro.features.errors import FeatureUnavailable
+from custom_components.maestro_mcz.maestro.features.fan import (
+    FanCapabilities,
+    FanState,
+)
 from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
 from custom_components.maestro_mcz.maestro.features.installation import (
     InstallationSupport,
@@ -66,6 +77,8 @@ from custom_components.maestro_mcz.maestro.features.types import (
 )
 from custom_components.maestro_mcz.maestro.features.unavailable import (
     UnavailableChoiceSetting,
+    UnavailableClimate,
+    UnavailableFan,
     UnavailableNumericSetting,
     UnavailableSetting,
 )
@@ -1380,6 +1393,564 @@ def test_known_fan_mode_changes_capabilities_not_availability(stove):
     assert not operation.write_available
     mode = "auto"
     assert operation.read_state().speed_count == 0
+
+
+@pytest.mark.parametrize("backend", ["cloud", "ble"])
+@pytest.mark.parametrize(
+    "value,preset,speed", [(0, None, None), (3, None, 3), ("auto", "auto", None)]
+)
+async def test_actual_fans_share_declared_speed_and_preset_semantics(
+    stove, backend, value, preset, speed
+):
+    """Cloud and BLE must keep the same existing fan meaning after their own wire decoding."""
+    # 1. Both real implementations consume the same normalized model declaration.
+    command = stove.find_control("Manuale", "set_vent_v1").configuration
+    command.min = "0"
+    command.variants = ["auto", "silent"]
+    command.mappings = {"auto": 6, "silent": -1}
+    catalogue = prepare_cloud_features(stove, lambda: UTC)
+    writer = AsyncMock()
+    if backend == "cloud":
+        operation = catalogue.fans[0].operation
+        stove.State.set_vent_v1 = value
+        stove.Status.set_vent_v1 = value
+        wire = patch.object(stove, "activateProgram", writer)
+    else:
+        entry = catalogue.fans[0]
+        operation = BleFan(ble_bindings.FANS[0], lambda: True, writer, entry.fan_modes)
+        operation.data = fan_data(value=6 if value == "auto" else value)
+        wire = patch.object(stove, "activateProgram", new_callable=AsyncMock)
+
+    # 2. Observations and valid commands use the same semantic speed and presets.
+    state = operation.read_state()
+    assert state.speed_count == 5
+    assert state.presets == ("auto", "silent")
+    assert state.is_on is (value != 0)
+    assert state.speed == speed
+    assert state.preset == preset
+    with wire:
+        assert await operation.set_speed(2)
+    assert writer.await_count == 1
+
+    # 3. Invalid numbered requests never reach either concrete transport.
+    writer.reset_mock()
+    for invalid in (-1, 6, 1.5, True, float("nan"), float("inf")):
+        with pytest.raises(FeatureUnavailable):
+            await operation.set_speed(invalid)
+    writer.assert_not_called()
+
+
+def climate_data(*, state=3, phase=2, mode=0, current=205, targets=(220, 230, 240)):
+    """Keep installation temperature and all three targets in their actual complete batches."""
+    status, settings = [0] * 67, [0] * 48
+    status[0] = phase
+    status[2] = state
+    status[6] = current
+    status[14] = mode
+    settings[15:18] = targets
+    now = datetime.now(UTC)
+    return BleData(
+        (
+            BleRegisterValues(800, tuple(status), now, "live"),
+            BleRegisterValues(1000, tuple(settings), now, "live"),
+        )
+    )
+
+
+@pytest.mark.parametrize("backend", ["cloud", "ble"])
+@pytest.mark.parametrize(
+    "state,phase,enabled,activity",
+    [
+        (1, 0, False, HeatingActivity.OFF),
+        (1, 3, False, HeatingActivity.IDLE),
+        (2, 0, True, HeatingActivity.IDLE),
+        (3, 1, True, HeatingActivity.PREHEATING),
+        (3, 2, True, HeatingActivity.HEATING),
+    ],
+)
+def test_actual_climates_share_existing_m2_heating_semantics(
+    stove, backend, state, phase, enabled, activity
+):
+    """Existing M2 heating semantics must remain equal after each transport decodes its own observations."""
+    # 1. Both real owners receive the ordinary normalized model declaration.
+    catalogue = prepare_cloud_features(stove, lambda: UTC)
+    if backend == "cloud":
+        operation = catalogue.climates[0].operation
+        stove.Status.stato_stufa = state
+        stove.Status.fase_op = {1: "turning-on", 3: "turning-off"}.get(phase, "working")
+    else:
+        operation = BleClimateFeature(
+            ble_bindings.CLIMATES[0],
+            lambda: True,
+            AsyncMock(),
+            catalogue.climates[0].climate,
+        )
+        operation.data = climate_data(state=state, phase=phase)
+
+    # 2. Read the actual shared composite rather than deriving state from a display label.
+    observed = operation.state
+
+    # 3. Current room temperature, its target and actual heating retain their distinct meanings.
+    assert operation.available
+    assert observed == ClimateState(enabled, activity, 20.5, 22.0, "manual")
+
+
+@pytest.mark.parametrize("backend", ["cloud", "ble"])
+@pytest.mark.parametrize("target_number", [1, 2, 3])
+async def test_actual_climate_targets_and_presets_use_the_selected_model_alternative(
+    stove, backend, target_number
+):
+    """Every selected room target and canonical preset must command its own confirmed address without changing Cloud aliases."""
+    # 1. The model selects exactly one existing thermostat alternative and all normal M2 presets.
+    control = stove.find_control("Set_amb_temp", "set_amb1").configuration
+    control.sensor_name = f"set_amb{target_number}"
+    mode = stove.find_control("set_mod", "mod_funz").configuration
+    mode.variants = ["manual", "dynamic", "overnight", "comfort", "turbo"]
+    mode.mappings = dict(zip(mode.variants, (0, 1, 2, 3, 4), strict=True))
+    setattr(stove.Status, f"set_amb{target_number}", 21 + target_number)
+    catalogue = prepare_cloud_features(stove, lambda: UTC)
+    writer = AsyncMock()
+    if backend == "cloud":
+        operation = catalogue.climates[0].operation
+        wire = patch.object(stove, "activateProgram", writer)
+    else:
+        operation = (
+            prepare_features(
+                catalogue, StoveFeatures(), connected=lambda: True, write=writer
+            )
+            .climates[0]
+            .operation
+        )
+        operation.data = climate_data()
+        wire = patch.object(stove, "activateProgram", new_callable=AsyncMock)
+
+    # 2. Valid decimals, no-op power requests and every advertised preset use the concrete owner.
+    assert operation.state.target_temperature == 21 + target_number
+    with wire:
+        assert await operation.set_target_temperature(21.75)
+        assert not await operation.set_heating_enabled(True)
+        assert await operation.set_heating_enabled(False)
+        for preset in ("manual", "auto", "overnight", "comfort", "turbo"):
+            assert await operation.set_preset(preset)
+
+    # 3. BLE sends native signed tenths and one power toggle; Cloud keeps its original numeric payload.
+    if backend == "ble":
+        assert [item.args for item in writer.await_args_list] == [
+            (1014 + target_number, 217),
+            (906, 1),
+            *((1001, value) for value in range(5)),
+        ]
+    else:
+        assert [item.args[2] for item in writer.await_args_list] == [
+            21.75,
+            True,
+            0,
+            1,
+            2,
+            3,
+            4,
+        ]
+    assert operation.state.target_temperature == 21 + target_number
+
+
+@pytest.mark.parametrize("backend", ["cloud", "ble"])
+async def test_actual_climates_reject_invalid_temperature_without_traffic(
+    stove, backend
+):
+    """Neither concrete owner may truncate or send invalid semantic room-temperature requests."""
+    # 1. Both owners use the same usable model limits.
+    catalogue = prepare_cloud_features(stove, lambda: UTC)
+    writer = AsyncMock()
+    if backend == "cloud":
+        operation = catalogue.climates[0].operation
+        wire = patch.object(stove, "activateProgram", writer)
+    else:
+        operation = (
+            prepare_features(
+                catalogue, StoveFeatures(), connected=lambda: True, write=writer
+            )
+            .climates[0]
+            .operation
+        )
+        operation.data = climate_data()
+        wire = patch.object(stove, "activateProgram", new_callable=AsyncMock)
+
+    # 2. Invalid direct API calls receive the same semantic rejection as service calls.
+    with wire:
+        for value in (4.9, 35.1, True, float("nan"), float("inf"), "21"):
+            with pytest.raises(FeatureUnavailable, match="numeric limits"):
+                await operation.set_target_temperature(value)
+
+    # 3. No invalid request reaches either command transport.
+    writer.assert_not_called()
+
+
+async def test_ble_climate_unknown_observations_do_not_permit_a_power_toggle(stove):
+    """An unknown power category or missing complete capture must not become an unsafe guessed toggle."""
+    # 1. Prepare the real BLE owner using model-only declarations, without a Cloud implementation.
+    catalogue = decode_model_features(stove.Model, stove.SensorSetTypeId).features
+    writer = AsyncMock()
+    source = (
+        prepare_features(
+            catalogue, StoveFeatures(), connected=lambda: True, write=writer
+        )
+        .climates[0]
+        .operation
+    )
+
+    # 2. Unknown power/mode words and missing batches independently make the composite unavailable.
+    for data in (climate_data(state=99), climate_data(mode=99), BleData()):
+        source.data = data
+        assert not source.available
+        assert source.state.heating_enabled is None
+        with pytest.raises(FeatureUnavailable):
+            await source.set_heating_enabled(True)
+    source.data = climate_data(state=1, phase=0)
+    assert await source.set_heating_enabled(True)
+
+    # 3. Only a fresh, known off observation permits the single acknowledged toggle.
+    writer.assert_awaited_once()
+    assert writer.await_args.args == (906, 1)
+
+
+@pytest.mark.parametrize(
+    "state,phase,enabled,activity",
+    [
+        (0, 1, True, HeatingActivity.PREHEATING),
+        (0, 2, True, HeatingActivity.HEATING),
+        (0, 3, False, HeatingActivity.IDLE),
+        (3, 3, False, HeatingActivity.IDLE),
+        (3, 4, False, HeatingActivity.IDLE),
+        (0, 0, None, None),
+        (4, 2, None, None),
+        (5, 0, None, None),
+        (6, 0, None, None),
+    ],
+)
+async def test_ble_climate_power_requires_normal_heating_evidence(
+    stove, state, phase, enabled, activity
+):
+    """Startup must not be mistaken for Off, and shutdown or service states must not authorize another start."""
+    # 1. The ordinary model declares power, but live phase/category evidence is independent.
+    catalogue = decode_model_features(stove.Model, stove.SensorSetTypeId).features
+    writer = AsyncMock()
+    prepared = prepare_features(
+        catalogue, StoveFeatures(), connected=lambda: True, write=writer
+    )
+    source = prepared.climates[0].operation
+    source.data = climate_data(state=state, phase=phase)
+
+    # 2. Read actual heating evidence, then request Heat without manufacturing an absolute on command.
+    observed = source.state
+    assert observed.heating_enabled is enabled
+    assert observed.activity is activity
+    if enabled is True:
+        assert not await source.set_heating_enabled(True)
+    else:
+        with pytest.raises(FeatureUnavailable):
+            await source.set_heating_enabled(True)
+
+    # 3. Neither an already-starting stove nor an ambiguous/non-startable state sends a toggle.
+    writer.assert_not_called()
+
+
+@pytest.mark.parametrize("temperature,word", [(0, 0), (-2.25, 0xFFEA)])
+async def test_ble_climate_preserves_zero_and_signed_decimal_temperature(
+    stove, temperature, word
+):
+    """Declared zero and negative fractional targets must keep signed-tenths encoding without an invented positive-only limit."""
+    # 1. This model permits negative temperatures and the actual observation is zero.
+    control = stove.find_control("Set_amb_temp", "set_amb1").configuration
+    control.min = "-10"
+    catalogue = decode_model_features(stove.Model, stove.SensorSetTypeId).features
+    writer = AsyncMock()
+    operation = (
+        prepare_features(
+            catalogue, StoveFeatures(), connected=lambda: True, write=writer
+        )
+        .climates[0]
+        .operation
+    )
+    operation.data = climate_data(current=0, targets=(0xFFE7, 0, 0))
+
+    # 2. A decimal request uses the actual concrete codec after shared validation.
+    await operation.set_target_temperature(temperature)
+
+    # 3. Zero is observed, signed readback is decoded and the native codec truncates only on the wire.
+    assert operation.state.current_temperature == 0
+    assert operation.state.target_temperature == -2.5
+    writer.assert_awaited_once_with(1015, word)
+
+
+async def test_prepared_climates_reuse_the_shared_join_and_declaration_metadata():
+    """A third prepared source must retain repeated climate identities and capabilities without a Cloud source or another join engine."""
+    # 1. Ordered instances use the existing composite identity, with source-independent limits.
+    capabilities = ClimateCapabilities(
+        True, (0, 30), ("manual", "auto"), FEATURES["room_setpoint_2"]
+    )
+    declaration = ResolvedFeature(
+        UnavailableClimate(capabilities), "main_climate", "first", climate=capabilities
+    )
+    catalogue = StoveFeatures(
+        climates=[declaration, replace(declaration, identity_suffix="second")]
+    )
+    active = "third"
+    resources = ConfiguredFeatures()
+
+    @dataclass
+    class PreparedClimate:
+        definition = FEATURES["room_climate"]
+        available = True
+        capabilities = ClimateCapabilities(True, (0, 30), ("manual", "auto"))
+        state = ClimateState(True, HeatingActivity.HEATING, 0, 21, "manual")
+        writes: int = 0
+
+        async def set_heating_enabled(self, enabled):
+            return True
+
+        async def set_target_temperature(self, temperature):
+            nonlocal active
+            self.writes += 1
+            active = "other"
+            raise FeatureUnavailable("uncertain selected climate command")
+
+        async def set_preset(self, preset):
+            return True
+
+    first, second, other = PreparedClimate(), PreparedClimate(), PreparedClimate()
+    for name, sources in (("third", (first, second)), ("other", (other, other))):
+        join_prepared_features(
+            catalogue,
+            StoveFeatures(
+                climates=[
+                    ResolvedFeature(sources[0], "other-presentation", "first"),
+                    ResolvedFeature(sources[1], "other-presentation", "second"),
+                ]
+            ),
+            resources,
+            source=name,
+            active_source=lambda: active,
+        )
+
+    # 2. Selection changes while the captured source reports uncertainty.
+    operation = catalogue.climates[0].operation
+    assert operation.state.current_temperature == 0
+    with pytest.raises(FeatureUnavailable, match="uncertain"):
+        await operation.set_target_temperature(22)
+    active = None
+
+    # 3. Metadata is the declaration's, not the active executable source's; no write is replayed.
+    assert operation.capabilities == capabilities
+    assert not operation.available
+    assert operation.state == ClimateState(None, None, None, None, None)
+    assert first.writes == 1
+    assert second.writes == 0
+    assert other.writes == 0
+    assert len(resources.climates) == 2
+    with pytest.raises(FeatureUnavailable, match="selected climate"):
+        await operation.set_preset("auto")
+
+
+async def test_ble_climate_declarations_do_not_authorize_unimplemented_wire_values(
+    stove,
+):
+    """Model metadata cannot grant a new mode encoding or wrap a temperature beyond a signed word."""
+    # 1. Prepare one normal implemented owner with complete observations.
+    catalogue = decode_model_features(stove.Model, stove.SensorSetTypeId).features
+    writer = AsyncMock()
+    operation = (
+        prepare_features(
+            catalogue, StoveFeatures(), connected=lambda: True, write=writer
+        )
+        .climates[0]
+        .operation
+    )
+    operation.data = climate_data()
+
+    # 2. A wider declaration or unfamiliar preset still needs an actual protocol implementation.
+    operation.capabilities = replace(
+        operation.capabilities,
+        target_temperature_range=(-5000, 5000),
+        presets=("manual", "not-implemented"),
+    )
+    with pytest.raises(FeatureUnavailable, match="signed BLE word"):
+        await operation.set_target_temperature(4000)
+    with pytest.raises(FeatureUnavailable, match="no implemented BLE command"):
+        await operation.set_preset("not-implemented")
+
+    # 3. Neither request is narrowed, remapped or sent speculatively.
+    writer.assert_not_called()
+    assert operation.state.target_temperature == 22
+
+
+def fan_data(*, value=3, mode=0, flags=0):
+    """Use complete ordinary batches, keeping requested and observed Silent distinct."""
+    state, settings = [0] * 67, [0] * 48
+    state[14] = mode
+    state[18] = flags
+    settings[4] = 1  # A request alone must not claim Silent is already active.
+    settings[18:21] = [value] * 3
+    now = datetime.now(UTC)
+    return BleData(
+        (
+            BleRegisterValues(800, tuple(state), now, "live"),
+            BleRegisterValues(1000, tuple(settings), now, "live"),
+        )
+    )
+
+
+async def test_saved_fans_follow_model_changes_and_observed_silent(stove):
+    """Saved declarations must prepare all fan semantics without Cloud execution or guessed mode capabilities."""
+    # 1. Model-only declarations carry their own mode limits and presets.
+    control = stove.find_control("Manuale", "set_vent_v1").configuration
+    control.min = "0"
+    control.variants = ["auto", "silent"]
+    control.mappings = {"auto": 6, "silent": -1}
+    saved = decode_model_features(deepcopy(stove.Model), stove.SensorSetTypeId)
+    catalogue = saved.features
+    resources = ConfiguredFeatures()
+    writer = AsyncMock()
+
+    def assemble():
+        prepared = prepare_features(
+            catalogue,
+            resources.prepared_source("local"),
+            connected=lambda: True,
+            write=AsyncMock(),
+            write_sequence=writer,
+        )
+        join_prepared_features(
+            catalogue,
+            prepared,
+            resources,
+            source="local",
+            active_source=lambda: "local",
+        )
+
+    assemble()
+    operation = catalogue.fans[0].operation
+    source = resources.fans[0].sources["local"]
+    source.data = fan_data()
+    assert operation.read_state().speed == 3
+    assert operation.reading_available
+
+    # 2. Actual global Silent disables every fan reading, but still permits a normal command.
+    source.data = fan_data(flags=32)
+    assert operation.read_state().speed == 3
+    assert not operation.reading_available
+    assert operation.write_available
+    assert await operation.set_preset("silent")
+    writer.assert_awaited_once_with(((1004, 1),))
+    writer.reset_mock()
+    assert await operation.set_preset("auto")
+    writer.assert_awaited_once_with(((1004, 0), (1018, 6)))
+
+    # 3. Fresh model limits replace metadata on the retained composite and BLE operation.
+    saved.fans[0][2]["manual"].configuration.max = "2"
+    saved.fans[0][2]["manual"].configuration.variants = ["auto"]
+    assemble()
+    assert catalogue.fans[0].operation is operation
+    assert resources.fans[0].sources["local"] is source
+    source.data = fan_data(value=2)
+    snapshot = operation.read_state()
+    assert snapshot.speed_count == 2
+    assert snapshot.presets == ("auto",)
+    writer.reset_mock()
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_speed(3)
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_preset("silent")
+    writer.assert_not_called()
+
+    # 4. Unknown modes, unrecognized levels and missing complete captures cannot authorize a command.
+    for data in (fan_data(mode=99), fan_data(value=65535), BleData()):
+        source.data = data
+        assert not operation.reading_available
+        assert not operation.write_available
+        with pytest.raises(FeatureUnavailable):
+            await operation.turn_off()
+    catalogue.fans.clear()
+    assemble()
+    assert not operation.write_available
+    with pytest.raises(FeatureUnavailable):
+        await operation.turn_off()
+
+
+async def test_prepared_fans_capture_one_source_and_keep_repeated_instances():
+    """The production fan family boundary must accept independent sources without collapsing alternatives or replaying writes."""
+    # 1. Two instances share a semantic key but have different consumer identities.
+    definition = FEATURES["room_fan_1"]
+    capabilities = FanCapabilities(True, 3, ("auto",), NumericRange(0, 3, True))
+
+    def modes():
+        return ((None, capabilities),)
+
+    declarations = [
+        ResolvedFeature(
+            UnavailableFan(definition), "first-view", "first", fan_modes=modes
+        ),
+        ResolvedFeature(
+            UnavailableFan(definition), "second-view", "second", fan_modes=modes
+        ),
+    ]
+    catalogue = StoveFeatures(fans=declarations)
+    resources = ConfiguredFeatures()
+    active = "third"
+
+    @dataclass
+    class PreparedFan:
+        definition = FEATURES["room_fan_1"]
+        reading_available = True
+        write_available = True
+        writes: int = 0
+
+        def read_state(self):
+            return FanState(True, 3, ("auto",), True, 2, (1, 3), None)
+
+        def require_write_support(self):
+            pass
+
+        async def set_speed(self, speed):
+            nonlocal active
+            self.writes += 1
+            active = "other"
+            raise FeatureUnavailable("uncertain selected command")
+
+        async def set_preset(self, preset):
+            return True
+
+        async def turn_off(self):
+            return True
+
+    first, second, other = PreparedFan(), PreparedFan(), PreparedFan()
+    for name, sources in (("third", (first, second)), ("other", (other, other))):
+        join_prepared_features(
+            catalogue,
+            StoveFeatures(
+                fans=[
+                    ResolvedFeature(sources[0], "different-view", "first"),
+                    ResolvedFeature(sources[1], "different-view", "second"),
+                ]
+            ),
+            resources,
+            source=name,
+            active_source=lambda: active,
+        )
+
+    # 2. A selected command changes the selector before surfacing an uncertain result.
+    operation = catalogue.fans[0].operation
+    assert operation.read_state().speed == 2
+    with pytest.raises(FeatureUnavailable, match="uncertain"):
+        await operation.set_speed(2)
+
+    # 3. Only the captured instance was called, never the second instance or replacement source.
+    assert first.writes == 1
+    assert second.writes == 0
+    assert other.writes == 0
+    assert len(resources.fans) == 2
+    active = None
+    assert not operation.reading_available
+    assert operation.read_state().is_on is None
 
 
 def test_incomplete_water_target_does_not_create_an_unimplemented_control(

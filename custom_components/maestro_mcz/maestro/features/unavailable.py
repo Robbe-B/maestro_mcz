@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import ClassVar
 
 from .climate import ClimateCapabilities, ClimateState
+from .definitions import ROOM_CLIMATE
 from .errors import FeatureUnavailable
 from .fan import FanCapabilities, FanState
 from .types import FeatureDefinition, NumericRange
@@ -74,6 +75,7 @@ class UnavailableClimate:
     """Retain the room thermostat's static controls, not a fictional live state."""
 
     capabilities: ClimateCapabilities
+    definition: ClassVar[FeatureDefinition] = ROOM_CLIMATE
     available: ClassVar[bool] = False
     state: ClassVar[ClimateState] = ClimateState(None, None, None, None, None)
 

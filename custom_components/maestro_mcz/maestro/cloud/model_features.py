@@ -87,7 +87,7 @@ def get_numeric_bounds(command: SensorConfiguration) -> NumericRange | None:
         return None
     try:
         minimum, maximum = float(control.min), float(control.max)
-    except (ValueError, TypeError, OverflowError):
+    except ValueError, TypeError, OverflowError:
         return None
     if not isfinite(minimum) or not isfinite(maximum) or minimum > maximum:
         return None
@@ -262,6 +262,7 @@ def decode_climate(
             sensor.type in {ControlValueType.BOOLEAN.value, ControlValueType.INT.value},
             target_range,
             presets,
+            plan.thermostat[0].feature if plan.thermostat is not None else None,
         ),
         plan,
     )
@@ -319,8 +320,10 @@ def decode_model_features(
             )
         return support is True
 
-    def fan_capabilities_for_mode(modes: FanModes) -> FanCapabilities:
-        return select_fan_capabilities(modes, operating_mode())
+    def fan_capabilities_for_mode(
+        modes: Callable[[], FanModes],
+    ) -> FanCapabilities:
+        return select_fan_capabilities(modes(), operating_mode())
 
     numbers = []
     for binding, command in (
@@ -442,6 +445,7 @@ def decode_model_features(
                 UnavailableClimate(capabilities),
                 "main_climate",
                 "climate",
+                climate=capabilities,
             )
         )
         if generation is StoveGeneration.M1 and legacy_climate is None:
@@ -470,23 +474,25 @@ def decode_model_features(
     )
     for fan_binding, mode_commands in mode_fans or ():
         modes = mode_commands.mode_configurations
-        fan_modes = decode_fan_capabilities(modes, None)
+        fan_modes = partial(decode_fan_capabilities, modes, None)
         fan_entry: ResolvedFeature[Fan] = ResolvedFeature(
             UnavailableFan(
                 fan_binding.feature,
                 partial(fan_capabilities_for_mode, fan_modes),
             ),
             fan_binding.binding_id,
+            fan_modes=fan_modes,
         )
         fans.append((fan_entry, fan_binding, modes, None))
     for fan_binding, fixed in fixed_fans:
-        fan_modes = decode_fan_capabilities({}, fixed)
+        fan_modes = partial(decode_fan_capabilities, {}, fixed)
         fixed_entry: ResolvedFeature[Fan] = ResolvedFeature(
             UnavailableFan(
                 fan_binding.feature,
                 partial(fan_capabilities_for_mode, fan_modes),
             ),
             fan_binding.binding_id,
+            fan_modes=fan_modes,
         )
         fans.append((fixed_entry, fan_binding, {}, fixed))
     water_heaters = []
@@ -576,7 +582,7 @@ def fan_capabilities(command: SensorConfiguration) -> FanCapabilities:
         if control.variants
         else None
     )
-    return FanCapabilities(True, int(control.max), presets)
+    return FanCapabilities(True, int(control.max), presets, get_numeric_bounds(command))
 
 
 def decode_fan_capabilities(

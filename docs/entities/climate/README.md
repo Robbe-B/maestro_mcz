@@ -42,21 +42,20 @@ presets may not work; use Manual or Auto if that happens.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE climate readings and controls are not implemented.
+✅ Subject to your model's controls and the conditions below. BLE remains an
+[experimental M2 pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs);
+hardware compatibility and recovery still need testing.
 
-While the [BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
-is active, this climate entity is unavailable. The standalone
-[Ambient temperature](../ambient-temperature/README.md),
-[Exhaust temperature](../exhaust-temperature/README.md),
-[Board temperature](../board-temperature/README.md),
-[Auger screw speed](../auger-screw-speed/README.md),
-[Exhaust fan speed](../exhaust-fan-speed/README.md) and
-[Current mode](../current-mode/README.md) sensors, limited [Current state](../current-state/README.md)
-and the [Alarm](../alarm/README.md)
-warning are read-only BLE observations.
-They do not establish a thermostat source or enable preset changes.
+BLE uses this same entity for Heat/Off, room temperature, the selected room target
+and your model's presets. A successful command does not mean ignition or shutdown
+has finished: the display waits for the stove's next reported state. Unknown or
+stale observations make the control unavailable rather than guessing its power.
+Other temperature probes are not substituted for the installation's room temperature.
+Heat waits until the stove is fully off. After a power request, another power change
+waits for a fresh report confirming the first request; an acknowledgement alone is
+not enough. Alarm and service states do not establish a safe heating-power state.
 
 Available when your model provides a power control. A room target and presets appear
 only with valid limits or choices. Older M1 stoves also need a recognized firmware
@@ -65,4 +64,4 @@ not create extra climate entities.
 
 On HYDRO models, this is still a room-temperature target. The separate
 [water-temperature controls](../../entities.md#water-temperatures) share this stove
-power control.
+power control but remain unavailable over BLE. Schedule editing is not provided.

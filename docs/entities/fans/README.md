@@ -36,10 +36,18 @@ levels, not measured airflow.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. BLE is an experimental M2 pilot, not verified
+hardware compatibility or complete local stove control.
 
 Your model and current stove preset determine which fans, speed levels and presets are
 available. A missing or disabled fan setting for that mode makes the fan unavailable.
-The stove's Silent setting can also disable fan adjustment.
+The stove's Silent setting can make the fans unavailable in Home Assistant until
+Silent is left using the stove's controls. With BLE, Silent applies to all room
+fans. A command for Auto, a numbered speed or Off for one fan clears Silent
+globally before changing that fan. A failed command is not
+retried automatically; refresh the reading before deciding what to do next.
+
+BLE uses the same model-supported fans, speed levels and presets; it does not add
+fans or allow changing the stove's operating mode.

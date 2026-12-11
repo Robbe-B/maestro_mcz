@@ -10,7 +10,9 @@ from .features.catalogue import (
     feature_instance_key,
     match_feature_entry,
 )
+from .features.climate import ClimateCapabilities, ClimateFeature, ClimateState
 from .features.errors import FeatureUnavailable
+from .features.fan import Fan, FanState
 from .features.types import (
     CachedChoiceSetting,
     CachedNumericSetting,
@@ -107,7 +109,96 @@ def compose_numeric(
     )
 
 
-class ConfiguredFeature[Operation: Reading[object]]:
+class ComposedFan:
+    """Keep the existing composite contract over exactly one selected source."""
+
+    def __init__(
+        self, definition: FeatureDefinition, selected: Callable[[], Fan | None]
+    ) -> None:
+        self.definition = definition
+        self._selected = selected
+
+    @property
+    def reading_available(self) -> bool:
+        source = self._selected()
+        return source is not None and source.reading_available
+
+    @property
+    def write_available(self) -> bool:
+        source = self._selected()
+        return source is not None and source.write_available
+
+    def read_state(self) -> FanState:
+        source = self._selected()
+        return (
+            source.read_state()
+            if source is not None
+            else FanState(False, 0, None, None, None, None, None)
+        )
+
+    def _command_source(self) -> Fan:
+        source = self._selected()
+        if source is None or not source.write_available:
+            raise FeatureUnavailable("The selected fan is unavailable")
+        source.require_write_support()
+        return source
+
+    def require_write_support(self) -> None:
+        self._command_source()
+
+    async def set_speed(self, speed: int) -> bool:
+        return await self._command_source().set_speed(speed)
+
+    async def set_preset(self, preset: str) -> bool:
+        return await self._command_source().set_preset(preset)
+
+    async def turn_off(self) -> bool:
+        return await self._command_source().turn_off()
+
+
+class ComposedClimate:
+    """Keep declaration metadata even when no source currently owns the stove."""
+
+    def __init__(
+        self,
+        definition: FeatureDefinition,
+        selected: Callable[[], ClimateFeature | None],
+    ) -> None:
+        self.definition = definition
+        self._selected = selected
+        self.capabilities = ClimateCapabilities(False, None, None)
+
+    @property
+    def available(self) -> bool:
+        source = self._selected()
+        return source is not None and source.available
+
+    @property
+    def state(self) -> ClimateState:
+        source = self._selected()
+        return (
+            source.state
+            if source is not None and source.available
+            else ClimateState(None, None, None, None, None)
+        )
+
+    def _command_source(self) -> ClimateFeature:
+        source = self._selected()
+        if source is None:
+            raise FeatureUnavailable("The selected climate is unavailable")
+        return source
+
+    async def set_heating_enabled(self, enabled: bool) -> bool:
+        return await self._command_source().set_heating_enabled(enabled)
+
+    async def set_target_temperature(self, temperature: float) -> bool:
+        return await self._command_source().set_target_temperature(temperature)
+
+    async def set_preset(self, preset: str) -> bool:
+        return await self._command_source().set_preset(preset)
+
+
+class ConfiguredFeature[Operation: Reading[object] | Fan | ClimateFeature]:
     """Retain one consumer operation over caller-named, already-prepared sources.
 
     The caller owns selection and catalogue eligibility. Source names have no
@@ -148,10 +239,15 @@ class ConfiguredFeature[Operation: Reading[object]]:
             elif entry.operation is not self.operation:
                 self.sources[existing_source] = entry.operation
         if entry is not None:
+            if (
+                isinstance(self.operation, ComposedClimate)
+                and entry.climate is not None
+            ):
+                self.operation.capabilities = entry.climate
             entry.operation = self.operation
 
 
-def join_features[Operation: Reading[object]](
+def join_features[Operation: Reading[object] | Fan | ClimateFeature](
     entries: list[ResolvedFeature[Operation]],
     prepared: Sequence[ResolvedFeature[Operation]],
     resources: list[ConfiguredFeature[Operation]],
@@ -230,11 +326,13 @@ class ConfiguredFeatures:
     settings: list[ConfiguredFeature[Setting[bool]]] = field(default_factory=list)
     choices: list[ConfiguredFeature[ChoiceSetting]] = field(default_factory=list)
     numbers: list[ConfiguredFeature[NumericSetting]] = field(default_factory=list)
+    fans: list[ConfiguredFeature[Fan]] = field(default_factory=list)
+    climates: list[ConfiguredFeature[ClimateFeature]] = field(default_factory=list)
 
     def prepared_source(self, source: str) -> StoveFeatures:
         """Expose retained source operations to their owner without sharing composition state."""
 
-        def entries[Operation: Reading[object]](
+        def entries[Operation: Reading[object] | Fan | ClimateFeature](
             resources: list[ConfiguredFeature[Operation]],
         ) -> list[ResolvedFeature[Operation]]:
             return [
@@ -254,6 +352,8 @@ class ConfiguredFeatures:
             switches=entries(self.settings),
             choices=entries(self.choices),
             numbers=entries(self.numbers),
+            fans=entries(self.fans),
+            climates=entries(self.climates),
         )
 
 
@@ -272,7 +372,7 @@ def join_prepared_features(
     themselves. Adding bindings or another source does not change this dispatch.
     """
 
-    def join[Operation: Reading[object]](
+    def join[Operation: Reading[object] | Fan | ClimateFeature](
         entries: list[ResolvedFeature[Operation]],
         candidates: list[ResolvedFeature[Operation]],
         retained: list[ConfiguredFeature[Operation]],
@@ -325,5 +425,13 @@ def join_prepared_features(
         prepared.numbers,
         resources.numbers,
         compose_numeric,
+        declared=True,
+    )
+    join(catalogue.fans, prepared.fans, resources.fans, ComposedFan, declared=True)
+    join(
+        catalogue.climates,
+        prepared.climates,
+        resources.climates,
+        ComposedClimate,
         declared=True,
     )

@@ -33,7 +33,7 @@ code; the original reading is retained in diagnostics. The screenshot shows the
 same sensor, not proof of a BLE connection.
 
 Change available presets through [Stove climate control](../climate/README.md). This
-reading does not guarantee every preset is usable or enable BLE controls.
+reading alone does not establish support for additional presets or controls.
 Mode is different from
 [Current state](../current-state/README.md): Auto and standby can be shown at the same
 time.

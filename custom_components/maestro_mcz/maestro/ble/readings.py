@@ -41,14 +41,18 @@ class BleReading[T]:
 
     @property
     def available(self) -> bool:
-        block = self.data.block_for(self.binding.address, self.binding.word_count)
+        return self.is_current(self.binding)
+
+    def is_current[Value](self, binding: BleReadingBinding[Value]) -> bool:
+        """Check each observation of a composite against its own complete capture."""
+        block = self.data.block_for(binding.address, binding.word_count)
         return (
             self._connected()
             and block is not None
             and block.origin == "live"
             and (age := (datetime.now(UTC) - block.captured_at).total_seconds()) >= 0
             and (self._max_age is None or age <= self._max_age)
-            and self.data.read(self.binding) is not None
+            and self.data.read(binding) is not None
         )
 
     @property

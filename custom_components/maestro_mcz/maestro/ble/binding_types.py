@@ -3,14 +3,29 @@
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Protocol
 
+from ..features.climate import HeatingActivity
 from ..features.errors import FeatureUnavailable
-from ..features.types import FeatureDefinition
+from ..features.types import FeatureDefinition, FeatureValue
 
 _LOGGER = logging.getLogger(__name__)
 _WARNED_MODE_CODES: set[int] = set()
 _WARNED_STATE_CODES: set[tuple[int, int, int]] = set()
 _WARNED_INFORMATION: set[str] = set()
+_OPERATING_MODES = {0: "manual", 1: "auto", 2: "overnight", 3: "comfort", 4: "turbo"}
+
+
+class BleRegisterWrite(Protocol):
+    """Admit an owned word command before checking its observation-dependent permission."""
+
+    async def __call__(
+        self,
+        address: int,
+        value: int,
+        *,
+        validate: Callable[[], None] | None = None,
+    ) -> None: ...
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -42,6 +57,87 @@ class BleSettingBinding[T](BleReadingBinding[T]):
 
     write_address: int
     encode: Callable[[T], int]
+
+
+@dataclass(frozen=True, kw_only=True)
+class BleFanBinding(BleReadingBinding[str | int]):
+    """A requested fan level, its mode and observed global Silent state."""
+
+    mode: BleReadingBinding[FeatureValue]
+    silent: BleReadingBinding[bool]
+    encode: Callable[[str | int], tuple[tuple[int, int], ...]]
+
+
+@dataclass(frozen=True, kw_only=True)
+class BleClimateBinding(BleReadingBinding[float]):
+    """Pair installation temperature with the composite's independent commands."""
+
+    power: BleReadingBinding[tuple[bool, HeatingActivity]]
+    power_address: int
+    mode: BleSettingBinding[str]
+    targets: tuple[BleSettingBinding[float], ...]
+
+
+def decode_heating_state(words: tuple[int, ...]) -> tuple[bool, HeatingActivity] | None:
+    """Use normal heating phases, never service/alarm categories, as power evidence."""
+    phase = words[0] & 0xFF
+    state = words[2] & 0xFF
+    if state in (0, 1, 3) and phase in (3, 4):
+        return False, HeatingActivity.IDLE
+    if state == 1 and phase == 0:
+        return False, HeatingActivity.OFF
+    if state == 2:
+        return True, HeatingActivity.IDLE
+    if state in (0, 3) and phase == 1:
+        return True, HeatingActivity.PREHEATING
+    if state == 3 or state == 0 and phase == 2:
+        return True, HeatingActivity.HEATING
+    decode_current_state(words)
+    return None
+
+
+def encode_temperature(value: float) -> int:
+    """Encode signed tenths, truncating toward zero like the native command codec."""
+    word = int(value * 10)
+    if not -0x8000 <= word <= 0x7FFF:
+        raise FeatureUnavailable("The temperature does not fit a signed BLE word")
+    return word & 0xFFFF
+
+
+def encode_operating_mode(value: str) -> int:
+    """Encode the established mode names independently of Cloud model wire aliases."""
+    word = next(
+        (word for word, mode in _OPERATING_MODES.items() if mode == value), None
+    )
+    if word is None:
+        raise FeatureUnavailable("The declared preset has no implemented BLE command")
+    return word
+
+
+def decode_fan_level(words: tuple[int, ...]) -> str | int:
+    """Automatic requested ventilation is level six, not an actual equipment speed."""
+    return "auto" if words[0] == 6 else words[0]
+
+
+def decode_silent_enabled(words: tuple[int, ...]) -> bool:
+    """Observe active Silent in the low flags word, not the requested setting."""
+    return bool(words[0] & (1 << 5))
+
+
+def encode_fan_command(
+    silent_address: int, fan_address: int, value: str | int
+) -> tuple[tuple[int, int], ...]:
+    """Silent is global; ordinary levels clear it before the selected fan command.
+
+    These are separate acknowledged function-06 writes in register order. Silent
+    never encodes the Cloud model's -1 alias into an unsigned fan register.
+    """
+    if value == "silent":
+        return ((silent_address, 1),)
+    word = 6 if value == "auto" else value
+    if type(word) is not int or not 0 <= word <= 0xFFFF:
+        raise FeatureUnavailable("The fan command must encode an unsigned BLE word")
+    return ((silent_address, 0), (fan_address, word))
 
 
 def decode_power_level(words: tuple[int, ...]) -> str:
@@ -145,8 +241,7 @@ def decode_service_hours(words: tuple[int, ...]) -> int:
 def decode_current_mode(words: tuple[int, ...]) -> str | None:
     """Decode the unsigned mode word; unrecognized codes are not valid readings."""
     word = words[0]
-    modes = {0: "manual", 1: "auto", 2: "overnight", 3: "comfort", 4: "turbo"}
-    mode = modes.get(word)
+    mode = _OPERATING_MODES.get(word)
     if mode is None and word not in _WARNED_MODE_CODES:
         _WARNED_MODE_CODES.add(word)
         _LOGGER.warning(
@@ -162,7 +257,7 @@ def decode_alarm(words: tuple[int, ...]) -> bool:
 
 
 def decode_current_state(words: tuple[int, ...]) -> str | None:
-    """Refine known normal states with confirmed phases, retaining independent faults."""
+    """Decode state without promoting separate shutdown display detail into its value."""
     phase_word = words[0]
     phase = phase_word & 0xFF
     subphase = phase_word >> 8
@@ -207,7 +302,7 @@ def decode_current_state(words: tuple[int, ...]) -> str | None:
             6: "anti-condensation",
         }.get(subphase, "turning-on")
     elif stove_state in (0, 1, 3) and phase == 3:
-        state = {0: "turning-off-1", 1: "turning-off-2"}.get(subphase, "turning-off")
+        state = "turning-off"
     elif stove_state in (0, 3) and phase == 2:
         state = "on"
     else:

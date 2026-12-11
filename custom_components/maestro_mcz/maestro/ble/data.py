@@ -34,7 +34,8 @@ class MeasurementBlock:
 # 813: low byte maximum power, high byte brushless gearmotor unlock phase.
 # 814: current mode (0 manual, 1 auto, 2 overnight, 3 comfort, 4 turbo).
 # 815..817: power time, cycle time, data-bank count (time units unconfirmed).
-# 818..819: 32-bit flags, low word first. Word 818 bit 6 is schedule enable.
+# 818..819: 32-bit flags, low word first. Word 818 bit 5 is active Silent;
+#           bit 6 is schedule enable.
 #           Word 819 bits 5/8/10 label hot startup,
 #           air cleaning in progress/cleaning in progress; other bits unconfirmed here.
 # 820..821: lifetime ignition count; 822..831: lifetime work times 1..5,
@@ -52,7 +53,7 @@ class MeasurementBlock:
 # 863: additional state flags; bit 3 labels over-firing shutdown.
 # 864..866: pump feedback, standby-entry time, over-firing time.
 # Unlisted flag bits and timing/scaling semantics remain unconfirmed. Only the
-# ambient, mode, current-state, alarm, lifetime-counter and maintenance bindings
+# ambient, mode, climate, current-state, alarm, lifetime-counter and maintenance bindings
 # decode features from this block.
 STATUS_BLOCK = MeasurementBlock("Status", STATUS_REGISTER, STATUS_WORD_COUNT)
 
@@ -88,7 +89,8 @@ LIVE_VALUES_BLOCK = MeasurementBlock("Live values", 700, 30)
 #            buffer setting, installation configuration.
 # 1044..1047: boiler/storage-tank differential, boiler/buffer differential,
 #            auxiliary relay configuration, boiler consent-temperature threshold.
-# Only eco enable is decoded; other fields, scaling and controls remain out of scope.
+# Implemented controls use requested power, climate mode/targets, fans and eco enable. Requested Silent
+# is a command, not the observed active Silent flag in the Status block.
 OPERATIONAL_SETTINGS_BLOCK = MeasurementBlock("Operational settings", 1000, 48)
 MEASUREMENT_BLOCKS = (STATUS_BLOCK, LIVE_VALUES_BLOCK, OPERATIONAL_SETTINGS_BLOCK)
 

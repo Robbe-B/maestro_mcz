@@ -80,10 +80,16 @@ along with [Motherboard firmware](entities/motherboard-firmware/README.md) and
 [Start / stop](entities/start-stop/README.md) eco switch and
 [Timer](entities/timer/README.md) saved-schedule switch also work on supported models,
 as does the [Manual power](entities/manual-power/README.md) dropdown with model-declared levels.
-No main power or schedule editing is provided over BLE. These information readings
-refresh on connection and hourly. Current mode
-does not enable preset changes. Other stove entities, including
-climate controls and consumption history, are unavailable rather than
+Model-supported [AIR fans](entities/fans/README.md) and the
+[HYDRO room fan](entities/room-fan/README.md) use the same existing fan controls.
+Silent applies to all room fans and can make them unavailable until it is left;
+fan commands for Auto, numbered speeds or Off clear it globally.
+The existing [climate control](entities/climate/README.md) also supports Heat/Off,
+room temperature, the model-selected target and presets. Its display follows
+reported state, not just command acknowledgements. Unknown or stale power readings
+prevent a power command. Schedule editing and water-temperature controls still
+require Cloud. Information readings refresh on connection and hourly.
+Other stove entities and consumption history are unavailable rather than
 being kept on stale Cloud values. Cloud uploads and requests for that stove
 pause, so the official app loses remote status and control too.
 

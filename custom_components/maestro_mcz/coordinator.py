@@ -61,7 +61,9 @@ from .maestro.feature_mappings import (
     ConfiguredFeatures,
     join_prepared_features,
 )
+from .maestro.features.climate import ClimateFeature
 from .maestro.features.errors import FeatureUnavailable
+from .maestro.features.fan import Fan
 from .maestro.features.types import (
     FeatureValue,
     Reading,
@@ -97,12 +99,14 @@ class StoveTransportState(TransportFailover, ConfiguredFeatures):
         self,
     ) -> Iterator[BleReading[FeatureValue]]:
         """Select the operations published atomically from the recurring live batches."""
-        sources: list[Reading[FeatureValue] | None] = [
+        sources: list[Reading[FeatureValue] | Fan | ClimateFeature | None] = [
             *(item.sources.get("ble") for item in self.readings),
             *(item.sources.get("ble") for item in self.binary_readings),
             *(item.sources.get("ble") for item in self.settings),
             *(item.sources.get("ble") for item in self.choices),
             *(item.sources.get("ble") for item in self.numbers),
+            *(item.sources.get("ble") for item in self.fans),
+            *(item.sources.get("ble") for item in self.climates),
         ]
         for source in sources:
             if isinstance(source, BleReading):
@@ -357,7 +361,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         if state.controller is not None and state.owns_ble:
             try:
                 await state.controller.async_stop()
-            except (BleakError, TimeoutError):
+            except BleakError, TimeoutError:
                 state.cleanup_failed()
                 _LOGGER.exception(
                     "BLE cleanup failed; retaining physical client ownership"
@@ -419,6 +423,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             state.prepared_source("ble"),
             connected=connected,
             write=partial(self._async_write_ble_register, code),
+            write_sequence=partial(self._async_write_ble_registers, code),
         )
         join_prepared_features(
             stove.features,
@@ -430,9 +435,26 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         )
 
     async def _async_write_ble_register(
-        self, code: str, address: int, value: int
+        self,
+        code: str,
+        address: int,
+        value: int,
+        *,
+        validate: Callable[[], None] | None = None,
     ) -> None:
-        """Join mode/unload changes around one bounded write; never replay its outcome."""
+        """Submit one acknowledged word through the same command lifecycle."""
+        await self._async_write_ble_registers(
+            code, ((address, value),), validate=validate
+        )
+
+    async def _async_write_ble_registers(
+        self,
+        code: str,
+        commands: tuple[tuple[int, int], ...],
+        *,
+        validate: Callable[[], None] | None = None,
+    ) -> None:
+        """Join mode/unload changes around an entire sequence, without replay or rollback."""
         async with self._transport_lock:
             state = self.transports[code]
             if (
@@ -442,8 +464,11 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 or not state.controller.is_connected
             ):
                 raise FeatureUnavailable("BLE is not the active connection")
+            if validate is not None:
+                validate()
             try:
-                await state.controller.write_register(address, value)
+                for address, value in commands:
+                    await state.controller.write_register(address, value)
             except (asyncio.CancelledError, BleakError, TimeoutError) as error:
                 if state.task is not None:
                     state.task.cancel()

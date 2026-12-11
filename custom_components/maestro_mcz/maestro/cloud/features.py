@@ -37,7 +37,6 @@ from .fan import CloudFan
 from .model_features import (
     CloudControl,
     CloudModelFeatures,
-    decode_fan_capabilities,
     decode_model_features,
     decode_water_capabilities,
     installation_facts,
@@ -184,7 +183,7 @@ def prepare_features(
                     binding,
                     SensorConfigurationMultipleModes(modes) if modes else None,
                     fixed,
-                    partial(decode_fan_capabilities, modes, fixed),
+                    fan.fan_modes or tuple,
                 )
             current.features.deferred.pop(binding.feature.key, None)
         for water in current.water_heaters:

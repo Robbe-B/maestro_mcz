@@ -22,12 +22,12 @@ Elsewhere, `cloud/`, `ble/` and `features/` refer to subdirectories of `maestro/
 |---|---|
 | `maestro/features/definitions.py` | Stable semantic feature keys, value types and units. |
 | `maestro/features/types.py` and family modules | Typed operations, bounds, composite capabilities and shared semantic request validation; no wire metadata, concrete transports, HA enums or mutable live state. |
-| `maestro/features/catalogue.py` | Ordered `ResolvedFeature` declarations and operations, normalized choice/numeric capabilities, shared semantic-instance matching, `StoveFeatures` and deferrals; no second lookup catalogue. |
+| `maestro/features/catalogue.py` | Ordered `ResolvedFeature` declarations and operations, normalized choice/numeric/fan/climate capabilities, shared semantic-instance matching, `StoveFeatures` and deferrals; no second lookup catalogue. |
 | `maestro/cloud/feature_bindings.py` | Construct ordered Cloud field/command mappings, sources, aliases, generation and installation restrictions using Cloud-owned types. |
 | `maestro/ble/feature_bindings.py` | Construct ordered BLE register/span/decoder/encoder mappings using BLE-owned types. |
 | Each transport's `binding_types.py` | Its own mapping types and protocol decoders/encoders; never require another transport's interface. |
 | Each transport's `features.py` | Prepare its implemented operations from declarations and retained sources; no other transport's implementations or composition state. |
-| `maestro/feature_mappings.py` | Join prepared `Reading[T]`/`Setting[T]` sources by semantic instance, retaining cached operations with a supplied active-source selector; no concrete transport imports, slots, construction or policy phases. |
+| `maestro/feature_mappings.py` | Join prepared readings, settings and composites by semantic instance, retaining operations with a supplied active-source selector; no concrete transport imports, slots, construction or policy phases. |
 | `maestro/cloud/model_features.py` | Decode fresh or validated saved models into normalized declarations, capabilities and Cloud binding references; runtime preparation belongs in `cloud/features.py`. |
 | `maestro/stove.py` | Physical identity, configured features and injected connection views; no Cloud DTOs, transport construction or HA presentation. |
 | `coordinator.py` | Runtime composition, eligibility, HA polling, failover execution, physical resources, post-command refresh and device-registry synchronization. |
@@ -249,9 +249,10 @@ shipped locales** aligned whenever text/keys change, including placeholders.
 BLE is experimental: implemented observations and settings are declared in
 `ble/feature_bindings.py`, not implied by captured words or model metadata.
 No reading grants control writes, thermostat probe selection or another family.
-Only eco Start / stop, existing-schedule Timer enable and Manual power levels have
-implemented writes. Their ordinary switch and dropdown identities remain unchanged;
-no main power control or schedule editing is implied. `BleSettingBinding[T]`
+Eco Start / stop, existing-schedule Timer enable, Manual power levels and
+model-supported room fans and the existing room climate have implemented writes.
+Their ordinary entity identities remain unchanged; water controls and schedule
+editing are not implied. `BleSettingBinding[T]`
 declares independent read/write addresses and typed codecs. `ble/settings.py`
 reuses one cached setting/acknowledged word-command implementation. Boolean
 bindings encode 0/1; choice bindings encode their own wire values. The thin choice
@@ -309,6 +310,17 @@ Operational settings. Its ordinary `ChoiceSetting` retains string options from
 the model, not a universal 1..5 range. BLE writes one acknowledged unsigned word;
 unknown or undeclared levels remain unavailable. Shared composition preserves
 dynamic options, and model changes update the existing select entity.
+Room fans use requested levels at 1018..1020, not actual speed indices. Silent
+commands request global 1004; active Silent is flags word 818 bit 5. Leaving
+Silent and setting a fan is one lifecycle-locked sequence of acknowledged words,
+never a fan-register -1 alias, replay or rollback after a partial failure.
+Room climate retains normalized declaration capabilities, including the selected
+room-setpoint definition; model metadata never identifies an arbitrary probe.
+Installation ambient temperature is 806, selected targets are 1015..1017 in signed
+tenths and mode requests are 1001. Power requests toggle with acknowledged word
+906=1 only for a known different heating state. No status-exchange acquisition
+is needed for that write; power/activity come from the existing 800 batch.
+Acknowledgements do not fabricate observed startup, shutdown or mode changes.
 
 Component information **108/count92** and database information **1991/count8**
 use the same verified BLE controller, acquired at connection and hourly while BLE
@@ -555,8 +567,9 @@ or this contributor file.
 - Use purpose/entity type, AIR/HYDRO applicability, example, optional usage, then
   support/limits as the reading order. Keep headings descriptive and pages short.
   Use small ✅/❌ support tables with nearby model/equipment conditions; BLE is an
-  experimental pilot with only the declared observations, eco/Timer switches and
-  Manual power dropdown, not complete local control or verified hardware support.
+  experimental pilot with the declared observations, eco/Timer switches, Manual
+  power dropdown, model-supported room fans and room climate, not complete local control or
+  verified hardware support.
 - Give each logical entity page a meaningful, correctly named screenshot beside
   it. Review captures when names/controls/options/presets/display behavior change;
   replace affected ones, not unrelated backend captures, and remove superseded

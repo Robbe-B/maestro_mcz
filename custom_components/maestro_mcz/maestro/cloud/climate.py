@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ..features.climate import ClimateCapabilities, ClimateState, HeatingActivity
+from ..features.definitions import ROOM_CLIMATE
+from ..features.types import NumericRange, validate_numeric_value
 from . import binding_types
 from .binding_types import ControlValueType
 from .model_value_reader import get_response_value, read_response_value
@@ -16,6 +18,8 @@ if TYPE_CHECKING:
 
 class CloudClimateFeature:
     """Execute the model decoder's selected controls without rediscovering them."""
+
+    definition = ROOM_CLIMATE
 
     def __init__(
         self,
@@ -165,6 +169,10 @@ class CloudClimateFeature:
         configuration = self._thermostat_configuration
         if configuration is None:
             return False
+        limits = self.capabilities.target_temperature_range
+        validate_numeric_value(
+            temperature, NumericRange(*limits) if limits is not None else None
+        )
         await self._stove.activateProgram(
             configuration.configuration.sensor_id,
             configuration.configuration_id,
