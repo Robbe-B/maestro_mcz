@@ -195,6 +195,12 @@ async def test_boundary_register_is_a_valid_single_read(
         (2766, 1),
         (1003, 1),
         (1003, 5),
+        (1027, 550),
+        (1040, 65),
+        (1041, 23),
+        (1789, 0),
+        (1789, 61),
+        (1790, 65535),
     ],
 )
 async def test_write_requires_exact_echo_and_sends_once(
@@ -276,12 +282,13 @@ async def test_malformed_write_echo_fails_without_repeating_the_write(
 
 @pytest.mark.parametrize("size", [12, 16, 20, 31, 48])
 @pytest.mark.parametrize(
-    "address,count,offset", [(800, 67, 6), (700, 30, 9), (1000, 48, 22)]
+    "address,count,offset",
+    [(800, 67, 6), (700, 30, 9), (1000, 48, 22), (1789, 2, 1), (900, 11, 3)],
 )
 async def test_measurement_block_read_accepts_fragmented_notifications(
     connected_ble_client, ble_gatt, size, address, count, offset
 ):
-    """Both named measurement blocks must survive encrypted fragments without losing words."""
+    """Every named measurement block must survive encrypted fragments without losing words."""
     # 1. The response contains distinct synthetic words, including signed temperature.
     client = connected_ble_client
     words = list(range(count))
@@ -305,6 +312,88 @@ async def test_measurement_block_read_accepts_fragmented_notifications(
     assert client._parse_frame(wire) == b"\x01\x03" + struct.pack(">HH", address, count)
     ble_gatt.write_gatt_char.assert_awaited_once()
     assert client.is_connected
+
+
+async def test_calendar_write_is_one_exact_contiguous_request(
+    connected_ble_client, ble_gatt, ble_reply
+):
+    """Commit the calendar and strobe together, without touching neighboring commands."""
+    # 1. One response acknowledges only start address and count, not the written data.
+    client = connected_ble_client
+    ble_reply(client, bytes.fromhex("011003840005"))
+    # 2. Submit the five packed clock words through real encryption and notification handling.
+    await client.write_registers(900, (0x0C1F, 2026, 0x3B17, 0x033A, 0x0101))
+    # 3. The exact function-16 payload stops at 904 and is sent only once.
+    frame = ble_gatt.write_gatt_char.await_args.args[1]
+    assert client._parse_frame(frame) == bytes.fromhex(
+        "0110038400050a0c1f07ea3b17033a0101"
+    )
+    assert len(frame) == 48
+    ble_gatt.write_gatt_char.assert_awaited_once()
+    assert client.is_connected
+
+
+@pytest.mark.parametrize(
+    "response",
+    ["011003850005", "011003840004", "01100384000500", "01100384", "010603840005"],
+)
+async def test_contiguous_write_rejects_uncertain_acknowledgments(
+    connected_ble_client, ble_gatt, ble_reply, response
+):
+    """A wrong address/count or malformed acknowledgment must close the session without replay."""
+    # 1. A response fails to acknowledge precisely the requested calendar span.
+    client = connected_ble_client
+    ble_reply(client, bytes.fromhex(response))
+    # 2. Run the same command path as the calendar.
+    with pytest.raises(MczBleProtocolError):
+        await client.write_registers(900, (1, 2, 3, 4, 5))
+    # 3. No second write can silently duplicate an uncertain commit.
+    assert not client.is_connected
+    ble_gatt.disconnect.assert_awaited_once()
+    ble_gatt.write_gatt_char.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "address,values",
+    [
+        (-1, (0,)),
+        (65535, (0, 0)),
+        (True, (0,)),
+        (900, ()),
+        (900, (0,) * 124),
+        (900, (True,)),
+        (900, (-1,)),
+        (900, (65536,)),
+        (900, (1.0,)),
+    ],
+)
+async def test_contiguous_write_rejects_invalid_words_before_traffic(
+    connected_ble_client, ble_gatt, address, values
+):
+    """Protocol validation must reject an unrepresentable command before GATT submission."""
+    # 1. One address, count or word cannot be encoded as the declared protocol value.
+    # 2. Submit it without arranging a reply, because there must be no traffic.
+    with pytest.raises(ValueError):
+        await connected_ble_client.write_registers(address, values)
+    # 3. The existing session remains untouched.
+    ble_gatt.write_gatt_char.assert_not_awaited()
+    assert connected_ble_client.is_connected
+
+
+async def test_contiguous_write_preserves_modbus_rejection(
+    connected_ble_client, ble_gatt, ble_reply
+):
+    """A definite function-16 exception must surface its code without resubmitting the command."""
+    # 1. The stove explicitly rejects the multiple-register function.
+    ble_reply(connected_ble_client, bytes.fromhex("019002"))
+    # 2. The caller receives the original rejection.
+    with pytest.raises(MczBleModbusError) as failure:
+        await connected_ble_client.write_registers(900, (1, 2, 3, 4, 5))
+    # 3. The verified response is not mistaken for an uncertain timeout or retried.
+    assert failure.value.function == 16
+    assert failure.value.exception_code == 2
+    assert connected_ble_client.is_connected
+    ble_gatt.write_gatt_char.assert_awaited_once()
 
 
 @pytest.mark.parametrize("size", [12, 16, 20, 31, 48])

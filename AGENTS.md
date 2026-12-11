@@ -22,11 +22,12 @@ Elsewhere, `cloud/`, `ble/` and `features/` refer to subdirectories of `maestro/
 |---|---|
 | `maestro/features/definitions.py` | Stable semantic feature keys, value types and units. |
 | `maestro/features/types.py` and family modules | Typed operations, bounds, composite capabilities and shared semantic request validation; no wire metadata, concrete transports, HA enums or mutable live state. |
-| `maestro/features/catalogue.py` | Ordered `ResolvedFeature` declarations and operations, normalized choice/numeric/fan/climate capabilities, shared semantic-instance matching, `StoveFeatures` and deferrals; no second lookup catalogue. |
+| `maestro/features/catalogue.py` | Ordered `ResolvedFeature` declarations and operations, normalized choice/numeric/fan/climate/clock capabilities, shared semantic-instance matching, `StoveFeatures` and deferrals; no second lookup catalogue. |
 | `maestro/cloud/feature_bindings.py` | Construct ordered Cloud field/command mappings, sources, aliases, generation and installation restrictions using Cloud-owned types. |
 | `maestro/ble/feature_bindings.py` | Construct ordered BLE register/span/decoder/encoder mappings using BLE-owned types. |
 | Each transport's `binding_types.py` | Its own mapping types and protocol decoders/encoders; never require another transport's interface. |
 | Each transport's `features.py` | Prepare its implemented operations from declarations and retained sources; no other transport's implementations or composition state. |
+| Each transport's `operations/` | Concrete implementations of shared operation contracts, grouped by readings, settings and implemented composite/action families; not one module per HA entity. |
 | `maestro/feature_mappings.py` | Join prepared readings, settings and composites by semantic instance, retaining operations with a supplied active-source selector; no concrete transport imports, slots, construction or policy phases. |
 | `maestro/cloud/model_features.py` | Decode fresh or validated saved models into normalized declarations, capabilities and Cloud binding references; runtime preparation belongs in `cloud/features.py`. |
 | `maestro/stove.py` | Physical identity, configured features and injected connection views; no Cloud DTOs, transport construction or HA presentation. |
@@ -38,8 +39,12 @@ feature through the binding's keyword-only `feature` field; the shared reading
 operation still exposes `definition`. Equivalent ordered reading collections
 are `SENSOR_READINGS` and `BINARY_READINGS`; keep distinct supported/legacy control
 groups separate. Use the same terminology and comparable module layout for equal
-responsibilities across transports (`binding_types`, `feature_bindings`, `readings`,
-`settings`). Name family-specific preparation explicitly; transport prefixes on
+responsibilities across transports (`binding_types`, `feature_bindings`,
+`operations/readings`, `operations/settings`). Keep concrete operation
+implementations under each transport's `operations/`; bindings, preparation,
+model decoding, acquisition and controllers retain their separate owners.
+Operation packages have descriptive `__init__.py` files without re-exports.
+Name family-specific preparation explicitly; transport prefixes on
 classes clarify ownership. Named mappings need no transport suffix inside their
 owner. Both transports prepare operations in `features.py`; Cloud-only model
 decoding stays in `model_features.py`. Comparable jobs need clear names, not
@@ -100,7 +105,7 @@ and comments that merely restate the code.
   model loading, retained device metadata and historical client accessors.
   `cloud/controller/controller.py` owns account authentication, HTTP requests
   and transport retries.
-- Cloud feature modules interpret values, permissions, sentinels, legacy presets
+- Cloud operation modules interpret values, permissions, sentinels, legacy presets
   and write/calendar encodings. Static capabilities and model-update metadata use
   the decoder helpers in `cloud/model_features.py`; execution classes must not
   derive separate ranges/options. Keep callbacks only where cached readings,
@@ -111,8 +116,8 @@ and comments that merely restate the code.
   debounce, retries and errors without blocking live updates or commands. It only
   fetches into Cloud's provider cache and has one publication bridge to the main
   coordinator's ordinary sensor listeners. Cloud's provider retains replies, success
-  and capture time. `cloud/readings.py` reads all cached Cloud sources through
-  `cloud/model_value_reader.py`; COUNTERS uses its own success/cache, never fresh
+  and capture time. `cloud/operations/readings.py` reads all cached Cloud sources
+  through `cloud/model_value_reader.py`; COUNTERS uses its own success/cache, never fresh
   State/Status as evidence of counter freshness. Ordered field alternatives and
   unit divisors remain Cloud binding metadata.
   Counters use `stove.features.readings`, normal sensor discovery and retained
@@ -144,7 +149,7 @@ raw fields in Cloud. Declare optional rules in bindings and reuse shared checks,
 not platform configuration logic. Equal models and confirmed facts must yield
 equal model-derived identities, options and static bounds regardless of transport.
 Use "HYDRO installation configuration" for HYDRO-specific rules; keep water-heater
-operations in `features/water_heater.py` and `cloud/water_heater.py`.
+operations in `features/water_heater.py` and `cloud/operations/water_heater.py`.
 
 A declared control, observed value, current permission and implemented write are
 different facts. Omit unsupported entries at discovery, reflect support loss in
@@ -250,13 +255,44 @@ BLE is experimental: implemented observations and settings are declared in
 `ble/feature_bindings.py`, not implied by captured words or model metadata.
 No reading grants control writes, thermostat probe selection or another family.
 Eco Start / stop, existing-schedule Timer enable, Manual power levels and
-model-supported room fans and the existing room climate have implemented writes.
-Their ordinary entity identities remain unchanged; water controls and schedule
+model-supported room fans, the existing room climate, Tones, room/eco and eligible
+HYDRO hysteresis, pump-on minimum temperature, standby-entry/exit delays and
+the existing Date & time / explicit time-sync controls
+have implemented writes.
+Their ordinary entity identities remain unchanged; water targets and schedule
 editing are not implied. `BleSettingBinding[T]`
-declares independent read/write addresses and typed codecs. `ble/settings.py`
-reuses one cached setting/acknowledged word-command implementation. Boolean
+declares independent read/write addresses and typed codecs.
+`ble/operations/settings.py` reuses one cached setting/acknowledged word-command
+implementation. Boolean
 bindings encode 0/1; choice bindings encode their own wire values. The thin choice
 setting validates declared option membership, never power-specific encoding.
+Numeric settings validate normalized model bounds once before their binding
+checks representable wire precision. Tones use word 1010 (0 silent, 1 normal,
+2 high); ambient negative/positive hysteresis use 1011/1012 and eco
+negative/positive hysteresis use 1013/1014 as signed tenths. These reuse the
+Operational settings batch, not extra reads. Sub-tenth requests fail explicitly;
+the existing entity step and Cloud numeric validation are unchanged.
+HYDRO heating-water margins use 1028/1029, domestic-water margins 1032/1033,
+buffer margins 1040/1041, and pump-on minimum temperature 1027, all signed tenths
+in the existing Operational settings block. Negative/positive name the margin
+direction, not an instruction to negate values. Keep M2 hysteresis presentation
+alternatives and their 0.1-degree steps; pump presentation retains its existing
+one-degree step. Reuse declared installation eligibility: saved models alone
+cannot establish HYDRO installation facts, and the pump gains no extra rule.
+Ignition/standby-exit and shutdown/standby-entry delays use unsigned whole seconds
+at 1789 and 1790 respectively, with one function-06 write to the selected word.
+Preserve model limits and the existing one-second step, not a five-minute UI step.
+The clock uses one `BleClock` implementation for both existing identities and the
+same cached Status exchange capture. Normalized `ClockCapabilities` describe
+advertised components independently of executable sources; an atomic BLE commit
+requires the complete calendar. Inject HA's configured timezone. Read 900..904
+as packed day/month, full year, hour/minute, second/Monday-zero weekday and the
+preserved format flag. Commit exactly those five words with one acknowledged
+function-16 command including the calendar-set flag, never neighboring power or
+reset words. The RTC's two-digit year encoding permits writes in 2000..2099.
+Do not change display-format/daylight-saving settings or synthesize readback from
+host time. The sync button captures host time only on an explicit press; no
+automatic synchronization or schedule editing is implied.
 Composition retains one `CachedSetting`, preserves model support and selects one
 command path. Never retry or fall back after an uncertain write. Mode/unload
 changes join the bounded command via the existing transport lifecycle lock.
@@ -295,13 +331,18 @@ provisional; do not invent numeric cutoffs or claim verified compatibility.
 ## Cached batches and decoding
 
 `ble/data.py` owns immutable captures and named acquisition blocks: **Status state
-registers 800/count67**, **Live values 700/count30** and **Operational settings
-1000/count48**, distinct from Cloud
-State/Status endpoints. Read each once per update at the existing cadence;
+registers 800/count67**, **Live values 700/count30**, **Operational settings
+1000/count48** and **Status exchange 900/count11**, distinct from Cloud
+State/Status endpoints.
+The only approved narrow exception to confirmed whole-block acquisition is
+**Standby delays 1789/count2**, covering only standby exit/entry in unsigned
+seconds. It supplies authoritative readback outside Operational settings; this
+does not authorize other guessed or expanded reads.
+Read all five once per update at the existing cadence;
 bindings select exact slices, never additional requests. Keep block definitions
 separate from semantic features. `BleData` has generic lookup/supplied-binding
-decoding, not named sensor properties; `ble/readings.py` applies live availability
-without I/O.
+decoding, not named sensor properties; `ble/operations/readings.py` applies live
+availability without I/O.
 Eco readback is word 1022, with writes at the same address. Timer readback is
 word 818 bit 6 in the low-word-first flags span; writes enable the stored schedule
 at word 2766. No schedule or clock blocks are acquired for this switch.

@@ -10,6 +10,7 @@ from .types import (
     Action,
     ChoiceSetting,
     Clock,
+    ClockCapabilities,
     FeatureDefinition,
     NumericRange,
     NumericSetting,
@@ -58,6 +59,7 @@ class ResolvedFeature[T]:
     numeric: NumericCapabilities | None = None
     fan_modes: Callable[[], FanModes] | None = None
     climate: ClimateCapabilities | None = None
+    clock: ClockCapabilities | None = None
 
 
 class FeatureInstanceKey(NamedTuple):

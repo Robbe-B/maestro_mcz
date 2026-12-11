@@ -255,3 +255,8 @@ class MockedBleController(MaestroBleControllerInterface):
         raise NotImplementedError(
             "Mocked BLE diagnostics do not implement register writes"
         )
+
+    async def write_registers(self, address: int, values: tuple[int, ...]) -> None:
+        raise NotImplementedError(
+            "Mocked BLE diagnostics do not implement register writes"
+        )

@@ -5,22 +5,22 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from ..features.types import (
+from ...features.types import (
     FeatureDefinition,
     FeatureValue,
     NumericRange,
     validate_choice_value,
     validate_numeric_value,
 )
-from .binding_types import (
+from ..binding_types import (
     CloudChoiceSettingBinding,
     CloudFeatureBinding,
 )
+from ..responses.model import SensorConfiguration
 from .readings import CloudReading
-from .responses.model import SensorConfiguration
 
 if TYPE_CHECKING:
-    from .stove import CloudStove
+    from ..stove import CloudStove
 
 
 class CloudSetting(CloudReading):

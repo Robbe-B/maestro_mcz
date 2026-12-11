@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, tzinfo
 from functools import partial
@@ -44,7 +44,7 @@ from .maestro.ble.ble_client import MczBleConnectionError, MczBleProtocolError
 from .maestro.ble.controller.controller import MaestroBleController
 from .maestro.ble.data import MEASUREMENT_BLOCKS, BleData
 from .maestro.ble.features import prepare_features as prepare_ble_features
-from .maestro.ble.readings import BleReading
+from .maestro.ble.operations.readings import BleReading
 from .maestro.cloud.account import MaestroAccount
 from .maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
@@ -88,7 +88,7 @@ class StoveTransportState(TransportFailover, ConfiguredFeatures):
 
     def iter_readings(
         self,
-    ) -> Iterator[BleReading[FeatureValue]]:
+    ) -> Iterator[BleReading[FeatureValue | datetime]]:
         yield from self.iter_measurements()
         for configured in self.system_info:
             source = configured.sources.get("ble")
@@ -97,9 +97,11 @@ class StoveTransportState(TransportFailover, ConfiguredFeatures):
 
     def iter_measurements(
         self,
-    ) -> Iterator[BleReading[FeatureValue]]:
+    ) -> Iterator[BleReading[FeatureValue | datetime]]:
         """Select the operations published atomically from the recurring live batches."""
-        sources: list[Reading[FeatureValue] | Fan | ClimateFeature | None] = [
+        sources: list[
+            Reading[FeatureValue | datetime] | Fan | ClimateFeature | None
+        ] = [
             *(item.sources.get("ble") for item in self.readings),
             *(item.sources.get("ble") for item in self.binary_readings),
             *(item.sources.get("ble") for item in self.settings),
@@ -107,6 +109,8 @@ class StoveTransportState(TransportFailover, ConfiguredFeatures):
             *(item.sources.get("ble") for item in self.numbers),
             *(item.sources.get("ble") for item in self.fans),
             *(item.sources.get("ble") for item in self.climates),
+            *(item.sources.get("ble") for item in self.clocks),
+            *(item.sources.get("ble") for item in self.clock_sync),
         ]
         for source in sources:
             if isinstance(source, BleReading):
@@ -424,6 +428,8 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             connected=connected,
             write=partial(self._async_write_ble_register, code),
             write_sequence=partial(self._async_write_ble_registers, code),
+            write_multiple=partial(self._async_write_ble_multiple, code),
+            timezone=lambda: dt_util.DEFAULT_TIME_ZONE,
         )
         join_prepared_features(
             stove.features,
@@ -455,6 +461,27 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         validate: Callable[[], None] | None = None,
     ) -> None:
         """Join mode/unload changes around an entire sequence, without replay or rollback."""
+        async with self._ble_command(code, validate) as controller:
+            for address, value in commands:
+                await controller.write_register(address, value)
+
+    async def _async_write_ble_multiple(
+        self,
+        code: str,
+        address: int,
+        values: tuple[int, ...],
+        *,
+        validate: Callable[[], None] | None = None,
+    ) -> None:
+        """Submit one contiguous command through the same bounded ownership lifecycle."""
+        async with self._ble_command(code, validate) as controller:
+            await controller.write_registers(address, values)
+
+    @asynccontextmanager
+    async def _ble_command(
+        self, code: str, validate: Callable[[], None] | None
+    ) -> AsyncIterator[MaestroBleController]:
+        """Retain physical ownership until the complete acknowledged command has ended."""
         async with self._transport_lock:
             state = self.transports[code]
             if (
@@ -467,8 +494,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             if validate is not None:
                 validate()
             try:
-                for address, value in commands:
-                    await state.controller.write_register(address, value)
+                yield state.controller
             except (asyncio.CancelledError, BleakError, TimeoutError) as error:
                 if state.task is not None:
                     state.task.cancel()

@@ -25,15 +25,11 @@ from ..features.unavailable import (
     UnavailableWaterHeater,
 )
 from . import feature_bindings
-from .actions import CloudAction
 from .binding_types import (
     CloudFeatureBinding,
     CloudPowerBinding,
     StoveGeneration,
 )
-from .climate import CloudClimateFeature
-from .clock import CloudClock
-from .fan import CloudFan
 from .model_features import (
     CloudControl,
     CloudModelFeatures,
@@ -43,10 +39,22 @@ from .model_features import (
     model_requirement,
 )
 from .model_value_reader import read_response_value
-from .readings import CloudBinaryReading, CloudDeviceInfoReading, CloudReading
+from .operations.actions import CloudAction
+from .operations.climate import CloudClimateFeature
+from .operations.clock import CloudClock
+from .operations.fan import CloudFan
+from .operations.readings import (
+    CloudBinaryReading,
+    CloudDeviceInfoReading,
+    CloudReading,
+)
+from .operations.settings import (
+    CloudBooleanSetting,
+    CloudChoiceSetting,
+    CloudNumericSetting,
+)
+from .operations.water_heater import CloudWaterHeater
 from .responses.model import SensorConfigurationMultipleModes
-from .settings import CloudBooleanSetting, CloudChoiceSetting, CloudNumericSetting
-from .water_heater import CloudWaterHeater
 
 if TYPE_CHECKING:
     from .stove import CloudStove
@@ -168,8 +176,13 @@ def prepare_features(
         for controls in (current.clocks, current.clock_sync):
             for clock in controls:
                 if isinstance(clock.feature.operation, UnavailableClock):
+                    assert clock.feature.clock is not None
                     clock.feature.operation = CloudClock(
-                        stove, clock.binding, clock.command, timezone
+                        stove,
+                        clock.binding,
+                        clock.command,
+                        timezone,
+                        clock.feature.clock,
                     )
         if current.climate is not None:
             climate = current.features.climates[0]

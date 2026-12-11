@@ -144,3 +144,8 @@ class MaestroBleController(MaestroBleControllerInterface):
         if not self.is_connected:
             raise MczBleConnectionError("BLE identity has not been verified")
         await self._client.write_register(address, value)
+
+    async def write_registers(self, address: int, values: tuple[int, ...]) -> None:
+        if not self.is_connected:
+            raise MczBleConnectionError("BLE identity has not been verified")
+        await self._client.write_registers(address, values)

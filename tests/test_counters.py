@@ -40,7 +40,7 @@ from custom_components.maestro_mcz.maestro.cloud.controller.mocked_controller im
 from custom_components.maestro_mcz.maestro.cloud.model_value_reader import (
     get_response_value,
 )
-from custom_components.maestro_mcz.maestro.cloud.readings import CloudReading
+from custom_components.maestro_mcz.maestro.cloud.operations.readings import CloudReading
 from custom_components.maestro_mcz.maestro.cloud.responses.counters import Counters
 from custom_components.maestro_mcz.maestro.cloud.responses.model import (
     ModelConfiguration,

@@ -15,6 +15,8 @@ standby. It is a setting, not a countdown or the duration of ignition or cooling
 
 Adjust in whole seconds within the displayed range. Its effect depends on
 [Start / stop](../start-stop/README.md) and the stove's own operating rules.
+Fractional seconds or values outside your model's current limits are rejected,
+not rounded.
 
 > [!WARNING]
 > Check your stove manual or installer before changing standby timing.
@@ -26,9 +28,13 @@ Adjust in whole seconds within the displayed range. Its effect depends on
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. BLE is an experimental M2 pilot, not verified
+hardware compatibility or complete local control. M1 remains Cloud-only.
 
 Available when your model provides this setting and valid adjustment limits.
 The displayed limits come from your stove.
+
+BLE confirms changes through [normal updates](../../troubleshooting.md#bluetooth-pilot-and-recovery).
+Missing or stale readings prevent adjustment.

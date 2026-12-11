@@ -1,5 +1,6 @@
 """BLE register mappings and ordered implemented readings for shared features."""
 
+from dataclasses import replace
 from functools import partial
 
 from ..features.definitions import (
@@ -14,11 +15,14 @@ from ..features.definitions import (
 from ..features.types import FeatureValue
 from .binding_types import (
     BleClimateBinding,
+    BleClockBinding,
     BleFanBinding,
     BleReadingBinding,
     BleSettingBinding,
     decode_alarm,
     decode_boolean_word,
+    decode_calendar,
+    decode_clock_format,
     decode_current_mode,
     decode_current_state,
     decode_database_name,
@@ -32,13 +36,46 @@ from .binding_types import (
     decode_silent_enabled,
     decode_text,
     decode_timer_enabled,
+    decode_tones,
     decode_unsigned_dword,
     decode_unsigned_word,
+    decode_weekday,
     encode_boolean,
+    encode_calendar,
     encode_fan_command,
     encode_operating_mode,
     encode_power_level,
+    encode_signed_tenths,
     encode_temperature,
+    encode_tones,
+    encode_unsigned_word,
+)
+
+CLOCK = BleClockBinding(
+    feature=FEATURES["clock"],
+    address=900,
+    word_count=5,
+    decode=decode_calendar,
+    weekday=BleReadingBinding(
+        feature=FEATURES["clock"],
+        address=903,
+        word_count=1,
+        decode=decode_weekday,
+        presentation_key="clock",
+    ),
+    afternoon=BleReadingBinding(
+        feature=FEATURES["clock"],
+        address=904,
+        word_count=1,
+        decode=decode_clock_format,
+        presentation_key="clock",
+    ),
+    write_address=900,
+    encode=encode_calendar,
+    presentation_key="clock",
+)
+CLOCK_SYNC = replace(
+    CLOCK, feature=FEATURES["clock_sync"], presentation_key="clock_sync"
 )
 
 CHOICE_SETTINGS = (
@@ -51,6 +88,54 @@ CHOICE_SETTINGS = (
         encode=encode_power_level,
         presentation_key="manual_power",
     ),
+    BleSettingBinding[str](
+        feature=FEATURES["tones"],
+        address=1010,
+        word_count=1,
+        decode=decode_tones,
+        write_address=1010,
+        encode=encode_tones,
+        presentation_key="tones",
+    ),
+)
+
+NUMERIC_SETTINGS = tuple(
+    BleSettingBinding(
+        feature=FEATURES[key],
+        address=address,
+        word_count=1,
+        decode=decode_signed_tenths,
+        write_address=address,
+        encode=encode_signed_tenths,
+        presentation_key=key,
+    )
+    for key, address in (
+        ("ambient_negative_hysteresis", 1011),
+        ("ambient_positive_hysteresis", 1012),
+        ("start_stop_negative_hysteresis", 1013),
+        ("start_stop_positive_hysteresis", 1014),
+        ("circulation_pump_minimum_temperature", 1027),
+        ("heating_water_negative_hysteresis", 1028),
+        ("heating_water_positive_hysteresis", 1029),
+        ("domestic_hot_water_negative_hysteresis", 1032),
+        ("domestic_hot_water_positive_hysteresis", 1033),
+        ("buffer_negative_hysteresis", 1040),
+        ("buffer_positive_hysteresis", 1041),
+    )
+) + tuple(
+    BleSettingBinding[float](
+        feature=FEATURES[key],
+        address=address,
+        word_count=1,
+        decode=decode_unsigned_word,
+        write_address=address,
+        encode=encode_unsigned_word,
+        presentation_key=key,
+    )
+    for key, address in (
+        ("ignition_delay", 1789),
+        ("shutdown_delay", 1790),
+    )
 )
 
 BOOLEAN_SETTINGS = (

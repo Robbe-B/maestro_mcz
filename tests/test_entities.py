@@ -48,9 +48,7 @@ from custom_components.maestro_mcz.maestro.cloud import (
     binding_types,
     feature_bindings,
 )
-from custom_components.maestro_mcz.maestro.cloud.actions import CloudAction
 from custom_components.maestro_mcz.maestro.cloud.binding_types import ControlValueType
-from custom_components.maestro_mcz.maestro.cloud.clock import CloudClock
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
@@ -63,7 +61,9 @@ from custom_components.maestro_mcz.maestro.cloud.model_value_reader import (
     normalize_sensor_value,
     read_response_value,
 )
-from custom_components.maestro_mcz.maestro.cloud.readings import CloudReading
+from custom_components.maestro_mcz.maestro.cloud.operations.actions import CloudAction
+from custom_components.maestro_mcz.maestro.cloud.operations.clock import CloudClock
+from custom_components.maestro_mcz.maestro.cloud.operations.readings import CloudReading
 from custom_components.maestro_mcz.maestro.cloud.responses.model import (
     Configuration,
     ModelConfiguration,
@@ -2308,7 +2308,15 @@ def hydro_hysteresis_stove(stove, configuration, request):
         ("domestic_hot_water", "boiler", "RA_Boiler"),
     ],
 )
-@pytest.mark.parametrize("direction,reading,maximum", [("neg", 15, 20), ("pos", 0, 10)])
+@pytest.mark.parametrize(
+    "direction,reading,maximum,expected_state",
+    [
+        ("neg", 15, 20, "15"),
+        ("pos", 0, 10, "0"),
+        ("pos", 6.0, 10, "6"),
+        ("pos", 6.5, 10, "6.5"),
+    ],
+)
 @pytest.mark.parametrize("thermostat", [False, True], ids=["probe", "thermostat"])
 async def test_hydro_hysteresis_uses_advertised_number_controls(
     hass,
@@ -2323,6 +2331,7 @@ async def test_hydro_hysteresis_uses_advertised_number_controls(
     direction,
     reading,
     maximum,
+    expected_state,
     thermostat,
 ):
     """Keep supported HYDRO temperature margins within the model's limits."""
@@ -2393,6 +2402,7 @@ async def test_hydro_hysteresis_uses_advertised_number_controls(
     component = EntityComponent(logging.getLogger(__name__), "number", hass)
     await component.async_add_entities([control])
     published = hass.states.get(control.entity_id)
+    assert published.state == expected_state
     assert published.attributes["step"] == expected_step
     assert published.attributes["mode"] == NumberMode.AUTO
     assert published.attributes["min"] == 0
@@ -3791,6 +3801,7 @@ async def test_generation_one_date_time_optional_components(
 ):
     """Set an older stove's clock even when weekday, seconds, and AM/PM controls are absent."""
     from custom_components.maestro_mcz.datetime import MczDateTimeEntity
+    from custom_components.maestro_mcz.maestro.features.types import ClockCapabilities
 
     # 1. Describe an M1 clock without its optional components.
     group = stove.find_group("Orodatario")
@@ -3810,6 +3821,7 @@ async def test_generation_one_date_time_optional_components(
             feature_bindings.supported_clocks[1],
             date_config,
             lambda: dt_util.DEFAULT_TIME_ZONE,
+            ClockCapabilities(("year", "month", "day", "hour", "minute")),
         ),
         get_entity_description(feature_bindings.supported_clocks[1].binding_id),
     )

@@ -29,9 +29,12 @@ the stove uses it to resume heating.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ Not supported.
 
 Available when your model provides this setting and valid adjustment limits.
-The displayed limits come from your stove.
+The displayed limits come from your stove. Experimental BLE uses the same
+control and requires a current connected reading. BLE accepts whole degrees or
+tenths, not finer fractions. See the
+[Bluetooth pilot limits](../../configuration.md#bluetooth-discovery-and-pairing-labs).

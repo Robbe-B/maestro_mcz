@@ -3,22 +3,26 @@
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 
-from ..features.catalogue import ResolvedFeature
-from ..features.climate import (
+from ...features.catalogue import ResolvedFeature
+from ...features.climate import (
     ClimateCapabilities,
     ClimateFeature,
     ClimateState,
     HeatingActivity,
 )
-from ..features.errors import FeatureUnavailable
-from ..features.types import NumericRange, validate_choice_value, validate_numeric_value
-from .binding_types import (
+from ...features.errors import FeatureUnavailable
+from ...features.types import (
+    NumericRange,
+    validate_choice_value,
+    validate_numeric_value,
+)
+from ..binding_types import (
     BleClimateBinding,
     BleRegisterWrite,
     BleSettingBinding,
     encode_boolean,
 )
-from .data import BleData
+from ..data import BleData
 from .readings import BleReading
 
 

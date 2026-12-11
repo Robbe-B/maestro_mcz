@@ -3,6 +3,7 @@
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 from ..features.climate import HeatingActivity
@@ -14,6 +15,7 @@ _WARNED_MODE_CODES: set[int] = set()
 _WARNED_STATE_CODES: set[tuple[int, int, int]] = set()
 _WARNED_INFORMATION: set[str] = set()
 _OPERATING_MODES = {0: "manual", 1: "auto", 2: "overnight", 3: "comfort", 4: "turbo"}
+_TONES = {0: "silent", 1: "normal", 2: "high"}
 
 
 class BleRegisterWrite(Protocol):
@@ -23,6 +25,18 @@ class BleRegisterWrite(Protocol):
         self,
         address: int,
         value: int,
+        *,
+        validate: Callable[[], None] | None = None,
+    ) -> None: ...
+
+
+class BleRegisterWriteMultiple(Protocol):
+    """Submit one contiguous, acknowledged command under the existing ownership lock."""
+
+    async def __call__(
+        self,
+        address: int,
+        values: tuple[int, ...],
         *,
         validate: Callable[[], None] | None = None,
     ) -> None: ...
@@ -57,6 +71,59 @@ class BleSettingBinding[T](BleReadingBinding[T]):
 
     write_address: int
     encode: Callable[[T], int]
+
+
+@dataclass(frozen=True, kw_only=True)
+class BleClockBinding(BleReadingBinding[datetime]):
+    """A packed calendar and its metadata, committed by one contiguous command."""
+
+    weekday: BleReadingBinding[int]
+    afternoon: BleReadingBinding[bool]
+    write_address: int
+    encode: Callable[[datetime, bool], tuple[int, ...]]
+
+
+def decode_calendar(words: tuple[int, ...]) -> datetime | None:
+    """Decode civil time without inventing a timezone or replacing invalid dates."""
+    try:
+        return datetime(
+            words[1],
+            words[0] >> 8,
+            words[0] & 0xFF,
+            words[2] & 0xFF,
+            words[2] >> 8,
+            words[3] & 0xFF,
+        )
+    except ValueError:
+        return None
+
+
+def decode_weekday(words: tuple[int, ...]) -> int | None:
+    value = words[0] >> 8
+    return value if value < 7 else None
+
+
+def decode_clock_format(words: tuple[int, ...]) -> bool | None:
+    value = words[0] & 0xFF
+    return bool(value) if value in (0, 1) else None
+
+
+def encode_calendar(value: datetime, afternoon: bool) -> tuple[int, ...]:
+    """Commit only 900..904, preserving format and including the calendar-set flag.
+
+    The RTC represents years as two decimal digits relative to 2000. Reject dates
+    outside that interval before its conversion can alias a different century.
+    Weekday is Monday zero, like the calendar's computed readback.
+    """
+    if not 2000 <= value.year <= 2099:
+        raise FeatureUnavailable("The BLE clock supports years 2000 through 2099")
+    return (
+        value.day | value.month << 8,
+        value.year,
+        value.hour | value.minute << 8,
+        value.second | value.weekday() << 8,
+        int(afternoon) | 1 << 8,
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -102,6 +169,29 @@ def encode_temperature(value: float) -> int:
     if not -0x8000 <= word <= 0x7FFF:
         raise FeatureUnavailable("The temperature does not fit a signed BLE word")
     return word & 0xFFFF
+
+
+def encode_signed_tenths(value: float) -> int:
+    """Reject precision loss instead of silently changing a requested setting."""
+    if not -3276.8 <= value <= 3276.7:
+        raise FeatureUnavailable("The setting does not fit a signed BLE word")
+    word = round(value * 10)
+    if word / 10 != value:
+        raise FeatureUnavailable("The setting must fit a signed BLE word in tenths")
+    return word & 0xFFFF
+
+
+def decode_tones(words: tuple[int, ...]) -> str | None:
+    """Keep tone choices distinct from the unrelated global Silent fan mode."""
+    return _TONES.get(words[0])
+
+
+def encode_tones(value: str) -> int:
+    """Encode the existing canonical tone choice as one unscaled word."""
+    word = next((word for word, tone in _TONES.items() if tone == value), None)
+    if word is None:
+        raise FeatureUnavailable("The declared tone has no implemented BLE command")
+    return word
 
 
 def encode_operating_mode(value: str) -> int:
@@ -181,6 +271,17 @@ def decode_signed_tenths(words: tuple[int, ...]) -> float:
 def decode_unsigned_word(words: tuple[int, ...]) -> int:
     """Decode an unscaled unsigned register word."""
     return words[0]
+
+
+def encode_unsigned_word(value: float) -> int:
+    """Preserve whole unscaled values without truncation or word overflow."""
+    if (
+        type(value) not in (int, float)
+        or not 0 <= value <= 0xFFFF
+        or int(value) != value
+    ):
+        raise FeatureUnavailable("The setting must fit a whole unsigned BLE word")
+    return int(value)
 
 
 def decode_text(words: tuple[int, ...]) -> str | None:

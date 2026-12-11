@@ -22,9 +22,11 @@ silence fans or bypass safety alarms.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ Not supported.
 
 Available when your model provides this setting and usable choices.
-The displayed choices come from your stove.
+The displayed choices come from your stove. Experimental BLE uses the same
+dropdown and requires a current connected reading. See the
+[Bluetooth pilot limits](../../configuration.md#bluetooth-discovery-and-pairing-labs).

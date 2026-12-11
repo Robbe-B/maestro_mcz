@@ -26,9 +26,10 @@ Use the displayed range. M1 adjustments are in whole degrees; M2 uses 0.1-degree
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. BLE is an experimental M2 pilot; hardware
+compatibility is not verified. M1 remains Cloud-only.
 
 Available when your model supplies the setting and valid adjustment limits.
 M1 needs the domestic-tank input
@@ -36,3 +37,7 @@ configured for a thermostat or probe. M2 needs
 [HYDRO installation configuration](../../troubleshooting.md#hydro-water-controls-and-probes)
 3 or 4. A thermostat is enough; a measured tank temperature is not required. Lost
 installation support makes it unavailable and prevents adjustment.
+
+BLE uses the same control and limits. Missing or stale readback prevents adjustment;
+[saved model metadata alone](../../troubleshooting.md#hydro-water-controls-and-probes)
+does not confirm the installation.

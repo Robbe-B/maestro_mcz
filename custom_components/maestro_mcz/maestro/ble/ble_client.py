@@ -88,11 +88,12 @@ class MczBleClient:
       PKCS#7 pads this whole plaintext to an AES block boundary. Encryption is
       AES-128-CBC with the existing fixed MCZ protocol key and IV.
     * A Modbus message includes slave address 0x01 and function 0x03 (read
-      holding registers) or 0x06 (write one holding register). Register addresses,
+      holding registers), 0x06 (write one) or 0x10 (write contiguous registers). Register addresses,
       read counts and unsigned 16-bit values are big-endian. The Modbus CRC16
       covers the message, including slave/function, not the encrypted envelope.
     * A read reply supplies a byte count and exactly the requested register
-      words. A write reply must echo the complete address and value. A function
+      words. A single write echoes address/value; a contiguous write echoes its
+      start address and exact word count, not the written data. A function
       with its high bit set carries a Modbus exception code, not a success.
     * Replies can be one encrypted notification or multiple notifications with
       [ASCII ##] [total fragments: 1 byte] [one-based index: 1 byte] [ciphertext].
@@ -250,6 +251,9 @@ class MczBleClient:
         if function == 0x06:
             if response != request:
                 raise MczBleProtocolError("Modbus write address or value echo mismatch")
+        elif function == 0x10:
+            if response != request[:6]:
+                raise MczBleProtocolError("Modbus write address or count echo mismatch")
         else:
             if len(response) < 3:
                 raise MczBleProtocolError("Missing Modbus response byte count")
@@ -359,6 +363,24 @@ class MczBleClient:
         ):
             raise ValueError("Invalid Modbus register address or value")
         await self._request(struct.pack(">BBHH", _MODBUS_SLAVE, 0x06, reg, value))
+
+    async def write_registers(self, reg: int, values: tuple[int, ...]) -> None:
+        """Commit one contiguous block, requiring its exact address/count acknowledgment."""
+        if (
+            type(reg) is not int
+            or not 0 <= reg <= 0xFFFF
+            or not isinstance(values, tuple)
+            or not 1 <= len(values) <= 123
+            or reg + len(values) > 0x10000
+            or any(
+                type(value) is not int or not 0 <= value <= 0xFFFF for value in values
+            )
+        ):
+            raise ValueError("Invalid Modbus multiple-register write")
+        request = struct.pack(
+            ">BBHHB", _MODBUS_SLAVE, 0x10, reg, len(values), len(values) * 2
+        ) + struct.pack(f">{len(values)}H", *values)
+        await self._request(request)
 
     async def connect(self, ble_device: BLEDevice) -> None:
         """Open one session with an owner-resolved device, without implicit scanning."""
