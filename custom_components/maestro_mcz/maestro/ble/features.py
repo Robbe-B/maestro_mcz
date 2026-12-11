@@ -4,7 +4,9 @@ from collections.abc import Awaitable, Callable, Iterable
 
 from ..features.catalogue import ResolvedFeature, StoveFeatures
 from . import feature_bindings
-from .binding_types import BleReadingBinding
+from .binding_types import BleReadingBinding, BleRegisterWrite
+from .climate import prepare_climates
+from .fan import prepare_fans
 from .readings import prepare_readings
 from .settings import prepare_boolean_settings, prepare_choice_settings
 
@@ -26,7 +28,9 @@ def prepare_features(
     previous: StoveFeatures,
     *,
     connected: Callable[[], bool],
-    write: Callable[[int, int], Awaitable[None]],
+    write: BleRegisterWrite,
+    write_sequence: Callable[[tuple[tuple[int, int], ...]], Awaitable[None]]
+    | None = None,
 ) -> StoveFeatures:
     """Prepare each implemented family at its owner, never reconstruct Cloud operations.
 
@@ -71,4 +75,22 @@ def prepare_features(
         binary_readings=[_entry(item, item.binding) for item in binary],
         switches=[_entry(item, item.binding) for item in settings],
         choices=[_entry(item, item.binding) for item in choices],
+        climates=prepare_climates(
+            feature_bindings.CLIMATES,
+            connected,
+            write,
+            catalogue.climates,
+            _operations(previous.climates),
+        ),
+        fans=(
+            prepare_fans(
+                feature_bindings.FANS,
+                connected,
+                write_sequence,
+                catalogue.fans,
+                _operations(previous.fans),
+            )
+            if write_sequence is not None
+            else []
+        ),
     )

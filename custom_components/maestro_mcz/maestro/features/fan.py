@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Protocol
 
-from .types import FeatureDefinition
+from .types import FeatureDefinition, NumericRange, validate_numeric_value
 
 
 @dataclass(frozen=True)
@@ -13,6 +13,7 @@ class FanCapabilities:
     supports_speed: bool
     speed_count: int
     presets: tuple[str, ...] | None
+    bounds: NumericRange | None = None
 
 
 type FanModes = tuple[tuple[str | None, FanCapabilities], ...]
@@ -42,6 +43,41 @@ class FanState:
     speed: int | None
     speed_range: tuple[int, int] | None
     preset: str | None
+
+
+def fan_state(
+    value: str | int | None, capabilities: FanCapabilities, preset: str | None
+) -> FanState:
+    """Apply the same on/off and numbered-speed meaning after wire decoding."""
+    bounds = capabilities.bounds
+    speed = (
+        value
+        if type(value) is int
+        and value != 0
+        and capabilities.speed_count >= 1
+        and bounds is not None
+        and bounds.minimum <= value <= bounds.maximum
+        else None
+    )
+    return FanState(
+        capabilities.supports_speed,
+        capabilities.speed_count,
+        capabilities.presets,
+        value is not None and (isinstance(value, str) or value != 0),
+        speed,
+        (1, capabilities.speed_count) if speed is not None else None,
+        preset,
+    )
+
+
+def validate_fan_speed(speed: int, capabilities: FanCapabilities) -> None:
+    """Keep the declared numbered levels and the existing zero-stop request."""
+    validate_numeric_value(
+        speed,
+        NumericRange(0, capabilities.speed_count, True)
+        if capabilities.supports_speed and capabilities.speed_count >= 1
+        else None,
+    )
 
 
 class Fan(Protocol):

@@ -1,8 +1,20 @@
 """BLE register mappings and ordered implemented readings for shared features."""
 
-from ..features.definitions import FEATURES
+from functools import partial
+
+from ..features.definitions import (
+    FEATURES,
+    OPERATING_MODE,
+    ROOM_CLIMATE,
+    ROOM_SETPOINT_1,
+    ROOM_SETPOINT_2,
+    ROOM_SETPOINT_3,
+    STOVE_POWER,
+)
 from ..features.types import FeatureValue
 from .binding_types import (
+    BleClimateBinding,
+    BleFanBinding,
     BleReadingBinding,
     BleSettingBinding,
     decode_alarm,
@@ -10,17 +22,23 @@ from .binding_types import (
     decode_current_mode,
     decode_current_state,
     decode_database_name,
+    decode_fan_level,
+    decode_heating_state,
     decode_motherboard_firmware,
     decode_operating_hours,
     decode_power_level,
     decode_service_hours,
     decode_signed_tenths,
+    decode_silent_enabled,
     decode_text,
     decode_timer_enabled,
     decode_unsigned_dword,
     decode_unsigned_word,
     encode_boolean,
+    encode_fan_command,
+    encode_operating_mode,
     encode_power_level,
+    encode_temperature,
 )
 
 CHOICE_SETTINGS = (
@@ -69,6 +87,68 @@ CURRENT_MODE: BleReadingBinding[FeatureValue] = BleReadingBinding(
     word_count=1,
     decode=decode_current_mode,
     presentation_key="current_mode",
+)
+CLIMATES = (
+    BleClimateBinding(
+        feature=ROOM_CLIMATE,
+        address=806,
+        word_count=1,
+        decode=decode_signed_tenths,
+        presentation_key="main_climate",
+        identity_suffix="climate",
+        power=BleReadingBinding(
+            feature=STOVE_POWER,
+            address=800,
+            word_count=4,
+            decode=decode_heating_state,
+            presentation_key="main_climate",
+        ),
+        power_address=906,
+        mode=BleSettingBinding(
+            feature=OPERATING_MODE,
+            address=814,
+            word_count=1,
+            decode=decode_current_mode,
+            presentation_key="main_climate",
+            write_address=1001,
+            encode=encode_operating_mode,
+        ),
+        targets=tuple(
+            BleSettingBinding(
+                feature=definition,
+                address=address,
+                word_count=1,
+                decode=decode_signed_tenths,
+                presentation_key="main_climate",
+                write_address=address,
+                encode=encode_temperature,
+            )
+            for definition, address in (
+                (ROOM_SETPOINT_1, 1015),
+                (ROOM_SETPOINT_2, 1016),
+                (ROOM_SETPOINT_3, 1017),
+            )
+        ),
+    ),
+)
+FANS = tuple(
+    BleFanBinding(
+        feature=FEATURES[f"room_fan_{number}"],
+        address=address,
+        word_count=1,
+        decode=decode_fan_level,
+        presentation_key=f"room_fan_{number}",
+        mode=CURRENT_MODE,
+        silent=BleReadingBinding(
+            feature=FEATURES[f"room_fan_{number}"],
+            address=818,
+            word_count=2,
+            decode=decode_silent_enabled,
+            presentation_key=f"room_fan_{number}",
+        ),
+        encode=partial(encode_fan_command, 1004, address),
+    )
+    for number, address in enumerate((1018, 1019, 1020), start=1)
 )
 ALARM = BleReadingBinding(
     feature=FEATURES["alarm"],

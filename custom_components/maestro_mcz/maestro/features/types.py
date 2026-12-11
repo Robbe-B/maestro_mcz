@@ -13,13 +13,14 @@ type FeatureValue = bool | int | float | str
 
 
 class ValueKind(StrEnum):
-    """Shared value types, not the encodings used in transport messages."""
+    """Semantic scalar and composite kinds, not transport encodings."""
 
     BOOLEAN = "boolean"
     INTEGER = "integer"
     NUMBER = "number"
     TEXT = "text"
     DATETIME = "datetime"
+    COMPOSITE = "composite"
 
 
 @dataclass(frozen=True)

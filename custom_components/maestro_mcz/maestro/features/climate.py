@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
+from .types import FeatureDefinition
+
 
 class HeatingActivity(StrEnum):
     """Describe actual heating independently of the requested power state."""
@@ -21,6 +23,7 @@ class ClimateCapabilities:
     power_control: bool
     target_temperature_range: tuple[float, float] | None
     presets: tuple[str, ...] | None
+    target_definition: FeatureDefinition | None = None
 
 
 @dataclass(frozen=True)
@@ -36,6 +39,11 @@ class ClimateState:
 
 class ClimateFeature(Protocol):
     """Expose one composite climate feature without raw command bindings."""
+
+    @property
+    def definition(self) -> FeatureDefinition:
+        """Identify the composite, not one of its individual observations."""
+        ...
 
     @property
     def capabilities(self) -> ClimateCapabilities:

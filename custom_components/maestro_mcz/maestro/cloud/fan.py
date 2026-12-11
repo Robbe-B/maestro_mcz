@@ -6,7 +6,14 @@ import contextlib
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from ..features.fan import FanModes, FanState, select_fan_capabilities
+from ..features.fan import (
+    FanCapabilities,
+    FanModes,
+    FanState,
+    fan_state,
+    select_fan_capabilities,
+    validate_fan_speed,
+)
 from ..features.types import FeatureDefinition
 from . import binding_types
 from .model_value_reader import get_response_value, read_response_value
@@ -82,13 +89,8 @@ class CloudFan:
     def _select_configuration(self) -> SensorConfiguration | None:
         if self._fixed_configuration is not None:
             return self._fixed_configuration
-        mode = read_response_value(
-            self._binding.mode_response_source,
-            self._stove.State,
-            self._stove.Status,
-            self._binding.mode_sensor_get_name,
-        )
-        if self._mode_configurations is not None and isinstance(mode, str):
+        mode = self._current_mode()
+        if self._mode_configurations is not None and mode is not None:
             return self._mode_configurations.mode_configurations.get(mode)
         return None
 
@@ -104,15 +106,9 @@ class CloudFan:
             and configuration.configuration is not None
             and configuration.configuration.enabled
         ):
-            mode = read_response_value(
-                self._binding.mode_response_source,
-                self._stove.State,
-                self._stove.Status,
-                self._binding.mode_sensor_get_name,
-            )
             capabilities = select_fan_capabilities(
                 self._capabilities(),
-                mode if isinstance(mode, str) else None,
+                self._current_mode(),
             )
             supports_speed = capabilities.supports_speed
             speed_count = capabilities.speed_count
@@ -131,7 +127,7 @@ class CloudFan:
             )
             # Disabled and Silent fans retain their previous displayed state.
             if silent is None or not silent:
-                self._read_value(configuration, speed_count)
+                self._read_value(configuration, capabilities)
         return FanState(
             supports_speed,
             speed_count,
@@ -142,7 +138,9 @@ class CloudFan:
             self._preset,
         )
 
-    def _read_value(self, configuration: SensorConfiguration, speed_count: int) -> None:
+    def _read_value(
+        self, configuration: SensorConfiguration, capabilities: FanCapabilities
+    ) -> None:
         value = get_response_value(
             self._binding,
             self._stove.State,
@@ -154,9 +152,6 @@ class CloudFan:
             assert fan_value is not None
             fan_value = int(fan_value)
 
-        self._is_on = fan_value is not None and (
-            type(fan_value) is str or (type(fan_value) is int and fan_value != 0)
-        )
         control = configuration.configuration
         mappings = control.mappings
         self._preset = None
@@ -172,18 +167,10 @@ class CloudFan:
                     (key for key, mapped in mappings.items() if mapped == fan_value),
                     None,
                 )
-        self._speed = None
-        self._speed_range = None
-        if (
-            control.min is not None
-            and control.max is not None
-            and type(fan_value) is int
-            and speed_count >= 1
-            and int(control.min) <= fan_value <= int(control.max)
-            and fan_value != 0
-        ):
-            self._speed = fan_value
-            self._speed_range = (1, speed_count)
+        state = fan_state(fan_value, capabilities, self._preset)
+        self._is_on = state.is_on
+        self._speed = state.speed
+        self._speed_range = state.speed_range
 
     def require_write_support(self) -> None:
         """Recheck installation support even when there is no active command."""
@@ -192,9 +179,16 @@ class CloudFan:
     async def set_speed(self, speed: int) -> bool:
         """Send a numbered fan speed through the selected mode group."""
         self.require_write_support()
-        configuration = self._current_configuration
+        configuration = self._select_configuration()
         if configuration is None:
             return False
+        validate_fan_speed(
+            speed,
+            select_fan_capabilities(
+                self._capabilities(),
+                self._current_mode(),
+            ),
+        )
         await self._stove.activateProgram(
             configuration.configuration.sensor_id,
             configuration.configuration_id,
@@ -202,10 +196,19 @@ class CloudFan:
         )
         return True
 
+    def _current_mode(self) -> str | None:
+        mode = read_response_value(
+            self._binding.mode_response_source,
+            self._stove.State,
+            self._stove.Status,
+            self._binding.mode_sensor_get_name,
+        )
+        return mode if isinstance(mode, str) else None
+
     async def set_preset(self, preset: str) -> bool:
         """Send only a preset present in this mode's reported mappings."""
         self.require_write_support()
-        configuration = self._current_configuration
+        configuration = self._select_configuration()
         if (
             configuration is None
             or not configuration.configuration.mappings
@@ -222,7 +225,7 @@ class CloudFan:
     async def turn_off(self) -> bool:
         """Encode the fan's off command without exposing that value to HA."""
         self.require_write_support()
-        configuration = self._current_configuration
+        configuration = self._select_configuration()
         if configuration is None:
             return False
         await self._stove.activateProgram(

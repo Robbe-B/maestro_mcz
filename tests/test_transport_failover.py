@@ -2,6 +2,7 @@
 
 import asyncio
 from copy import deepcopy
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, Mock, call, patch
 
@@ -10,6 +11,8 @@ from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.components.labs import async_update_preview_feature
+from homeassistant.const import EVENT_STATE_CHANGED
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -62,6 +65,706 @@ from custom_components.maestro_mcz.model_cache import ModelCache
 from custom_components.maestro_mcz.transport_failover import TransportFailover
 
 CODE = "SERIAL-001"
+
+
+def set_climate_model(controller, *, target_number=1):
+    """Select an existing room thermostat alternative and the ordinary M2 preset list."""
+    model = controller.get_stove_model_for_stove.return_value
+    for group in model.model_configurations:
+        if group.configuration_name == "Set_amb_temp":
+            group.configurations[0].sensor_name = f"set_amb{target_number}"
+        if group.configuration_name == "set_mod":
+            control = group.configurations[0]
+            control.variants = ["manual", "dynamic", "overnight", "comfort", "turbo"]
+            control.mappings = dict(zip(control.variants, range(5), strict=True))
+    setattr(
+        controller.get_stove_status_for_stove.return_value,
+        f"set_amb{target_number}",
+        22.0,
+    )
+
+
+@pytest.mark.parametrize("target_number", [1, 2, 3])
+async def test_existing_climate_keeps_identity_and_all_commands_on_ble(
+    hass, entry, controller, pilot, entity_registry, target_number
+):
+    """The ordinary thermostat must retain its complete model-supported UI and registry identity over BLE."""
+    # 1. Cloud exposes the existing composite and selected target alternative.
+    set_climate_model(controller, target_number=target_number)
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.CLOUD_WITH_BLE_FAILOVER, powered_off=True)
+    cloud = coordinator.cloud_stove(CODE)
+    operation = coordinator.stoves[CODE].features.climates[0].operation
+    entity_id = entity_registry.async_get_entity_id("climate", DOMAIN, CODE)
+    original = entity_registry.async_get(entity_id)
+    original_state = hass.states.get(entity_id)
+    assert original_state.state == "heat"
+    assert original_state.attributes["preset_modes"] == [
+        "manual",
+        "auto",
+        "overnight",
+        "comfort",
+        "turbo",
+    ]
+    with (
+        patch.object(coordinator, "update_data_after_set", new_callable=AsyncMock),
+        patch.object(cloud, "activateProgram", new_callable=AsyncMock) as cloud_write,
+    ):
+        await hass.services.async_call(
+            "climate",
+            "set_temperature",
+            {"entity_id": entity_id, "temperature": 21.5},
+            blocking=True,
+        )
+        assert cloud_write.await_args.args[2] == 21.5
+        cloud_write.reset_mock()
+
+        # 2. BLE executes all existing climate operations, without predicting their observed result.
+        cloud.Status.is_connected = False
+        await coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(entity_id).state == "off"
+        for service, data, expected in (
+            ("set_temperature", {"temperature": 21.5}, (1014 + target_number, 215)),
+            ("set_hvac_mode", {"hvac_mode": "heat"}, (906, 1)),
+            *(
+                ("set_preset_mode", {"preset_mode": preset}, (1001, word))
+                for word, preset in enumerate(
+                    ("manual", "auto", "overnight", "comfort", "turbo")
+                )
+            ),
+        ):
+            clients[0].write_register.reset_mock()
+            await hass.services.async_call(
+                "climate", service, {"entity_id": entity_id, **data}, blocking=True
+            )
+            clients[0].write_register.assert_awaited_once_with(*expected)
+        cloud_write.assert_not_called()
+        clients[0].write_register.reset_mock()
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                "climate",
+                "set_hvac_mode",
+                {"entity_id": entity_id, "hvac_mode": "off"},
+                blocking=True,
+            )
+        clients[0].write_register.assert_not_called()
+        original_read = clients[0].read_registers.side_effect
+
+        async def readback(address, count):
+            words = list(await original_read(address, count))
+            if address == 800:
+                words[0], words[2], words[6], words[14] = 1, 3, 205, 3
+            if address == 1000:
+                words[14 + target_number] = 215
+            return words
+
+        clients[0].read_registers.side_effect = readback
+        clients[0].read_registers.reset_mock()
+        await coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        observed = hass.states.get(entity_id)
+        assert observed.state == "heat"
+        assert observed.attributes["hvac_action"] == "preheating"
+        assert observed.attributes["current_temperature"] == 20.5
+        assert observed.attributes["temperature"] == 21.5
+        assert observed.attributes["preset_mode"] == "comfort"
+        await hass.services.async_call(
+            "climate",
+            "set_hvac_mode",
+            {"entity_id": entity_id, "hvac_mode": "off"},
+            blocking=True,
+        )
+        clients[0].write_register.assert_awaited_once_with(906, 1)
+
+    # 3. No extra block, new entity or source-specific UI was introduced.
+    assert clients[0].read_registers.await_args_list == [
+        call(800, 67),
+        call(700, 30),
+        call(1000, 48),
+    ]
+    assert operation is coordinator.stoves[CODE].features.climates[0].operation
+    assert entity_registry.async_get(entity_id).id == original.id
+    for attribute in (
+        "min_temp",
+        "max_temp",
+        "hvac_modes",
+        "preset_modes",
+        "supported_features",
+    ):
+        assert observed.attributes[attribute] == original_state.attributes[attribute]
+    cloud.Status.is_connected = True
+    association = dict(entry.data[CONF_BLE_ASSOCIATIONS][CODE])
+    association[CONF_CONNECTION_PREFERENCE] = Mode.CLOUD_ONLY.value
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_BLE_ASSOCIATIONS: {CODE: association}}
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(entity_id).attributes["temperature"] == 22
+    assert operation is coordinator.stoves[CODE].features.climates[0].operation
+    assert not clients[0].is_connected
+    with patch.object(cloud, "activateProgram", new_callable=AsyncMock) as cloud_write:
+        assert await operation.set_target_temperature(23)
+        assert cloud_write.await_args.args[2] == 23
+
+
+@pytest.mark.parametrize("target_number", [1, 2, 3])
+async def test_saved_climate_uses_declared_capabilities_without_cloud_execution(
+    hass, entry, controller, pilot, entity_registry, target_number
+):
+    """A saved M2 model must preserve its selected target, presets and identity without fabricating a Cloud source."""
+    # 1. Save a confirmed ordinary model and its thermostat entity.
+    set_climate_model(controller, target_number=target_number)
+    start, clients, _, _ = pilot
+    await start(Mode.BLE_ONLY, powered_off=True)
+    entity_id = entity_registry.async_get_entity_id("climate", DOMAIN, CODE)
+    original = entity_registry.async_get(entity_id)
+    controller.reset_mock()
+    controller.retrieve_linked_stove_infos.side_effect = AssertionError(
+        "Unexpected Cloud request"
+    )
+
+    # 2. An account-free reload prepares climate directly from the saved normalized declaration.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = entry.runtime_data.coordinator
+    resource = coordinator.transports[CODE].climates[0]
+    assert not resource.sources["cloud"].available
+    resource.sources.pop("cloud")
+    coordinator._wire_readings(
+        CODE, coordinator.stoves[CODE], coordinator.transports[CODE]
+    )
+    assert resource.operation.available
+    await resource.operation.set_target_temperature(20.5)
+    await resource.operation.set_preset("comfort")
+    await resource.operation.set_heating_enabled(True)
+
+    # 3. Only the retained BLE owner sends the exact selected commands.
+    assert clients[-1].write_register.await_args_list == [
+        call(1014 + target_number, 205),
+        call(1001, 3),
+        call(906, 1),
+    ]
+    assert entity_registry.async_get(entity_id).id == original.id
+    controller.retrieve_linked_stove_infos.assert_not_awaited()
+    controller.get_stove_model_for_stove.assert_not_awaited()
+
+
+async def test_climate_model_updates_refresh_existing_capabilities(
+    hass, controller, pilot, entity_registry
+):
+    """Changed ranges, preset support and selected targets must reach the same retained thermostat."""
+    # 1. The existing BLE entity starts with normal model capabilities.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY, powered_off=True)
+    stove = coordinator.stoves[CODE]
+    operation = stove.features.climates[0].operation
+    entity_id = entity_registry.async_get_entity_id("climate", DOMAIN, CODE)
+    original = entity_registry.async_get(entity_id)
+    model = deepcopy(coordinator.cloud_stove(CODE).Model)
+    for group in model.model_configurations:
+        if group.configuration_name == "Set_amb_temp":
+            control = group.configurations[0]
+            control.sensor_name, control.min, control.max = "set_amb2", "0", "25"
+        if group.configuration_name == "set_mod":
+            control = group.configurations[0]
+            control.variants, control.mappings = (
+                ["manual", "dynamic"],
+                {"manual": 0, "dynamic": 1},
+            )
+
+    # 2. A genuine model change refreshes declarations and the existing operation, not the entity.
+    cloud = coordinator.cloud_stove(CODE)
+    cloud._model = model
+    await coordinator.async_reconcile_transports()
+    coordinator.async_update_listeners()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    current = hass.states.get(entity_id)
+    assert current.attributes["min_temp"] == 0
+    assert current.attributes["max_temp"] == 25
+    assert current.attributes["preset_modes"] == ["manual", "auto"]
+    assert operation is stove.features.climates[0].operation
+    await operation.set_target_temperature(0)
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_preset("comfort")
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_target_temperature(25.5)
+
+    # 3. Declared zero targets remain valid and obsolete capabilities cannot send commands.
+    clients[0].write_register.assert_awaited_once_with(1016, 0)
+    assert entity_registry.async_get(entity_id).id == original.id
+    incomplete = deepcopy(model)
+    for group in incomplete.model_configurations:
+        if group.configuration_name == "Set_amb_temp":
+            group.configurations[0].min = None
+    incomplete.model_configurations = [
+        group
+        for group in incomplete.model_configurations
+        if group.configuration_name != "set_mod"
+    ]
+    cloud._model = incomplete
+    await coordinator.async_reconcile_transports()
+    coordinator.async_update_listeners()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    limited = hass.states.get(entity_id)
+    assert (
+        not limited.attributes["supported_features"]
+        & ClimateEntityFeature.TARGET_TEMPERATURE
+    )
+    assert (
+        not limited.attributes["supported_features"] & ClimateEntityFeature.PRESET_MODE
+    )
+    assert limited.attributes.get("preset_modes") is None
+    assert limited.attributes["min_temp"] != 0
+    assert limited.attributes["max_temp"] != 25
+    removed = deepcopy(model)
+    removed.model_configurations = [
+        group
+        for group in removed.model_configurations
+        if group.configuration_name != "Spegnimento"
+    ]
+    cloud._model = removed
+    await coordinator.async_reconcile_transports()
+    assert not operation.available
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_heating_enabled(True)
+    cloud._model = model
+    await coordinator.async_reconcile_transports()
+    assert operation is stove.features.climates[0].operation
+    assert not operation.available
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert operation.available
+
+
+@pytest.mark.parametrize("command", ["power", "temperature", "preset"])
+@pytest.mark.parametrize("error_type", [BleakError, asyncio.CancelledError])
+async def test_uncertain_climate_commands_never_retry_on_either_transport(
+    controller, pilot, command, error_type
+):
+    """A missing climate acknowledgement must discard the session without replaying the toggle or another setting."""
+    # 1. The selected owner has one verified live connection.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_WITH_CLOUD_FAILOVER, powered_off=True)
+    operation = coordinator.stoves[CODE].features.climates[0].operation
+    clients[0].write_register.side_effect = error_type("uncertain acknowledgement")
+    cloud = coordinator.cloud_stove(CODE)
+
+    # 2. The command surfaces the first uncertainty through the existing lifecycle gate.
+    with (
+        patch.object(cloud, "activateProgram", new_callable=AsyncMock) as cloud_write,
+        pytest.raises(error_type),
+    ):
+        if command == "power":
+            await operation.set_heating_enabled(True)
+        elif command == "temperature":
+            await operation.set_target_temperature(22)
+        else:
+            await operation.set_preset("auto")
+
+    # 3. There is one attempt, no fallback, and no optimistic heating state.
+    clients[0].write_register.assert_awaited_once()
+    cloud_write.assert_not_called()
+    assert operation.state.heating_enabled is None
+
+
+@pytest.mark.parametrize("completed_cycle", [False, True])
+async def test_ble_power_toggle_waits_for_confirmed_readback(
+    pilot, freezer, completed_cycle
+):
+    """Concurrent and repeated requests must not toggle twice while ignition or shutdown is still unobserved."""
+    # 1. The first Heat command is held at the physical boundary with an observed Off state.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY, powered_off=True)
+    operation = coordinator.stoves[CODE].features.climates[0].operation
+    submitted, acknowledged = asyncio.Event(), asyncio.Event()
+
+    async def write(address, value):
+        submitted.set()
+        await acknowledged.wait()
+
+    clients[0].write_register.side_effect = write
+    first = asyncio.create_task(operation.set_heating_enabled(True))
+    await submitted.wait()
+
+    # 2. Neither a concurrent request nor a later unchanged Off reply proves the toggle is safe to repeat.
+    try:
+        with pytest.raises(FeatureUnavailable, match="not been observed"):
+            await operation.set_heating_enabled(True)
+    finally:
+        acknowledged.set()
+        await first
+    freezer.tick(timedelta(seconds=1))
+    await coordinator.async_refresh()
+    await coordinator.hass.async_block_till_done(wait_background_tasks=True)
+    with pytest.raises(FeatureUnavailable, match="not been observed"):
+        await operation.set_heating_enabled(True)
+    clients[0].write_register.assert_awaited_once_with(906, 1)
+    assert operation.state.heating_enabled is False
+
+    # 3. Only a fresh startup observation confirms Heat; Off can then cancel startup once.
+    status = [0] * 67
+    status[0], status[2], status[6] = 1, 0, 205
+    set_status_words(clients[0], status)
+    freezer.tick(timedelta(seconds=1))
+    await coordinator.async_refresh()
+    await coordinator.hass.async_block_till_done(wait_background_tasks=True)
+    assert operation.state.heating_enabled is True
+    clients[0].write_register.reset_mock()
+    if completed_cycle:
+        status[0], status[2] = 0, 1
+        freezer.tick(timedelta(seconds=1))
+        await coordinator.async_refresh()
+        await coordinator.hass.async_block_till_done(wait_background_tasks=True)
+        assert await operation.set_heating_enabled(True)
+        clients[0].write_register.assert_awaited_once_with(906, 1)
+        return
+    assert not await operation.set_heating_enabled(True)
+    assert await operation.set_heating_enabled(False)
+    with pytest.raises(FeatureUnavailable, match="not been observed"):
+        await operation.set_heating_enabled(False)
+    clients[0].write_register.assert_awaited_once_with(906, 1)
+
+
+@pytest.mark.parametrize("change", ["started", "stale", "unsupported"])
+async def test_ble_power_rechecks_permission_after_command_admission(pilot, change):
+    """A command queued behind the lifecycle lock must not use an obsolete Off observation or model permission."""
+    # 1. Heat is requested while another owner of the lifecycle lock delays dispatch.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY, powered_off=True)
+    state = coordinator.transports[CODE]
+    operation = coordinator.stoves[CODE].features.climates[0].operation
+    source = state.climates[0].sources["ble"]
+    async with coordinator._transport_lock:
+        command = asyncio.create_task(operation.set_heating_enabled(True))
+        await asyncio.sleep(0)
+        assert not command.done()
+
+        # 2. Cached power, freshness or the actual model permission changes before admission.
+        if change == "started":
+            status = list(source.data.registers[0].values)
+            status[0], status[2] = 1, 0
+            source.data = BleData(
+                (
+                    BleRegisterValues(800, tuple(status), datetime.now(UTC), "live"),
+                    *source.data.registers[1:],
+                )
+            )
+        elif change == "stale":
+            source.invalidate()
+        else:
+            source.capabilities = replace(source.capabilities, power_control=False)
+
+    # 3. The guarded dispatch fails visibly without sending a stale toggle or optimistic state.
+    with pytest.raises(FeatureUnavailable):
+        await command
+    clients[0].write_register.assert_not_called()
+
+
+def add_fan_model(controller, *, fixed=False):
+    """Offer three AIR fans, or the existing fixed HYDRO room-fan alternative."""
+    model = controller.get_stove_model_for_stove.return_value
+    manual = next(
+        group
+        for group in model.model_configurations
+        if group.configuration_name == "Manuale"
+    )
+    template = deepcopy(manual)
+    if fixed:
+        template.configuration_name = "BOILER"
+        template.configuration_id = "fixed-room-fan"
+        model.model_configurations.append(template)
+    groups = [
+        group
+        for group in model.model_configurations
+        if group.configuration_name in ("Manuale", "Auto", "BOILER")
+    ]
+    for group in groups:
+        if fixed and group.configuration_name != "BOILER":
+            group.configurations = []
+            continue
+        first = deepcopy(template.configurations[0])
+        first.enabled = True
+        first.min = "0"
+        first.max = "5"
+        first.variants = ["auto", "silent"]
+        first.mappings = {"auto": 6, "silent": -1}
+        group.configurations = []
+        for number in range(1, 2 if fixed else 4):
+            control = deepcopy(first)
+            control.sensor_name = f"set_vent_v{number}"
+            control.sensor_id = f"fan-{number}"
+            group.configurations.append(control)
+            setattr(
+                controller.get_stove_state_for_stove.return_value,
+                f"set_vent_v{number}",
+                3,
+            )
+
+
+@pytest.mark.parametrize(
+    "fixed,number", [(False, 1), (False, 2), (False, 3), (True, 1)]
+)
+async def test_existing_fans_keep_identity_and_commands_on_ble(
+    hass, controller, pilot, entity_registry, fixed, number
+):
+    """Every existing AIR fan and fixed room fan keeps its HA identity and presets through failover."""
+    # 1. The ordinary Cloud fan already has its model-derived speed and preset UI.
+    add_fan_model(controller, fixed=fixed)
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.CLOUD_WITH_BLE_FAILOVER)
+    cloud = coordinator.cloud_stove(CODE)
+    operation = coordinator.stoves[CODE].features.fans[number - 1].operation
+    entity_id = entity_registry.async_get_entity_id(
+        "fan", DOMAIN, f"{CODE}-set_vent_v{number}"
+    )
+    original = entity_registry.async_get(entity_id)
+    assert hass.states.get(entity_id).attributes["preset_modes"] == ["auto", "silent"]
+    with (
+        patch.object(coordinator, "update_data_after_set", new_callable=AsyncMock),
+        patch.object(cloud, "activateProgram", new_callable=AsyncMock) as cloud_write,
+    ):
+        await hass.services.async_call(
+            "fan",
+            "set_percentage",
+            {"entity_id": entity_id, "percentage": 40},
+            blocking=True,
+        )
+        assert cloud_write.await_args.args[2] == 2
+        cloud_write.reset_mock()
+
+        # 2. BLE operates the same fan with ordered, individually acknowledged words.
+        cloud.Status.is_connected = False
+        await coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(entity_id).state == "off"
+        for service, data, expected in (
+            ("set_percentage", {"percentage": 40}, [(1004, 0), (1017 + number, 2)]),
+            (
+                "set_preset_mode",
+                {"preset_mode": "auto"},
+                [(1004, 0), (1017 + number, 6)],
+            ),
+            ("set_preset_mode", {"preset_mode": "silent"}, [(1004, 1)]),
+            ("turn_off", {}, [(1004, 0), (1017 + number, 0)]),
+        ):
+            clients[0].write_register.reset_mock()
+            await hass.services.async_call(
+                "fan", service, {"entity_id": entity_id, **data}, blocking=True
+            )
+            assert clients[0].write_register.await_args_list == [
+                call(address, value) for address, value in expected
+            ]
+        cloud_write.assert_not_called()
+
+    # 3. Commands are not optimistic, do not add acquisitions or replace entities.
+    assert hass.states.get(entity_id).state == "off"
+    assert operation is coordinator.stoves[CODE].features.fans[number - 1].operation
+    assert entity_registry.async_get(entity_id).id == original.id
+    assert not any(
+        call.args[0] == 1533 for call in clients[0].read_registers.await_args_list
+    )
+
+
+@pytest.mark.parametrize("failure_index", [0, 1])
+@pytest.mark.parametrize("error_type", [BleakError, asyncio.CancelledError])
+async def test_uncertain_fan_sequence_never_replays_or_rolls_back(
+    hass, controller, pilot, failure_index, error_type
+):
+    """A failed Silent-clear or selected fan write stops the composite without replay or Cloud fallback."""
+    # 1. Three existing fans use the owned BLE session.
+    add_fan_model(controller)
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_WITH_CLOUD_FAILOVER)
+    operation = coordinator.stoves[CODE].features.fans[1].operation
+    cloud = coordinator.cloud_stove(CODE)
+    outcomes = [None] * failure_index + [error_type("uncertain acknowledgement")]
+    clients[0].write_register.side_effect = outcomes
+    # 2. An uncertain command is surfaced, even after the global change succeeded.
+    with (
+        patch.object(cloud, "activateProgram", new_callable=AsyncMock) as cloud_write,
+        pytest.raises(error_type, match="uncertain"),
+    ):
+        await operation.set_speed(3)
+
+    # 3. Neither a compensating write nor the other transport retries any part.
+    assert clients[0].write_register.await_args_list == [
+        call(1004, 0),
+        *([call(1019, 3)] if failure_index else []),
+    ]
+    cloud_write.assert_not_called()
+    assert not clients[0].is_connected
+    assert not operation.reading_available
+
+
+async def test_fan_sequence_joins_unload_until_all_acknowledgements(
+    hass, entry, controller, pilot
+):
+    """Unload cannot release physical ownership between global Silent-clear and the selected fan write."""
+    # 1. Pause the first acknowledgement of one existing fan command.
+    add_fan_model(controller)
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY)
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    async def write(address, value):
+        if address == 1004:
+            entered.set()
+            await finish.wait()
+        assert clients[0].is_connected
+
+    clients[0].write_register.side_effect = write
+    operation = coordinator.stoves[CODE].features.fans[2].operation
+    command = asyncio.create_task(operation.set_speed(4))
+    await entered.wait()
+
+    # 2. Unload must wait for the whole sequence, not merely the first word.
+    unload = asyncio.create_task(hass.config_entries.async_unload(entry.entry_id))
+    await asyncio.sleep(0)
+    assert not unload.done()
+    finish.set()
+    assert await command
+    assert await unload
+
+    # 3. Both original acknowledgements complete before the one connection closes.
+    assert clients[0].write_register.await_args_list == [call(1004, 0), call(1020, 4)]
+    assert not clients[0].is_connected
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+async def test_saved_fans_keep_all_entities_without_cloud_execution(
+    hass, entry, controller, pilot, entity_registry, fixed
+):
+    """A saved M2 model supplies every existing fan's capabilities without requiring Cloud commands or observations."""
+    # 1. Save normal fan metadata and their existing registry identities.
+    add_fan_model(controller, fixed=fixed)
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY)
+    identities = {
+        number: entity_registry.async_get(
+            entity_registry.async_get_entity_id(
+                "fan", DOMAIN, f"{CODE}-set_vent_v{number}"
+            )
+        )
+        for number in range(1, 2 if fixed else 4)
+    }
+    controller.reset_mock()
+    controller.retrieve_linked_stove_infos.side_effect = AssertionError(
+        "Unexpected Cloud request"
+    )
+
+    # 2. Account-free reload binds the same declarations directly to BLE's own operations.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = entry.runtime_data.coordinator
+    state = coordinator.transports[CODE]
+    for resource in state.fans:
+        assert not resource.sources["cloud"].write_available
+        resource.sources.pop("cloud")
+    coordinator._wire_readings(CODE, coordinator.stoves[CODE], state)
+
+    # 3. Every restored fan keeps its entity and supports its own ordinary command.
+    for number, resource in enumerate(state.fans, start=1):
+        assert resource.operation.reading_available
+        assert resource.operation.read_state().presets == ("auto", "silent")
+        await resource.operation.set_speed(number)
+        assert (
+            entity_registry.async_get(identities[number].entity_id).id
+            == identities[number].id
+        )
+    assert clients[-1].write_register.await_args_list == [
+        command
+        for number in identities
+        for command in (call(1004, 0), call(1017 + number, number))
+    ]
+    controller.retrieve_linked_stove_infos.assert_not_awaited()
+    controller.get_stove_model_for_stove.assert_not_awaited()
+
+
+async def test_fan_mode_and_model_updates_keep_existing_entity_capabilities(
+    hass, controller, pilot, entity_registry
+):
+    """Mode-specific and changed-model limits must reach the same fan entity without stale command permission."""
+    # 1. Comfort has fewer speeds and presets than the same fan's Manual mode.
+    add_fan_model(controller)
+    model = controller.get_stove_model_for_stove.return_value
+    comfort = deepcopy(
+        next(
+            group
+            for group in model.model_configurations
+            if group.configuration_name == "Manuale"
+        )
+    )
+    comfort.configuration_name = "Comfort"
+    comfort.configuration_id = "comfort-fans"
+    for control in comfort.configurations:
+        control.max = "3"
+        control.variants = ["auto"]
+    model.model_configurations.append(comfort)
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_ONLY)
+    resource = coordinator.transports[CODE].fans[0]
+    operation = resource.operation
+    entity_id = entity_registry.async_get_entity_id(
+        "fan", DOMAIN, f"{CODE}-set_vent_v1"
+    )
+    identity = entity_registry.async_get(entity_id).id
+    assert operation.read_state().speed_count == 5
+    original_read = clients[0].read_registers.side_effect
+
+    async def comfort_read(address, count):
+        words = list(await original_read(address, count))
+        if address == 800:
+            words[14] = 3
+        return words
+
+    # 2. A real mode observation selects the existing model's Comfort metadata.
+    clients[0].read_registers.side_effect = comfort_read
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert operation.read_state().speed_count == 3
+    assert hass.states.get(entity_id).attributes["preset_modes"] == ["auto"]
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_speed(4)
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_preset("silent")
+    clients[0].write_register.assert_not_called()
+
+    # 3. A changed model narrows that declaration without replacing the entity or operation.
+    cloud = coordinator.cloud_stove(CODE)
+    narrowed = deepcopy(cloud.Model)
+    for group in narrowed.model_configurations:
+        if group.configuration_name == "Comfort":
+            group.configurations[0].max = "2"
+    cloud._model = narrowed
+    await coordinator.async_reconcile_transports()
+    coordinator.async_update_listeners()
+    assert operation is coordinator.stoves[CODE].features.fans[0].operation
+    assert operation.read_state().speed_count == 2
+    assert entity_registry.async_get(entity_id).id == identity
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_speed(3)
+
+    # 4. Losing and restoring the declaration revokes then restores the same retained identity.
+    removed = deepcopy(narrowed)
+    for group in removed.model_configurations:
+        group.configurations = [
+            item for item in group.configurations if item.sensor_name != "set_vent_v1"
+        ]
+    cloud._model = removed
+    await coordinator.async_reconcile_transports()
+    assert not operation.write_available
+    with pytest.raises(FeatureUnavailable):
+        await operation.turn_off()
+    cloud._model = narrowed
+    await coordinator.async_reconcile_transports()
+    assert coordinator.stoves[CODE].features.fans[0].operation is operation
+    assert not operation.write_available
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert operation.write_available
 
 
 def add_timer_model(controller):
@@ -512,6 +1215,27 @@ async def test_uncertain_ble_switch_write_disconnects_without_cloud_replay(
             1003,
             4,
         ),
+        (
+            "climate",
+            "set_hvac_mode",
+            {"entity_id": "climate.living_room", "hvac_mode": "heat"},
+            906,
+            1,
+        ),
+        (
+            "climate",
+            "set_temperature",
+            {"entity_id": "climate.living_room", "temperature": 21.5},
+            1015,
+            215,
+        ),
+        (
+            "climate",
+            "set_preset_mode",
+            {"entity_id": "climate.living_room", "preset_mode": "comfort"},
+            1001,
+            3,
+        ),
     ],
 )
 async def test_ble_setting_write_is_joined_before_unload(
@@ -520,7 +1244,7 @@ async def test_ble_setting_write_is_joined_before_unload(
     """Unload must not release or replace the shared connection while a command is awaiting acknowledgment."""
     # 1. A command is held at the physical boundary, without blocking the Home Assistant event loop.
     start, clients, _, _ = pilot
-    coordinator = await start(Mode.BLE_ONLY)
+    coordinator = await start(Mode.BLE_ONLY, powered_off=platform == "climate")
     submitted = asyncio.Event()
     acknowledged = asyncio.Event()
 
@@ -1370,6 +2094,8 @@ async def pilot(hass, entry, controller):
     """Fake physical boundaries only; real HA, serial decoding and switching remain in use."""
     clients = []
     blocked, entered = asyncio.Event(), asyncio.Event()
+    initial_category = 0
+    initial_words = None
 
     def create_client(*args):
         client = Mock(spec=MczBleClient)
@@ -1404,7 +2130,9 @@ async def pilot(hass, entry, controller):
                 return [0] * 8
             assert address == 800
             assert count == 67
-            return [0] * 6 + [0xFFE0] + [0] * 60
+            if initial_words is not None:
+                return initial_words
+            return [0, 0, initial_category, 0, 0, 0, 0xFFE0] + [0] * 60
 
         client.connect = AsyncMock(side_effect=connect)
         client.disconnect = AsyncMock(side_effect=disconnect)
@@ -1415,7 +2143,10 @@ async def pilot(hass, entry, controller):
     assert await async_setup_component(hass, "labs", {})
     await async_update_preview_feature(hass, DOMAIN, PREVIEW_BLE_PAIRING, True)
 
-    async def start(mode, *, wait=True):
+    async def start(mode, *, wait=True, powered_off=False, status_words=None):
+        nonlocal initial_category, initial_words
+        initial_category = 1 if powered_off else 0
+        initial_words = status_words
         association = {
             "address": "AA:BB:CC:DD:EE:FF",
             "serial_number": CODE,
@@ -2662,6 +3393,70 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
 
 
 @pytest.mark.parametrize(
+    "reported,phase_word,category,alarm,expected",
+    [
+        ("spegnimento", 3, 1, 0, "turning-off"),
+        ("turning-off", 0x0103, 1, 0, "turning-off"),
+        ("turning-off", 0x0203, 1, 0, "turning-off"),
+        ("spegnimento", 0xFF03, 1, 0, "turning-off"),
+        ("raffreddamento", 4, 4, 1, "cooling-down"),
+        ("A01 - Sample alarm", 3, 4, 1, "alarm-a01"),
+        ("check", 1, 3, 0, "check"),
+        ("cleaning", 0x0101, 3, 0, "cleaning"),
+        ("loading", 0x0201, 3, 0, "loading"),
+        ("start-1", 0x0301, 0, 0, "start-1"),
+        ("start-2", 0x0401, 3, 0, "start-2"),
+        ("stabilizzazione", 0x0501, 3, 0, "stabilization"),
+        ("anti-condensation", 0x0601, 3, 0, "anti-condensation"),
+        ("on", 2, 3, 0, "on"),
+        ("stufa spenta", 0, 1, 0, "off"),
+    ],
+)
+async def test_m2_current_state_keeps_canonical_ha_value_on_source_change(
+    hass,
+    controller,
+    pilot,
+    entity_registry,
+    reported,
+    phase_word,
+    category,
+    alarm,
+    expected,
+):
+    """Proven equivalent observations must preserve automation-facing state and registry identity, not merely display text."""
+    # 1. One M2 sensor observes Cloud text while its future BLE owner has the corresponding captured words.
+    words = [0] * 67
+    words[0], words[2], words[3], words[6] = phase_word, category, alarm, 210
+    controller.get_stove_state_for_stove.return_value.state = reported
+    start, _, _, _ = pilot
+    coordinator = await start(Mode.CLOUD_WITH_BLE_FAILOVER, status_words=words)
+    cloud = coordinator.cloud_stove(CODE)
+    entity_id = "sensor.living_room_current_state"
+    original = entity_registry.async_get(entity_id)
+    assert hass.states.get(entity_id).state == expected
+    observed_states = []
+
+    @callback
+    def observe(event):
+        if event.data["entity_id"] == entity_id and event.data["new_state"] is not None:
+            observed_states.append(event.data["new_state"].state)
+
+    unsubscribe = hass.bus.async_listen(EVENT_STATE_CHANGED, observe)
+    try:
+        # 2. A normal failover replaces acquisition, not the entity or the canonical state vocabulary.
+        cloud.Status.is_connected = False
+        await coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+    finally:
+        unsubscribe()
+
+    # 3. Connection unavailability is allowed, but a transport-only alias or intermediate coarse state is not.
+    assert hass.states.get(entity_id).state == expected
+    assert entity_registry.async_get(entity_id).id == original.id
+    assert all(value in (expected, "unavailable") for value in observed_states)
+
+
+@pytest.mark.parametrize(
     ("phase_word", "alarm_word", "alarm_code_word", "expected"),
     [
         (0, 0, 0, "power-on"),
@@ -2681,11 +3476,11 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
         (0x0601, 3, 0, "anti-condensation"),
         (1, 3, 0, "check"),
         (0xFF01, 3, 0, "turning-on"),
-        (3, 1, 0, "turning-off-1"),
-        (0x0103, 1, 0, "turning-off-2"),
+        (3, 1, 0, "turning-off"),
+        (0x0103, 1, 0, "turning-off"),
         (0x0203, 1, 0, "turning-off"),
         (0xFF03, 1, 0, "turning-off"),
-        (3, 3, 0, "turning-off-1"),
+        (3, 3, 0, "turning-off"),
         (0xFFFF, 3, 0, "working"),
         (1, 2, 0, "standby"),
         (1, 5, 0, "cold-test"),
@@ -2707,7 +3502,7 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
         (3, 4, 0x0501, "alarm-a01"),
         (3, 4, 0x0163, "alarm-a99"),
         (3, 4, 0x0100, None),
-        (3, 1, 1, "turning-off-1"),
+        (3, 1, 1, "turning-off"),
     ],
 )
 async def test_ble_current_state_reuses_existing_entity_and_detail_priority(
@@ -2827,8 +3622,8 @@ async def test_ble_current_state_tracks_startup_and_shutdown_without_guessing_va
         (0x0601, 3, 0, 0x20, "anti-condensation"),
         (0x0002, 3, 0x0100, 0, "on"),
         (0x0002, 3, 0x0500, 0x500, "on"),
-        (0x0003, 1, 0, 0, "turning-off-1"),
-        (0x0103, 1, 0, 0, "turning-off-2"),
+        (0x0003, 1, 0, 0, "turning-off"),
+        (0x0103, 1, 0, 0, "turning-off"),
         (0x0004, 4, 1, 0, "cooling-down"),
         (0x0000, 1, 0, 0, "off"),
         (0x0000, 2, 0, 0, "standby"),

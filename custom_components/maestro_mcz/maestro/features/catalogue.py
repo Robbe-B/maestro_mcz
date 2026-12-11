@@ -4,8 +4,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from .climate import ClimateFeature
-from .fan import Fan
+from .climate import ClimateCapabilities, ClimateFeature
+from .fan import Fan, FanModes
 from .types import (
     Action,
     ChoiceSetting,
@@ -56,6 +56,8 @@ class ResolvedFeature[T]:
     identity_suffix: str | None = None
     choices: ChoiceCapabilities | None = None
     numeric: NumericCapabilities | None = None
+    fan_modes: Callable[[], FanModes] | None = None
+    climate: ClimateCapabilities | None = None
 
 
 class FeatureInstanceKey(NamedTuple):
@@ -73,7 +75,7 @@ def feature_instance_key(
     return FeatureInstanceKey(definition.key, presentation_key, identity_suffix)
 
 
-def match_feature_entry[Operation: Reading[object]](
+def match_feature_entry[Operation: Reading[object] | Fan | ClimateFeature](
     entries: Sequence[ResolvedFeature[Operation]],
     key: FeatureInstanceKey,
     consumed: set[int],

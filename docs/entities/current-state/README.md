@@ -42,15 +42,16 @@ The [BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
 reports Power on, Off, Standby, Working, On, Cold test and Feed screw loading.
 During startup it shows Startup check, Cleaning, Loading phase, Startup phase 1 or 2,
 Stabilization or Anti-condensation phase. Unrecognized startup detail keeps the
-general Startup label. During shutdown it shows Shutting down or
-Shutdown phase 1 or 2. Cooling down takes priority over an alarm label.
+general Startup label. During shutdown it shows Shutting down, without changing
+state for separate shutdown stages. Cooling down takes priority over an alarm label.
 Otherwise recognized active alarms include their A-code.
 Check the separate [Alarm](../alarm/README.md) warning even when this sensor shows
 Cooling down. Unrecognized status or alarm codes make only this sensor unavailable.
 
 ### Current BLE limitations
 
-BLE is available only for eligible M2 stoves. No M2 Cloud Current state label has
-yet been demonstrated to be missing from BLE. Full parity remains unverified.
+BLE is available only for eligible M2 stoves. Shutdown uses the same Shutting down
+state as Cloud. Full state-value parity remains unverified; other state values may
+still differ after failover, which can affect automations relying on an exact state.
 
 Hardware compatibility still needs testing. These observations enable no controls.

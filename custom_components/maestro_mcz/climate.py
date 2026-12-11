@@ -10,6 +10,7 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
+from homeassistant.components.climate.const import DEFAULT_MAX_TEMP, DEFAULT_MIN_TEMP
 from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -64,7 +65,15 @@ class MczClimateEntity(CoordinatorEntity[MczAccountCoordinator], ClimateEntity):
         self._attr_device_info = get_device_info(coordinator.stoves[stove_unique_code])
         self._attr_entity_registry_enabled_default = description.enabled_by_default
         self._attr_entity_category = description.category
-        capabilities = feature.capabilities
+        self._handle_coordinator_update_internal()
+
+    def _update_capabilities(self) -> None:
+        capabilities = self._feature.capabilities
+        self._attr_supported_features = ClimateEntityFeature(0)
+        self._attr_hvac_modes = []
+        self._attr_preset_modes = None
+        self._attr_min_temp = DEFAULT_MIN_TEMP
+        self._attr_max_temp = DEFAULT_MAX_TEMP
         if capabilities.power_control:
             self._attr_supported_features |= (
                 ClimateEntityFeature.TURN_OFF | ClimateEntityFeature.TURN_ON
@@ -78,7 +87,6 @@ class MczClimateEntity(CoordinatorEntity[MczAccountCoordinator], ClimateEntity):
         if capabilities.presets is not None:
             self._attr_preset_modes = list(capabilities.presets)
             self._attr_supported_features |= ClimateEntityFeature.PRESET_MODE
-        self._handle_coordinator_update_internal()
 
     @property
     def available(self) -> bool:
@@ -121,6 +129,7 @@ class MczClimateEntity(CoordinatorEntity[MczAccountCoordinator], ClimateEntity):
         self.async_write_ha_state()
 
     def _handle_coordinator_update_internal(self) -> None:
+        self._update_capabilities()
         state = self._feature.state
         self._attr_hvac_mode = (
             None

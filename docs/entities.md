@@ -39,8 +39,9 @@ only supports the standalone [Ambient temperature](entities/ambient-temperature/
 It also supports a limited
 [Current state](entities/current-state/README.md) reading, plus the
 [Alarm](entities/alarm/README.md) warning. Current state includes Standby and startup phases,
-but not Cloud's hot/cold variants or power levels. Current mode is an
-observation, not preset support. The same pilot also reads the
+but not Cloud's hot/cold variants or power levels. Normal shutdown uses
+**Shutting down** on both connections. Current mode is an
+observation; use the climate entity for model-supported presets. The same pilot also reads the
 [lifetime totals](#lifetime-statistics) and
 [Next maintenance](entities/next-maintenance/README.md) countdown.
 It reads [Motherboard firmware](entities/motherboard-firmware/README.md) and
@@ -49,7 +50,12 @@ It reads [Motherboard firmware](entities/motherboard-firmware/README.md) and
 The existing [Start / stop](entities/start-stop/README.md) eco-function and
 [Timer](entities/timer/README.md) saved-schedule switches also work on supported
 M2 models, along with the existing [Manual power](entities/manual-power/README.md)
-dropdown and its model-declared levels. Main power, schedule editing and clock controls remain Cloud-only.
+dropdown and its model-declared levels. Model-supported [AIR fans](#air-controls)
+and the [HYDRO room fan](#room-fan) use their existing speed and preset controls.
+Silent applies to all room fans; changing a fan back to Auto, a numbered speed or
+Off clears Silent globally. The existing [climate entity](entities/climate/README.md)
+also supports Heat/Off, room temperature, the model-selected room target and presets.
+Water-temperature controls, schedule editing and clock controls remain Cloud-only.
 Other stove readings, controls and consumption history are unavailable
 while BLE is active; Cloud requests for that stove pause.
 

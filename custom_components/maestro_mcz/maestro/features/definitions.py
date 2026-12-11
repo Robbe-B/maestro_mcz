@@ -9,6 +9,7 @@ STOVE_POWER = FeatureDefinition("stove_power", ValueKind.BOOLEAN)
 OPERATING_MODE = FeatureDefinition("operating_mode", ValueKind.TEXT)
 CLOCK = FeatureDefinition("clock", ValueKind.DATETIME)
 ALARM_RESET = FeatureDefinition("alarm_reset", ValueKind.BOOLEAN)
+ROOM_CLIMATE = FeatureDefinition("room_climate", ValueKind.COMPOSITE)
 
 SCALAR_FEATURES = {
     definition.key: definition
@@ -92,6 +93,7 @@ FEATURES = {
             OPERATING_MODE,
             CLOCK,
             ALARM_RESET,
+            ROOM_CLIMATE,
             FeatureDefinition("clock_sync", ValueKind.DATETIME),
             FeatureDefinition("heating_water_setpoint", ValueKind.NUMBER, "celsius"),
             FeatureDefinition(

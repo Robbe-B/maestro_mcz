@@ -24,12 +24,15 @@ airflow.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. BLE is an experimental M2 pilot, not verified
+hardware compatibility or complete local stove control.
 
 Available when the model offers an enabled room-fan setting. Unlike the
 [AIR fan controls](../fans/README.md), it does not depend on matching a climate preset.
-The stove's Silent setting can still make it unavailable.
+The stove's Silent setting can still make readings unavailable. Silent applies to
+all room fans; selecting Auto, a numbered speed or Off clears it globally before
+changing this fan. Commands are not retried automatically after a failure.
 
 For water circulation, see [Pump running](../pump-running/README.md).

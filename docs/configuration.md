@@ -48,10 +48,15 @@ asks you to choose a connection preference:
 > While BLE is active, only the [supported BLE readings and lifetime totals](entities.md#reading-the-support-tables)
 > work, including **Next maintenance**, **Motherboard firmware**, **Active database** and **Panel firmware**.
 > The existing **Start / stop** eco-function and **Timer** saved-schedule switches
-> and **Manual power** dropdown also work when your model supports them.
-> No main power or schedule-editing control is provided over BLE.
+> and **Manual power** dropdown also work when your model supports them, along with
+> the existing [AIR fans](entities/fans/README.md) or
+> [HYDRO room fan](entities/room-fan/README.md), including model-supported presets.
+> The existing [climate control](entities/climate/README.md) provides Heat/Off,
+> room temperature, your model's room target and presets. Schedule editing and
+> water-temperature controls are not provided over BLE.
 > Current state includes Standby, startup phases, shutdown, cooling and known alarms, but not Cloud's hot/cold variants, power levels or special cleaning/shutdown labels; see its [limits](entities/current-state/README.md).
-> Current mode is a read-only observation, not support for changing presets.
+> Current mode remains a read-only sensor; supported presets are changed through
+> the climate control.
 > All other stove readings and commands are unavailable, rather than displaying
 > old Cloud values or silently using Cloud. No thermostat-source guesses are
 > implemented. The stove stops normal Cloud uploads, so the official
@@ -169,9 +174,11 @@ or a nearby advertisement is not an active BLE connection. Cloud indicators
 cannot establish current stove status while BLE suppresses Cloud updates.
 
 Cloud outages, internet problems, or changes to the Maestro service can interrupt control.
-BLE supports only the existing eco **Start / stop** and **Timer** switches and
-the [Manual power](entities/manual-power/README.md) dropdown;
-other controls still require Cloud.
+BLE supports the existing eco **Start / stop** and **Timer** switches,
+the [Manual power](entities/manual-power/README.md) dropdown and model-supported
+[room fans](entities/fans/README.md), including the [HYDRO alternative](entities/room-fan/README.md);
+the existing [climate control](entities/climate/README.md) also supports your
+model's Heat/Off, room target and presets. Other controls still require Cloud.
 Not every official app feature is available. See
 [pilot troubleshooting and diagnostics](troubleshooting.md#bluetooth-pilot-and-recovery).
 
