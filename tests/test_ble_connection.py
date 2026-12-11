@@ -513,7 +513,11 @@ async def test_request_without_an_explicit_connection_is_rejected():
     assert client._pending is None
 
 
-@pytest.mark.parametrize("write", [False, True])
+@pytest.mark.parametrize(
+    "pdu",
+    [READ_REQUEST, WRITE_REQUEST, bytes.fromhex("0110038400050a010107ec000005000101")],
+    ids=["read", "single_write", "calendar"],
+)
 @pytest.mark.parametrize("cancel", [False, True])
 @pytest.mark.parametrize("hang_in_gatt", [False, True])
 async def test_ambiguous_exchange_discards_session_and_late_notifications(
@@ -522,7 +526,7 @@ async def test_ambiguous_exchange_discards_session_and_late_notifications(
     ble_gatt,
     ble_connector,
     ble_reply,
-    write,
+    pdu,
     cancel,
     hang_in_gatt,
 ):
@@ -539,7 +543,6 @@ async def test_ambiguous_exchange_discards_session_and_late_notifications(
             await asyncio.Event().wait()
 
     ble_gatt.write_gatt_char.side_effect = waiting
-    pdu = WRITE_REQUEST if write else READ_REQUEST
     first = asyncio.create_task(client._request(pdu, timeout=0.01 if not cancel else 8))
     await sent.wait()
     if cancel:
@@ -652,25 +655,35 @@ async def test_information_and_setting_write_share_one_serialized_connection(
     assert client.is_connected
 
 
-@pytest.mark.parametrize("limit", [20, 31, 32])
+@pytest.mark.parametrize(
+    "calendar,limit",
+    [(False, 20), (False, 31), (False, 32), (True, 32), (True, 47), (True, 48)],
+)
 async def test_negotiated_write_limit_never_causes_invented_outbound_fragmentation(
-    connected_ble_client, ble_gatt, ble_reply, limit
+    connected_ble_client, ble_gatt, ble_reply, calendar, limit
 ):
-    """A minimum-size adapter cannot send a complete MCZ envelope; fail honestly rather than split it."""
-    # 1. A read request produces one 32-byte encrypted MCZ frame.
+    """Reject adapters that cannot send the complete read or larger calendar frame, never split it."""
+    # 1. Calendar commits need 48 bytes even when an adapter can send a 32-byte read.
     client = connected_ble_client
     ble_gatt.services.get_characteristic.return_value.max_write_without_response_size = limit
-    ble_reply(client, READ_REPLY)
+    ble_reply(client, bytes.fromhex("011003840005") if calendar else READ_REPLY)
+    frame_size = 48 if calendar else 32
+    request = (
+        client.write_registers(900, (0x0101, 2028, 0, 0x0500, 0x0101))
+        if calendar
+        else client.read_registers(0, 1)
+    )
     # 2. Reject insufficient GATT capacity before any write, or send one intact frame.
-    if limit < 32:
+    if limit < frame_size:
         with pytest.raises(MczBleProtocolError, match="Outbound fragmentation"):
-            await client.read_registers(0, 1)
+            await request
         ble_gatt.write_gatt_char.assert_not_awaited()
         assert not client.is_connected
     else:
-        assert await client.read_registers(0, 1) == [0xABCD]
+        result = await request
+        assert result == (None if calendar else [0xABCD])
         ble_gatt.write_gatt_char.assert_awaited_once()
-        assert len(ble_gatt.write_gatt_char.await_args.args[1]) == 32
+        assert len(ble_gatt.write_gatt_char.await_args.args[1]) == frame_size
     # 3. No frame has been broken into unverified chunks or retried.
 
 

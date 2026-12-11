@@ -6,24 +6,24 @@ import math
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from ..features.types import FeatureDefinition
-from ..features.water_heater import (
+from ...features.types import FeatureDefinition
+from ...features.water_heater import (
     WaterCapabilities,
     WaterHeaterState,
     WaterHeaterTargetError,
     WaterHeaterTargetErrorKind,
 )
-from . import feature_bindings
-from .binding_types import (
+from .. import feature_bindings
+from ..binding_types import (
     CloudWaterHeaterBinding,
     ControlValueType,
     StoveGeneration,
 )
-from .model_value_reader import get_response_value
-from .responses.model import SensorConfiguration
+from ..model_value_reader import get_response_value
+from ..responses.model import SensorConfiguration
 
 if TYPE_CHECKING:
-    from .stove import CloudStove
+    from ..stove import CloudStove
 
 
 def _temperature(value: object) -> float | None:

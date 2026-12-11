@@ -87,8 +87,27 @@ fan commands for Auto, numbered speeds or Off clear it globally.
 The existing [climate control](entities/climate/README.md) also supports Heat/Off,
 room temperature, the model-selected target and presets. Its display follows
 reported state, not just command acknowledgements. Unknown or stale power readings
-prevent a power command. Schedule editing and water-temperature controls still
+prevent a power command. Schedule editing and water targets still
 require Cloud. Information readings refresh on connection and hourly.
+The existing [Tones](entities/tones/README.md) dropdown and the
+[ambient](entities/ambient-negative-hysteresis/README.md) and
+[eco start / stop](entities/start-stop-negative-hysteresis/README.md) hysteresis
+controls also work when the model declares their choices and limits. Missing or
+stale BLE readings make these controls unavailable; old Cloud values cannot
+authorize a command.
+The [ignition](entities/ignition-delay/README.md) and
+[shutdown](entities/start-stop-shutdown-delay/README.md) standby delays also work
+in whole seconds. BLE reads these two settings together in a separate small read
+on each normal update; it does not display a requested value as confirmed before
+readback. This is a narrow exception to the usual full-block reads.
+Eligible [HYDRO temperature margins](entities.md#water-temperature-margins) and
+[pump-on minimum temperature](entities/pump-minimum-temperature/README.md) also
+work, using the existing normal updates without extra reads.
+The existing [clock controls](entities.md#stove-clock) also work with complete
+model-supported clock settings and fresh Bluetooth readback. They use Home
+Assistant's timezone and do not synchronize automatically. If a clock command
+fails, check the physical stove before retrying; an acknowledgment can be lost
+after the command reaches it.
 Other stove entities and consumption history are unavailable rather than
 being kept on stale Cloud values. Cloud uploads and requests for that stove
 pause, so the official app loses remote status and control too.
@@ -175,6 +194,13 @@ available without a separate tank-temperature sensor.
 
 The model must also provide the particular setting or reading; the installation
 number alone does not guarantee every entity.
+
+The existing HYDRO hysteresis numbers support experimental M2 BLE with their
+normal 0.1-degree steps. Pump-on minimum temperature retains its one-degree step
+and model requirements. Water targets remain Cloud-only.
+If BLE starts with only saved model metadata, installation-dependent controls
+stay deferred: the saved model does not contain confirmed equipment information.
+Use **Cloud only** to obtain a live update before switching back to BLE.
 
 For **M1**, heating water does not use this numbered table. Domestic and buffer
 tanks need their respective input configured for a thermostat or probe;
@@ -288,8 +314,10 @@ while the Cloud section still contains an older reply saying the stove was onlin
 That older reply is retained evidence, not the current connection indicator.
 Missing information is shown as `null`, not a zero reading.
 
-Each Bluetooth update collects two shared batches: **Live values** and
-**Status** (Bluetooth state registers, not the Cloud Status response).
+Each Bluetooth update collects **Live values**, **Status** (Bluetooth state
+registers, not the Cloud Status response), **Operational settings**,
+**Standby delays** and **Status exchange**. The last supplies the clock reading;
+its other raw fields do not grant additional controls.
 [Supported BLE observations and lifetime totals](entities.md#reading-the-support-tables),
 including the maintenance countdown, are interpreted;
 the remaining raw values are retained for diagnosis, not exposed as additional sensors.

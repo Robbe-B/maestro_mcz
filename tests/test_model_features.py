@@ -3,7 +3,7 @@
 import ast
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib.util import resolve_name
 from pathlib import Path
 from unittest.mock import AsyncMock, PropertyMock, call, patch
@@ -12,16 +12,20 @@ import pytest
 
 from custom_components.maestro_mcz.entity_setup import number_features
 from custom_components.maestro_mcz.maestro.ble import feature_bindings as ble_bindings
-from custom_components.maestro_mcz.maestro.ble.climate import BleClimateFeature
 from custom_components.maestro_mcz.maestro.ble.controller.controller_interface import (
     BleRegisterValues,
 )
 from custom_components.maestro_mcz.maestro.ble.data import BleData
-from custom_components.maestro_mcz.maestro.ble.fan import BleFan
 from custom_components.maestro_mcz.maestro.ble.features import prepare_features
-from custom_components.maestro_mcz.maestro.ble.readings import BleReading
-from custom_components.maestro_mcz.maestro.ble.settings import (
+from custom_components.maestro_mcz.maestro.ble.operations.climate import (
+    BleClimateFeature,
+)
+from custom_components.maestro_mcz.maestro.ble.operations.clock import BleClock
+from custom_components.maestro_mcz.maestro.ble.operations.fan import BleFan
+from custom_components.maestro_mcz.maestro.ble.operations.readings import BleReading
+from custom_components.maestro_mcz.maestro.ble.operations.settings import (
     BleChoiceSetting,
+    BleNumericSetting,
     BleSetting,
 )
 from custom_components.maestro_mcz.maestro.cloud import feature_bindings
@@ -71,6 +75,7 @@ from custom_components.maestro_mcz.maestro.features.types import (
     CachedNumericSetting,
     CachedReading,
     CachedSetting,
+    ClockCapabilities,
     FeatureDefinition,
     NumericRange,
     validate_numeric_value,
@@ -86,10 +91,117 @@ from custom_components.maestro_mcz.maestro.stove import MaestroStove
 from custom_components.maestro_mcz.model_cache import ModelCache
 
 
+@pytest.mark.parametrize(
+    "words,age,origin,expected_value,expected_weekday,expected_format",
+    [
+        (
+            (0x021D, 2028, 0x1700, 0x013B, 0),
+            0,
+            "live",
+            datetime(2028, 2, 29, 0, 23, 59, tzinfo=UTC),
+            1,
+            False,
+        ),
+        ((0x021E, 2028, 0, 0, 1), 0, "live", None, 0, True),
+        (
+            (0x011F, 2028, 0, 0xFF00, 2),
+            0,
+            "live",
+            datetime(2028, 1, 31, tzinfo=UTC),
+            None,
+            None,
+        ),
+        ((0x011F, 2028, 0, 0, 1), 31, "live", None, None, None),
+        ((0x011F, 2028, 0, 0, 1), -1, "live", None, None, None),
+        ((0x011F, 2028, 0, 0, 1), 0, "mocked_diagnostics", None, None, None),
+    ],
+)
+async def test_ble_clock_uses_only_valid_current_calendar_evidence(
+    words, age, origin, expected_value, expected_weekday, expected_format
+):
+    """Malformed dates and stale recordings must not turn into the host's current clock."""
+    # 1. One complete capture independently supplies calendar, weekday and format evidence.
+    write = AsyncMock()
+    clock = BleClock(
+        ble_bindings.CLOCK,
+        lambda: True,
+        write,
+        lambda: UTC,
+        ClockCapabilities(
+            ("year", "month", "day", "hour", "minute", "second", "weekday", "afternoon")
+        ),
+    )
+    clock.data = BleData(
+        (
+            BleRegisterValues(
+                900, words, datetime.now(UTC) - timedelta(seconds=age), origin
+            ),
+        )
+    )
+    # 2. Read the actual prepared clock without fetching or fabricating components.
+    assert clock.value == expected_value
+    assert clock.weekday == expected_weekday
+    assert clock.afternoon is expected_format
+    # 3. Missing calendar or format evidence cannot authorize a command.
+    if expected_value is None or expected_format is None:
+        with pytest.raises(FeatureUnavailable):
+            await clock.set_value(datetime(2028, 1, 31, tzinfo=UTC))
+    write.assert_not_awaited()
+
+
+@pytest.mark.parametrize("year", [1999, 2100])
+async def test_ble_clock_rejects_century_aliases_before_a_command(year):
+    """A full-year protocol field must not bypass the RTC's two-digit year encoding."""
+    # 1. The clock has genuine readback, including the format flag to preserve.
+    write = AsyncMock()
+    clock = BleClock(
+        ble_bindings.CLOCK,
+        lambda: True,
+        write,
+        lambda: UTC,
+        ClockCapabilities(
+            ("year", "month", "day", "hour", "minute", "second", "weekday", "afternoon")
+        ),
+    )
+    clock.data = BleData(
+        (BleRegisterValues(900, (0x011F, 2028, 0, 0, 1), datetime.now(UTC), "live"),)
+    )
+    # 2. Request a year that the physical conversion would alias into another century.
+    with pytest.raises(FeatureUnavailable, match="2000 through 2099"):
+        await clock.set_value(datetime(year, 1, 1, tzinfo=UTC))
+    # 3. Validation happens before either an acknowledged or an uncertain write.
+    write.assert_not_awaited()
+
+
+def test_ble_clock_requires_one_complete_capture():
+    """Adjacent partial captures must not fabricate a coherent calendar observation."""
+    # 1. All five words exist, but no capture owns the complete declared span.
+    clock = BleClock(
+        ble_bindings.CLOCK,
+        lambda: True,
+        AsyncMock(),
+        lambda: UTC,
+        ClockCapabilities(
+            ("year", "month", "day", "hour", "minute", "second", "weekday", "afternoon")
+        ),
+    )
+    captured = datetime.now(UTC)
+    clock.data = BleData(
+        (
+            BleRegisterValues(900, (0x011F, 2028, 0), captured, "live"),
+            BleRegisterValues(903, (0, 1), captured, "live"),
+        )
+    )
+    # 2. No combination or missing-word fill is allowed.
+    assert clock.value is None
+    assert not clock.available
+    assert not clock.writable
+
+
 @pytest.mark.parametrize("owner", ["cloud", "ble", "features"])
 def test_transport_and_shared_modules_keep_dependency_direction(owner):
     """Each transport must work without importing the other, and shared features must know neither."""
-    # 1. Inspect the real imports, including each owner's helper modules.
+    # 1. Inspect real imports recursively, including each owner's operations package.
     maestro_root = Path(feature_bindings.__file__).parent.parent
     source_paths = sorted((maestro_root / owner).rglob("*.py"))
     if owner == "features":
@@ -680,6 +792,225 @@ async def test_repeated_choice_instances_pair_declarations_and_retain_distinct_c
     options[0] = ("1",)
     assert retained[0].options == ("1",)
     assert retained[1].options == ("3", "4")
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        item
+        for item in ble_bindings.NUMERIC_SETTINGS
+        if item.encode is ble_bindings.encode_signed_tenths
+    ],
+)
+@pytest.mark.parametrize(
+    "value,word",
+    [(-3276.8, 0x8000), (-0.7, 0xFFF9), (0, 0), (2.3, 23), (3276.7, 0x7FFF)],
+)
+def test_ble_numeric_settings_preserve_signed_tenths(binding, value, word):
+    """Each temperature setting uses its own signed word, preserving zero and decimal values."""
+    # 1. Encode an exactly representable configuration value.
+    encoded = binding.encode(value)
+    # 2. Decode that word using the same concrete field binding.
+    decoded = binding.decode((word,))
+    # 3. Neither sign, scale nor value may change in either direction.
+    assert encoded == word
+    assert decoded == value
+
+
+@pytest.mark.parametrize("value", [0.15, -0.15, 3276.8, -3276.9, 1e308])
+def test_ble_hysteresis_rejects_physical_precision_loss(value):
+    """A representational limit must reject a request rather than silently truncate or overflow."""
+    # 1. The model may allow a value that the signed-tenths wire format cannot carry.
+    binding = ble_bindings.NUMERIC_SETTINGS[0]
+    # 2. Physical encoding must fail before any command can be submitted.
+    with pytest.raises(FeatureUnavailable):
+        binding.encode(value)
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        item
+        for item in ble_bindings.NUMERIC_SETTINGS
+        if item.encode is ble_bindings.encode_unsigned_word
+    ],
+)
+@pytest.mark.parametrize("value", [0, 7, 61, 300, 65535])
+def test_ble_standby_delays_preserve_whole_seconds(binding, value):
+    """Delay words must preserve seconds and direction, not impose minute or five-minute steps."""
+    # 1. Each existing delay has one independent unsigned field.
+    address = 1789 if binding.feature.key == "ignition_delay" else 1790
+    assert binding.address == address
+    assert binding.write_address == address
+    assert binding.feature.unit == "seconds"
+    # 2. Encode and decode the exact same whole-second value.
+    assert binding.encode(value) == value
+    assert binding.decode((value,)) == value
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        item
+        for item in ble_bindings.NUMERIC_SETTINGS
+        if item.encode is ble_bindings.encode_unsigned_word
+    ],
+)
+@pytest.mark.parametrize("value", [True, float("nan"), float("inf"), -1, 0.5, 65536])
+async def test_ble_standby_delays_reject_invalid_words_before_traffic(binding, value):
+    """Even permissive model bounds cannot authorize fractional seconds or word overflow."""
+    # 1. A current observation exists and model limits intentionally exceed the wire range.
+    writer = AsyncMock()
+    setting = BleNumericSetting(
+        binding, lambda: True, writer, lambda: NumericRange(-1, 65536)
+    )
+    setting.data = BleData(
+        (BleRegisterValues(1789, (7, 61), datetime.now(UTC), "live"),)
+    )
+    # 2. Invalid requests fail explicitly before an encoded command is submitted.
+    with pytest.raises(FeatureUnavailable):
+        await setting.set_value(value)
+    with pytest.raises(FeatureUnavailable):
+        binding.encode(value)
+    writer.assert_not_awaited()
+
+
+@pytest.mark.parametrize("word,choice", [(0, "silent"), (1, "normal"), (2, "high")])
+def test_ble_tones_keep_canonical_choice_meaning(word, choice):
+    """Buzzer choices must retain their Cloud meaning without selecting the global Silent mode."""
+    # 1. Select the real tones binding, not another numeric-looking dropdown.
+    binding = next(
+        item for item in ble_bindings.CHOICE_SETTINGS if item.feature.key == "tones"
+    )
+    # 2. Both directions use the same unscaled word.
+    assert binding.decode((word,)) == choice
+    assert binding.encode(choice) == word
+    # 3. Unknown observations and undeclared wire choices are not converted to a default.
+    assert binding.decode((0xFFFF,)) is None
+    with pytest.raises(FeatureUnavailable):
+        binding.encode("loud")
+
+
+@pytest.mark.parametrize("value", [True, float("nan"), float("inf"), -3, 5, 0.15])
+async def test_ble_numeric_setting_rejects_invalid_requests_before_traffic(value):
+    """Shared model validation and physical precision must both precede the owned command."""
+    # 1. A fresh observation and model bounds otherwise permit a decimal setting.
+    writer = AsyncMock()
+    binding = ble_bindings.NUMERIC_SETTINGS[0]
+    setting = BleNumericSetting(
+        binding, lambda: True, writer, lambda: NumericRange(-2, 4)
+    )
+    setting.data = BleData((BleRegisterValues(1011, (10,), datetime.now(UTC), "live"),))
+    # 2. Neither invalid semantics nor unrepresentable wire precision may reach the writer.
+    with pytest.raises(FeatureUnavailable):
+        await setting.set_value(value)
+    writer.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "ambient_negative_hysteresis",
+        "heating_water_negative_hysteresis",
+        "buffer_negative_hysteresis",
+        "circulation_pump_minimum_temperature",
+    ],
+)
+async def test_ble_numeric_settings_follow_declarations_without_cloud_execution(
+    monkeypatch,
+    key,
+):
+    """Repeated numeric instances must retain independent caches and live model limits without a Cloud implementation."""
+    # 1. Equal semantic bindings pair once each with ordered declarations and different bounds.
+    definition = FEATURES[key]
+    bounds = [NumericRange(-2, 4), NumericRange(0, 8, True)]
+    declarations = [
+        ResolvedFeature(
+            UnavailableNumericSetting(definition, bounds[index]),
+            f"model-number-{index}",
+            suffix,
+            numeric=NumericCapabilities(lambda index=index: bounds[index]),
+        )
+        for index, suffix in enumerate(("left", "right"))
+    ]
+    binding = next(
+        item for item in ble_bindings.NUMERIC_SETTINGS if item.feature.key == key
+    )
+    monkeypatch.setattr(ble_bindings, "NUMERIC_SETTINGS", (binding, binding))
+    catalogue = StoveFeatures(numbers=list(declarations))
+    resources = ConfiguredFeatures()
+    writer = AsyncMock()
+
+    def assemble():
+        prepared = prepare_features(
+            catalogue,
+            resources.prepared_source("local"),
+            connected=lambda: True,
+            write=writer,
+        )
+        join_prepared_features(
+            catalogue,
+            prepared,
+            resources,
+            source="local",
+            active_source=lambda: "local",
+        )
+        return prepared
+
+    prepared = assemble()
+    sources = [entry.operation for entry in prepared.numbers]
+    for source in sources:
+        source.data = BleData(
+            (BleRegisterValues(binding.address, (10,), datetime.now(UTC), "live"),)
+        )
+    operations = [entry.operation for entry in catalogue.numbers]
+    assert operations[0] is not operations[1]
+    assert [operation.bounds for operation in operations] == bounds
+    await operations[0].set_value(-0.7)
+    await operations[1].set_value(0)
+    with pytest.raises(FeatureUnavailable):
+        await operations[1].set_value(1.2)
+    assert writer.await_args_list == [
+        call(binding.address, 0xFFF9),
+        call(binding.address, 0),
+    ]
+
+    # 2. Repreparation preserves both caches and consumer identities while limits change.
+    bounds[0] = NumericRange(0, 2)
+    repeated = assemble()
+    assert [entry.operation for entry in repeated.numbers] == sources
+    assert [entry.operation for entry in catalogue.numbers] == operations
+    assert operations[0].bounds == NumericRange(0, 2)
+    assert all("cloud" not in item.sources for item in resources.numbers)
+    with pytest.raises(FeatureUnavailable):
+        await operations[0].set_value(-0.7)
+    catalogue.numbers.clear()
+    assemble()
+    assert not operations[0].available
+    catalogue.numbers.extend(declarations)
+    assemble()
+    assert catalogue.numbers[0].operation is operations[0]
+    assert operations[0].available
+
+    # 3. Missing limits or stale captures independently revoke command permission.
+    declarations[0].numeric = None
+    assemble()
+    assert not operations[0].writable
+    with pytest.raises(FeatureUnavailable):
+        await operations[0].set_value(1)
+    sources[1].data = BleData(
+        (
+            BleRegisterValues(
+                binding.address,
+                (10,),
+                datetime.now(UTC) - timedelta(seconds=31),
+                "live",
+            ),
+        )
+    )
+    with pytest.raises(FeatureUnavailable):
+        await operations[1].set_value(1)
+    assert writer.await_count == 2
 
 
 async def test_numeric_declaration_survives_absent_cloud_source_and_metadata_changes(

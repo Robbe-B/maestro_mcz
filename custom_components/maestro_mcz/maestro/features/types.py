@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from math import isfinite
-from typing import ClassVar, Protocol
+from typing import ClassVar, Literal, Protocol
 
 from .errors import FeatureUnavailable
 
@@ -193,3 +193,31 @@ class Clock(Setting[datetime], Protocol):
 
     @property
     def afternoon(self) -> bool | None: ...
+
+
+type ClockField = Literal[
+    "weekday", "year", "month", "day", "hour", "minute", "second", "afternoon"
+]
+
+
+@dataclass(frozen=True)
+class ClockCapabilities:
+    """Advertised calendar components, independent of their command addresses."""
+
+    fields: tuple[ClockField, ...]
+
+
+@dataclass(frozen=True)
+class CachedClock(CachedSetting[datetime]):
+    """Keep clock metadata alongside the selected cached calendar."""
+
+    read_weekday: Callable[[], int | None]
+    read_afternoon: Callable[[], bool | None]
+
+    @property
+    def weekday(self) -> int | None:
+        return self.read_weekday()
+
+    @property
+    def afternoon(self) -> bool | None:
+        return self.read_afternoon()

@@ -44,13 +44,6 @@ class MczNumberEntity(CoordinatorEntity[MczAccountCoordinator], NumberEntity):
         self._attr_mode = description.number_mode
         self._attr_entity_registry_enabled_default = description.enabled_by_default
         self._attr_entity_category = description.category
-        bounds = feature.bounds
-        if bounds is not None:
-            self._attr_native_min_value = bounds.minimum
-            self._attr_native_max_value = bounds.maximum
-            self._attr_native_step = (
-                description.step if description.step is not None else DEFAULT_STEP
-            )
         self._handle_coordinator_update_internal()
 
     @property
@@ -76,7 +69,20 @@ class MczNumberEntity(CoordinatorEntity[MczAccountCoordinator], NumberEntity):
         self.async_write_ha_state()
 
     def _handle_coordinator_update_internal(self) -> None:
-        self._attr_native_value = self._feature.value
+        bounds = self._feature.bounds
+        if bounds is not None:
+            self._attr_native_min_value = bounds.minimum
+            self._attr_native_max_value = bounds.maximum
+            self._attr_native_step = (
+                self._description.step
+                if self._description.step is not None
+                else DEFAULT_STEP
+            )
+        value = self._feature.value
+        # Equivalent whole-valued observations must not change HA's state string.
+        self._attr_native_value = (
+            int(value) if isinstance(value, float) and value.is_integer() else value
+        )
 
 
 async def async_setup_entry(

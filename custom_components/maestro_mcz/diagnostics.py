@@ -29,7 +29,7 @@ from .coordinator import (
     StoveTransportState,
 )
 from .maestro.ble.data import SERIAL_REGISTER, SERIAL_WORD_COUNT, BleData
-from .maestro.ble.readings import BleReading
+from .maestro.ble.operations.readings import BleReading
 from .maestro.diagnostics_formats import CURRENT_DIAGNOSTICS_VERSION
 from .maestro.feature_mappings import ConfiguredFeature
 from .maestro.features.types import FeatureValue, Reading

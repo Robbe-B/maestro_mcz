@@ -27,6 +27,8 @@ from ..features.types import (
     Action,
     ChoiceSetting,
     Clock,
+    ClockCapabilities,
+    ClockField,
     NumericRange,
     NumericSetting,
     Setting,
@@ -43,7 +45,6 @@ from ..features.unavailable import (
 )
 from ..features.water_heater import WaterCapabilities, WaterHeater
 from . import feature_bindings
-from .actions import action_identity, get_action_value
 from .binding_types import (
     CloudActionBinding,
     CloudBooleanSettingBinding,
@@ -61,6 +62,7 @@ from .binding_types import (
 )
 from .model_matching import CloudModelMatcher, get_control_names, get_model_generation
 from .model_value_reader import read_response_value
+from .operations.actions import action_identity, get_action_value
 from .responses.model import (
     Configuration,
     Model,
@@ -72,6 +74,38 @@ if TYPE_CHECKING:
     from .stove import CloudStove
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def get_clock_capabilities(
+    matcher: CloudModelMatcher, binding: CloudClockBinding
+) -> ClockCapabilities:
+    """Normalize advertised calendar fields, preserving partial older clocks."""
+    fields: tuple[ClockField, ...] = (
+        "weekday",
+        "year",
+        "month",
+        "day",
+        "hour",
+        "minute",
+        "second",
+        "afternoon",
+    )
+    declared = []
+    group = binding.sensor_set_config_name
+    if group is not None:
+        for field in fields:
+            suffix = "am_pm" if field == "afternoon" else field
+            control = matcher.find_control(
+                group, getattr(binding, f"sensor_set_name_{suffix}")
+            )
+            expected = (
+                ControlValueType.BOOLEAN
+                if field == "afternoon"
+                else ControlValueType.INT
+            )
+            if control is not None and control.configuration.type == expected.value:
+                declared.append(field)
+    return ClockCapabilities(tuple(declared))
 
 
 def get_numeric_bounds(command: SensorConfiguration) -> NumericRange | None:
@@ -408,6 +442,7 @@ def decode_model_features(
                 UnavailableClock(binding.feature),
                 binding.binding_id,
                 binding.sensor_set_name,
+                clock=get_clock_capabilities(matcher, binding),
             ),
             binding,
             command,
@@ -423,6 +458,7 @@ def decode_model_features(
                 UnavailableClock(binding.feature),
                 binding.binding_id,
                 binding.sensor_set_name,
+                clock=get_clock_capabilities(matcher, binding),
             ),
             binding,
             command,

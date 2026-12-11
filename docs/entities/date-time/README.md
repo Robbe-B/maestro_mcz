@@ -28,11 +28,18 @@ current time, use [Set system date & time](../set-system-date-time/README.md).
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ Not supported.
 
 Available when your model provides stove-clock settings. Reads need a valid date, hour
 and minute; incomplete or invalid dates show unknown. Writes use Home Assistant's
 timezone and only the clock components your model supports. M1 omits seconds; displayed
 seconds then default to zero.
+
+Experimental M2 BLE requires your model's complete clock settings and a fresh,
+valid Bluetooth reading. It uses the same entity and Home Assistant timezone,
+including seconds. BLE accepts years **2000–2099** and preserves the stove's
+clock-display format; it does not change daylight-saving settings. Changes appear
+after a successful reading, not immediately after a command. Check the physical
+clock before relying on its timer; hardware compatibility still needs testing.

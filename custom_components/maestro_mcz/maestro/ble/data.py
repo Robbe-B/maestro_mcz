@@ -71,6 +71,16 @@ STATUS_BLOCK = MeasurementBlock("Status", STATUS_REGISTER, STATUS_WORD_COUNT)
 # Other labels do not establish units,
 # scaling, supported controls or equivalence to Cloud fields.
 LIVE_VALUES_BLOCK = MeasurementBlock("Live values", 700, 30)
+# Status exchange combines the calendar with independent command words:
+# 900: low byte day, high byte month; 901: full year.
+# 902: low byte hour (0..23), high byte minute.
+# 903: low byte second, high byte weekday (Monday 0..Sunday 6).
+# 904: low byte clock-format flag, high byte calendar-set flag.
+# 905: sleep time; 906: on/off command; 907: alarm-reset command.
+# 908..910: maintenance reset, forced shutdown, auger-loading command.
+# No reserved fields. Acquisition grants no command support; the clock binding
+# commits only 900..904 and never writes the remaining words.
+STATUS_EXCHANGE_BLOCK = MeasurementBlock("Status exchange", 900, 11)
 # Operational settings cover language, mode, power, temperature, fans, display
 # and HYDRO configuration. These labels do not grant controls:
 # 1000..1002: language, operating mode, temperature display unit.
@@ -89,10 +99,24 @@ LIVE_VALUES_BLOCK = MeasurementBlock("Live values", 700, 30)
 #            buffer setting, installation configuration.
 # 1044..1047: boiler/storage-tank differential, boiler/buffer differential,
 #            auxiliary relay configuration, boiler consent-temperature threshold.
-# Implemented controls use requested power, climate mode/targets, fans and eco enable. Requested Silent
-# is a command, not the observed active Silent flag in the Status block.
+# Implemented controls use requested power, climate mode/targets, fans, eco enable,
+# buzzer tones, room/eco and supported HYDRO hysteresis, and pump-on temperature.
+# These temperature settings use signed tenths of a degree; tones use unscaled
+# 0 silent, 1 normal, 2 high. Requested Silent is a command, not the observed
+# active Silent flag in the Status block.
 OPERATIONAL_SETTINGS_BLOCK = MeasurementBlock("Operational settings", 1000, 48)
-MEASUREMENT_BLOCKS = (STATUS_BLOCK, LIVE_VALUES_BLOCK, OPERATIONAL_SETTINGS_BLOCK)
+# These adjacent parameters lie outside Operational settings. This integration-owned
+# read supplies authoritative cached observations for both standby-delay controls.
+# 1789: standby-exit (ignition) delay; 1790: standby-entry (shutdown) delay.
+# Both are unscaled unsigned seconds; this two-word block has no reserved fields.
+STANDBY_DELAYS_BLOCK = MeasurementBlock("Standby delays", 1789, 2)
+MEASUREMENT_BLOCKS = (
+    STATUS_BLOCK,
+    LIVE_VALUES_BLOCK,
+    OPERATIONAL_SETTINGS_BLOCK,
+    STANDBY_DELAYS_BLOCK,
+    STATUS_EXCHANGE_BLOCK,
+)
 
 # Component information, acquired on verified connection and hourly while BLE is active:
 # 108..115: motherboard name; 116..123: bootloader name; 124..131: bootloader version.

@@ -15,10 +15,12 @@ from .features.errors import FeatureUnavailable
 from .features.fan import Fan, FanState
 from .features.types import (
     CachedChoiceSetting,
+    CachedClock,
     CachedNumericSetting,
     CachedReading,
     CachedSetting,
     ChoiceSetting,
+    Clock,
     FeatureDefinition,
     NumericRange,
     NumericSetting,
@@ -106,6 +108,31 @@ def compose_numeric(
         setting.can_write,
         setting.write,
         bounds,
+    )
+
+
+def compose_clock(
+    definition: FeatureDefinition, selected: Callable[[], Clock | None]
+) -> CachedClock:
+    """Keep calendar metadata and writes on the same selected source."""
+    setting = compose_setting(definition, selected)
+
+    def weekday() -> int | None:
+        source = selected()
+        return source.weekday if source is not None and source.available else None
+
+    def afternoon() -> bool | None:
+        source = selected()
+        return source.afternoon if source is not None and source.available else None
+
+    return CachedClock(
+        definition,
+        setting.read,
+        setting.is_available,
+        setting.can_write,
+        setting.write,
+        weekday,
+        afternoon,
     )
 
 
@@ -328,6 +355,8 @@ class ConfiguredFeatures:
     numbers: list[ConfiguredFeature[NumericSetting]] = field(default_factory=list)
     fans: list[ConfiguredFeature[Fan]] = field(default_factory=list)
     climates: list[ConfiguredFeature[ClimateFeature]] = field(default_factory=list)
+    clocks: list[ConfiguredFeature[Clock]] = field(default_factory=list)
+    clock_sync: list[ConfiguredFeature[Clock]] = field(default_factory=list)
 
     def prepared_source(self, source: str) -> StoveFeatures:
         """Expose retained source operations to their owner without sharing composition state."""
@@ -354,6 +383,8 @@ class ConfiguredFeatures:
             numbers=entries(self.numbers),
             fans=entries(self.fans),
             climates=entries(self.climates),
+            clocks=entries(self.clocks),
+            clock_sync=entries(self.clock_sync),
         )
 
 
@@ -433,5 +464,19 @@ def join_prepared_features(
         prepared.climates,
         resources.climates,
         ComposedClimate,
+        declared=True,
+    )
+    join(
+        catalogue.clocks,
+        prepared.clocks,
+        resources.clocks,
+        compose_clock,
+        declared=True,
+    )
+    join(
+        catalogue.clock_sync,
+        prepared.clock_sync,
+        resources.clock_sync,
+        compose_clock,
         declared=True,
     )

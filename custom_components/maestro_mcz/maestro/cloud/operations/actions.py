@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ..features.errors import FeatureUnavailable
-from .binding_types import CloudActionBinding, CloudFeatureBinding, ControlValueType
-from .model_matching import get_control_names
-from .responses.model import SensorConfiguration
+from ...features.errors import FeatureUnavailable
+from ..binding_types import CloudActionBinding, CloudFeatureBinding, ControlValueType
+from ..model_matching import get_control_names
+from ..responses.model import SensorConfiguration
 
 if TYPE_CHECKING:
-    from .stove import CloudStove
+    from ..stove import CloudStove
 
 
 def action_identity(binding: CloudFeatureBinding, command: SensorConfiguration) -> str:

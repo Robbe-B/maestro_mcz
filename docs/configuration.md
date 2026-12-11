@@ -53,7 +53,17 @@ asks you to choose a connection preference:
 > [HYDRO room fan](entities/room-fan/README.md), including model-supported presets.
 > The existing [climate control](entities/climate/README.md) provides Heat/Off,
 > room temperature, your model's room target and presets. Schedule editing and
-> water-temperature controls are not provided over BLE.
+> water targets are not provided over BLE.
+> [Tones](entities/tones/README.md) and the existing ambient and eco start / stop
+> hysteresis controls also work with your model's choices and adjustment limits.
+> [Ignition](entities/ignition-delay/README.md) and
+> [shutdown](entities/start-stop-shutdown-delay/README.md) standby delays also work,
+> in whole seconds within your model's limits.
+> Model-supported [HYDRO temperature margins](entities.md#water-temperature-margins)
+> and [pump-on minimum temperature](entities/pump-minimum-temperature/README.md)
+> also work, subject to their existing installation requirements.
+> [Date & time and clock synchronization](entities.md#stove-clock) also work when
+> the model provides complete clock settings. Synchronization is only on request.
 > Current state includes Standby, startup phases, shutdown, cooling and known alarms, but not Cloud's hot/cold variants, power levels or special cleaning/shutdown labels; see its [limits](entities/current-state/README.md).
 > Current mode remains a read-only sensor; supported presets are changed through
 > the climate control.
@@ -178,7 +188,18 @@ BLE supports the existing eco **Start / stop** and **Timer** switches,
 the [Manual power](entities/manual-power/README.md) dropdown and model-supported
 [room fans](entities/fans/README.md), including the [HYDRO alternative](entities/room-fan/README.md);
 the existing [climate control](entities/climate/README.md) also supports your
-model's Heat/Off, room target and presets. Other controls still require Cloud.
+model's Heat/Off, room target and presets. The existing
+[Tones](entities/tones/README.md) dropdown and the ambient and eco start / stop
+hysteresis controls also work with model-declared choices and limits.
+The [ignition](entities/ignition-delay/README.md) and
+[shutdown](entities/start-stop-shutdown-delay/README.md) standby delays use the
+same whole-second controls over BLE.
+Model-supported [HYDRO temperature margins](entities.md#water-temperature-margins)
+and [pump-on minimum temperature](entities/pump-minimum-temperature/README.md)
+also work; water targets remain Cloud-only.
+The existing [clock controls](entities.md#stove-clock) also work when the model
+provides complete clock settings; synchronization is only on request.
+Other controls still require Cloud.
 Not every official app feature is available. See
 [pilot troubleshooting and diagnostics](troubleshooting.md#bluetooth-pilot-and-recovery).
 

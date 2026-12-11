@@ -16,8 +16,8 @@ SCALAR_FEATURES = {
     for definition in (
         FeatureDefinition("start_stop", ValueKind.BOOLEAN),
         FeatureDefinition("timer", ValueKind.BOOLEAN),
-        FeatureDefinition("ignition_delay", ValueKind.NUMBER, "minutes"),
-        FeatureDefinition("shutdown_delay", ValueKind.NUMBER, "minutes"),
+        FeatureDefinition("ignition_delay", ValueKind.NUMBER, "seconds"),
+        FeatureDefinition("shutdown_delay", ValueKind.NUMBER, "seconds"),
         FeatureDefinition(
             "start_stop_negative_hysteresis", ValueKind.NUMBER, "celsius"
         ),

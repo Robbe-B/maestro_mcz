@@ -6,7 +6,7 @@ import contextlib
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from ..features.fan import (
+from ...features.fan import (
     FanCapabilities,
     FanModes,
     FanState,
@@ -14,13 +14,13 @@ from ..features.fan import (
     select_fan_capabilities,
     validate_fan_speed,
 )
-from ..features.types import FeatureDefinition
-from . import binding_types
-from .model_value_reader import get_response_value, read_response_value
-from .responses.model import SensorConfiguration, SensorConfigurationMultipleModes
+from ...features.types import FeatureDefinition
+from .. import binding_types
+from ..model_value_reader import get_response_value, read_response_value
+from ..responses.model import SensorConfiguration, SensorConfigurationMultipleModes
 
 if TYPE_CHECKING:
-    from .stove import CloudStove
+    from ..stove import CloudStove
 
 
 class CloudFan:

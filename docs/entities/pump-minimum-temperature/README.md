@@ -27,11 +27,15 @@ indication, see [Pump running](../pump-running/README.md).
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. BLE is an experimental M2 pilot; hardware
+compatibility is not verified. M1 remains Cloud-only.
 
 Offered when the model supplies this pump threshold setting and valid adjustment limits.
 The integration adds no
 tank-probe or numbered-installation restriction. It is not guaranteed on every HYDRO
 stove or offered as a general AIR feature.
+
+BLE uses the same whole-degree control and model limits, not a separate pump
+switch. Missing or stale readback prevents adjustment.

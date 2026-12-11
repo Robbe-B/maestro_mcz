@@ -2,9 +2,9 @@
 
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 
-from ..features.catalogue import ResolvedFeature
-from ..features.errors import FeatureUnavailable
-from ..features.fan import (
+from ...features.catalogue import ResolvedFeature
+from ...features.errors import FeatureUnavailable
+from ...features.fan import (
     Fan,
     FanCapabilities,
     FanModes,
@@ -13,8 +13,8 @@ from ..features.fan import (
     select_fan_capabilities,
     validate_fan_speed,
 )
-from ..features.types import validate_choice_value
-from .binding_types import BleFanBinding
+from ...features.types import validate_choice_value
+from ..binding_types import BleFanBinding
 from .readings import BleReading
 
 

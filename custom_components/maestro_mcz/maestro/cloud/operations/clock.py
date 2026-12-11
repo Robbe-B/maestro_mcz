@@ -6,19 +6,18 @@ from collections.abc import Callable
 from datetime import datetime, tzinfo
 from typing import TYPE_CHECKING
 
-from .binding_types import CloudClockBinding, ControlValueType
-from .model_value_reader import get_response_value
-from .requests.activate_program import ProgramCommand
-from .responses.model import SensorConfiguration
+from ...features.types import ClockCapabilities, ClockField
+from ..binding_types import CloudClockBinding
+from ..model_value_reader import get_response_value
+from ..requests.activate_program import ProgramCommand
+from ..responses.model import SensorConfiguration
 
 if TYPE_CHECKING:
-    from .stove import CloudStove
+    from ..stove import CloudStove
 
 
 class CloudClock:
     """Keep calendar fields and partial clock commands out of HA entities."""
-
-    _FIELDS = ("weekday", "year", "month", "day", "hour", "minute", "second", "am_pm")
 
     def __init__(
         self,
@@ -26,28 +25,24 @@ class CloudClock:
         binding: CloudClockBinding,
         command: SensorConfiguration,
         timezone: Callable[[], tzinfo],
+        capabilities: ClockCapabilities,
     ) -> None:
         self._stove = stove
         self.definition = binding.feature
         self._binding = binding
         self._command = command
         self._timezone = timezone
-        self._fields: dict[str, SensorConfiguration] = {}
+        self._fields: dict[ClockField, SensorConfiguration] = {}
         group = binding.sensor_set_config_name
         if group is None:
             return
-        for field in self._FIELDS:
-            name = getattr(binding, f"sensor_set_name_{field}")
+        for field in capabilities.fields:
+            suffix = "am_pm" if field == "afternoon" else field
+            name = getattr(binding, f"sensor_set_name_{suffix}")
             if name is None:
                 continue
             control = stove.find_control(group, name)
-            expected_type = (
-                ControlValueType.BOOLEAN if field == "am_pm" else ControlValueType.INT
-            )
-            if (
-                control is not None
-                and control.configuration.type == expected_type.value
-            ):
+            if control is not None:
                 self._fields[field] = control
 
     @property
@@ -62,10 +57,11 @@ class CloudClock:
     def writable(self) -> bool:
         return self.supported
 
-    def _read(self, field: str) -> int | None:
+    def _read(self, field: ClockField) -> int | None:
         if field not in self._fields:
             return None
-        name = getattr(self._binding, f"sensor_get_name_{field}")
+        suffix = "am_pm" if field == "afternoon" else field
+        name = getattr(self._binding, f"sensor_get_name_{suffix}")
         if name is None or not hasattr(self._stove.Status, name):
             return None
         value = get_response_value(
@@ -84,16 +80,21 @@ class CloudClock:
 
     @property
     def afternoon(self) -> bool | None:
-        value = self._read("am_pm")
+        value = self._read("afternoon")
         assert value is None or isinstance(value, bool)
         return value
 
     @property
     def value(self) -> datetime | None:
-        year, month, day, hour, minute, second = (
-            self._read(field)
-            for field in ("year", "month", "day", "hour", "minute", "second")
+        fields: tuple[ClockField, ...] = (
+            "year",
+            "month",
+            "day",
+            "hour",
+            "minute",
+            "second",
         )
+        year, month, day, hour, minute, second = (self._read(field) for field in fields)
         if not year or not month or not day or hour is None or minute is None:
             return None
         try:
@@ -116,7 +117,7 @@ class CloudClock:
             "hour": local.hour,
             "minute": local.minute,
             "second": local.second,
-            "am_pm": self.afternoon,
+            "afternoon": self.afternoon,
         }
         commands = [
             ProgramCommand(control.configuration.sensor_id, values[field])

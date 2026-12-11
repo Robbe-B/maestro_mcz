@@ -11,7 +11,6 @@ from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 
 from custom_components.maestro_mcz.maestro.ble import feature_bindings as ble_bindings
-from custom_components.maestro_mcz.maestro.ble import readings as ble_readings
 from custom_components.maestro_mcz.maestro.ble.binding_types import BleReadingBinding
 from custom_components.maestro_mcz.maestro.ble.ble_client import (
     MczBleClient,
@@ -31,7 +30,10 @@ from custom_components.maestro_mcz.maestro.ble.controller.mocked_controller impo
     parse_mocked_diagnostics,
 )
 from custom_components.maestro_mcz.maestro.ble.data import BleData
-from custom_components.maestro_mcz.maestro.ble.readings import BleReading
+from custom_components.maestro_mcz.maestro.ble.operations import (
+    readings as ble_readings,
+)
+from custom_components.maestro_mcz.maestro.ble.operations.readings import BleReading
 from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
 from custom_components.maestro_mcz.maestro.features.types import (
     FeatureDefinition,
@@ -705,7 +707,10 @@ async def test_missing_registers_never_turn_into_zeroes(
     await controller.async_stop()
 
 
-async def test_mocked_explicitly_rejects_writes(mocked_payload, mocked_identity):
+@pytest.mark.parametrize("multiple", [False, True])
+async def test_mocked_explicitly_rejects_writes(
+    mocked_payload, mocked_identity, multiple
+):
     """A register recording cannot quietly accept a command or mutate saved data."""
     # 1. Saved words are accessible, but there is no hardware or write simulation.
     recording = parse_mocked_diagnostics(mocked_payload, identity=mocked_identity)
@@ -715,7 +720,10 @@ async def test_mocked_explicitly_rejects_writes(mocked_payload, mocked_identity)
 
     # 2. Attempting to write through the common transport interface fails visibly.
     with pytest.raises(NotImplementedError, match="do not implement register writes"):
-        await controller.write_register(0x1000, 1)
+        if multiple:
+            await controller.write_registers(900, (0x0101, 2028, 0, 0x0500, 0x0101))
+        else:
+            await controller.write_register(0x1000, 1)
 
     # 3. The captured word and provenance are untouched.
     after = await controller.read_registers(0x1000, 1)
@@ -975,14 +983,19 @@ async def test_mocked_controller_reports_unusable_diagnostics_files(
     # 3. No successful controller or invented words are returned.
 
 
-async def test_real_ble_writes_require_verified_identity(mocked_identity):
+@pytest.mark.parametrize("multiple", [False, True])
+async def test_real_ble_writes_require_verified_identity(mocked_identity, multiple):
     """A controller must not submit a command until this physical stove has been identified."""
     # 1. Construction alone does not identify the physical stove.
     controller = MaestroBleController(mocked_identity, lambda: None)
     # 2. A command is rejected before reaching the underlying register client.
-    with patch.object(controller._client, "write_register") as write:
+    method = "write_registers" if multiple else "write_register"
+    with patch.object(controller._client, method) as write:
         with pytest.raises(MczBleConnectionError, match="identity"):
-            await controller.write_register(1022, 1)
+            if multiple:
+                await controller.write_registers(900, (0x0101, 2028, 0, 0x0500, 0x0101))
+            else:
+                await controller.write_register(1022, 1)
         write.assert_not_called()
     # 3. Supplied metadata is unchanged and no connection has been claimed.
     assert controller.identity == mocked_identity

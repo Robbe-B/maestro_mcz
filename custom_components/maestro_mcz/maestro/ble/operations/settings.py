@@ -2,18 +2,21 @@
 
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 
-from ..features.catalogue import (
+from ...features.catalogue import (
     ResolvedFeature,
     feature_instance_key,
     match_feature_entry,
 )
-from ..features.errors import FeatureUnavailable
-from ..features.types import (
+from ...features.errors import FeatureUnavailable
+from ...features.types import (
     ChoiceSetting,
+    NumericRange,
+    NumericSetting,
     Setting,
     validate_choice_value,
+    validate_numeric_value,
 )
-from .binding_types import BleSettingBinding
+from ..binding_types import BleSettingBinding
 from .readings import BleReading
 
 
@@ -60,6 +63,71 @@ def prepare_boolean_settings(
         if setting is not None:
             retained.remove(setting)
         prepared.append(setting or BleSetting(binding, connected, write))
+    return prepared
+
+
+class BleNumericSetting(BleSetting[float]):
+    """Validate model limits before the binding checks physical word precision."""
+
+    def __init__(
+        self,
+        binding: BleSettingBinding[float],
+        connected: Callable[[], bool],
+        write: Callable[[int, int], Awaitable[None]],
+        bounds: Callable[[], NumericRange | None],
+    ) -> None:
+        self._bounds = bounds
+        super().__init__(binding, connected, write)
+
+    @property
+    def bounds(self) -> NumericRange | None:
+        return self._bounds()
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.bounds is not None
+
+    async def set_value(self, value: float) -> None:
+        validate_numeric_value(value, self.bounds)
+        await super().set_value(value)
+
+
+def prepare_numeric_settings(
+    bindings: Sequence[BleSettingBinding[float]],
+    connected: Callable[[], bool],
+    write: Callable[[int, int], Awaitable[None]],
+    declarations: Sequence[ResolvedFeature[NumericSetting]],
+    previous: Iterable[NumericSetting],
+) -> list[BleNumericSetting]:
+    """Pair retained numeric caches with normalized model limits, not Cloud commands."""
+    retained = [item for item in previous if isinstance(item, BleNumericSetting)]
+    prepared: list[BleNumericSetting] = []
+    consumed: set[int] = set()
+    for binding in bindings:
+        setting = next((item for item in retained if item.binding == binding), None)
+        declaration = match_feature_entry(
+            declarations,
+            feature_instance_key(
+                binding.feature, binding.presentation_key, binding.identity_suffix
+            ),
+            consumed,
+        )
+
+        def read_bounds(
+            entry: ResolvedFeature[NumericSetting] | None = declaration,
+        ) -> NumericRange | None:
+            return (
+                entry.numeric.bounds
+                if entry is not None and entry.numeric is not None
+                else None
+            )
+
+        if setting is None:
+            setting = BleNumericSetting(binding, connected, write, read_bounds)
+        else:
+            retained.remove(setting)
+            setting._bounds = read_bounds
+        prepared.append(setting)
     return prepared
 
 

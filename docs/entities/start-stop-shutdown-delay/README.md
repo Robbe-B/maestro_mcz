@@ -28,9 +28,13 @@ not rounded.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. BLE is an experimental M2 pilot, not verified
+hardware compatibility or complete local control. M1 remains Cloud-only.
 
 Available when your model provides this setting and valid adjustment limits.
 The displayed limits come from your stove.
+
+BLE confirms changes through [normal updates](../../troubleshooting.md#bluetooth-pilot-and-recovery).
+Missing or stale readings prevent adjustment.

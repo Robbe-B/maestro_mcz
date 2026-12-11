@@ -55,7 +55,17 @@ and the [HYDRO room fan](#room-fan) use their existing speed and preset controls
 Silent applies to all room fans; changing a fan back to Auto, a numbered speed or
 Off clears Silent globally. The existing [climate entity](entities/climate/README.md)
 also supports Heat/Off, room temperature, the model-selected room target and presets.
-Water-temperature controls, schedule editing and clock controls remain Cloud-only.
+The existing [Tones](entities/tones/README.md) dropdown and the
+[ambient](entities/ambient-negative-hysteresis/README.md) and
+[eco start / stop](entities/start-stop-negative-hysteresis/README.md) hysteresis
+controls also work where the model provides their choices or limits.
+The [ignition](entities/ignition-delay/README.md) and
+[shutdown](entities/start-stop-shutdown-delay/README.md) standby-delay controls
+retain their whole-second settings and model limits over BLE.
+Eligible [HYDRO temperature margins](#water-temperature-margins) and
+[pump-on minimum temperature](entities/pump-minimum-temperature/README.md) also
+work. The existing [clock controls](#stove-clock) also work with complete
+model-supported clock settings. Water targets and schedule editing remain Cloud-only.
 Other stove readings, controls and consumption history are unavailable
 while BLE is active; Cloud requests for that stove pause.
 
@@ -87,7 +97,7 @@ There are no separate entities for each preset or each room-temperature setting.
 | [Manual power](entities/manual-power/README.md) | Dropdown for stove power, not fan speed |
 | [Start / stop](entities/start-stop/README.md) | Switch for eco start / stop, not main power |
 | [Timer](entities/timer/README.md) | Switch for the existing schedule, not a schedule editor |
-| [Ignition delay](entities/ignition-delay/README.md) / [Shutdown delay](entities/start-stop-shutdown-delay/README.md) | Two separate number controls |
+| [Ignition delay](entities/ignition-delay/README.md) / [Shutdown delay](entities/start-stop-shutdown-delay/README.md) | Two standby-delay controls in whole seconds |
 | Start / stop hysteresis: [negative](entities/start-stop-negative-hysteresis/README.md) / [positive](entities/start-stop-positive-hysteresis/README.md) | Two temperature-margin controls |
 | Ambient hysteresis: [negative](entities/ambient-negative-hysteresis/README.md) / [positive](entities/ambient-positive-hysteresis/README.md) | Two temperature-margin controls |
 | [Tones](entities/tones/README.md) | Sound-level dropdown |
@@ -125,6 +135,9 @@ Leave physical installation changes to your installer.
 Negative and positive hysteresis are the temperature margins below and above
 a target. They are separate number entities, not extra water heaters.
 Use your stove manual or installer to decide appropriate values.
+These controls also support experimental M2 BLE with the same model limits and
+0.1-degree steps. Their installation requirements still apply; saved model
+metadata alone does not confirm the connected equipment.
 
 | Water setting | Negative margin | Positive margin |
 |---|---|---|
@@ -205,6 +218,8 @@ Cloud only is the default. A saved mode does not prove a connection; see
 [Set system date & time](entities/set-system-date-time/README.md) is a synchronization
 button. [Date & time](entities/date-time/README.md) is a separate editable clock entity,
 disabled by default. Neither edits the stove's timer schedule.
+Both support experimental M2 BLE when the model provides complete clock settings,
+using Home Assistant's timezone. Synchronization happens only on request.
 
 ## Why entities differ between stoves
 
