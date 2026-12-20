@@ -19,7 +19,7 @@ reported. An unknown BLE mode makes only this sensor unavailable.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ✅ Experimental, after verified pairing and with Labs enabled |
+| M2 | ✅ | ✅ After verified pairing and with Labs enabled |
 
 ✅ Subject to the conditions below. M1 BLE is not supported.
 
@@ -27,8 +27,7 @@ Appears when the stove supplies this reading during setup. If it first becomes a
 later, reload the integration. Live connection loss makes the sensor unavailable.
 
 The [BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
-can update this same sensor on a verified M2 stove. Physical stove and adapter
-compatibility still need testing. Unknown modes are logged once per distinct
+can update this same sensor on a verified M2 stove. Unknown modes are logged once per distinct
 code; the original reading is retained in diagnostics. The screenshot shows the
 same sensor, not proof of a BLE connection.
 

@@ -401,6 +401,7 @@ def join_prepared_features(
     source: str,
     active_source: Callable[[], str | None],
     existing_source: str | None = None,
+    require_existing_readings: bool = False,
 ) -> None:
     """Compose supported families once for any owner of prepared operations.
 
@@ -429,19 +430,27 @@ def join_prepared_features(
             require_existing=declared,
         )
 
-    join(catalogue.readings, prepared.readings, resources.readings, compose_reading)
+    join(
+        catalogue.readings,
+        prepared.readings,
+        resources.readings,
+        compose_reading,
+        declared=require_existing_readings,
+    )
     join(catalogue.updates, prepared.updates, resources.updates, compose_reading)
     join(
         catalogue.system_info,
         prepared.system_info,
         resources.system_info,
         compose_reading,
+        declared=require_existing_readings,
     )
     join(
         catalogue.binary_readings,
         prepared.binary_readings,
         resources.binary_readings,
         compose_reading,
+        declared=require_existing_readings,
     )
     join(
         catalogue.switches,

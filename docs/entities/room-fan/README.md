@@ -26,8 +26,7 @@ airflow.
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. BLE is an experimental M2 pilot, not verified
-hardware compatibility or complete local stove control.
+✅ Subject to the model and reading conditions below.
 
 Available when the model offers an enabled room-fan setting. Unlike the
 [AIR fan controls](../fans/README.md), it does not depend on matching a climate preset.

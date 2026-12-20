@@ -258,7 +258,7 @@ class MCZConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_bluetooth(
         self, discovery_info: BluetoothServiceInfoBleak
     ) -> ConfigFlowResult:
-        """Ignore experimental discovery before any account or hardware activity."""
+        """Gate discovery before any account or hardware activity."""
         if not async_is_preview_feature_enabled(self.hass, DOMAIN, PREVIEW_BLE_PAIRING):
             return self.async_abort(reason="ble_disabled")
         self._ble_unsubscribe = async_subscribe_preview_feature(
@@ -820,7 +820,7 @@ class MczOptionsFlow(OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Let the user choose a saved stove even while the Labs pilot is off."""
+        """Let the user choose a saved stove even while Labs is off."""
         entry = self.hass.config_entries.async_get_entry(self._config_entry_id)
         if entry is None:
             return self.async_abort(reason="ble_account_changed")

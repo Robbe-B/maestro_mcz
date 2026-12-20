@@ -81,6 +81,7 @@ def _connection_diagnostics(
         if state is not None and state.phase == "checking_cloud"
         else None,
         "retry_in_seconds": max(0, state.retry_at - now) if state is not None else None,
+        "ble_retry_blocked": state.blocked if state is not None else None,
         "cloud_retry_in_seconds": max(0, coordinator.cloud_retry_at - now),
         "cloud_reauthentication_pending": coordinator.cloud_auth_failed,
         "recovery_observation": {
@@ -133,9 +134,9 @@ def _ble_diagnostics(
         registers = data.registers + information.registers
         if data.captured_at is not None:
             decoded = {
-                **_decoded_readings(state.readings, data),
-                **_decoded_readings(state.binary_readings, data),
-                **_decoded_readings(state.system_info, information),
+                **_decoded_readings(state.features.readings, data),
+                **_decoded_readings(state.features.binary_readings, data),
+                **_decoded_readings(state.features.system_info, information),
             }
             snapshot = {
                 "captured_at": data.captured_at.isoformat(),

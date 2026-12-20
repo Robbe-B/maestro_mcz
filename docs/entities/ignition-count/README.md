@@ -18,7 +18,7 @@ ignitions since Home Assistant started.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ✅ Experimental, after verified pairing |
+| M2 | ✅ | ✅ After verified pairing |
 
 ✅ Subject to the conditions below. M1 remains Cloud-only.
 
@@ -30,4 +30,4 @@ offline, but not during a cloud or statistics-request failure.
 With the [M2 BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs),
 the same sensor reads the current stove total, including zero. It follows the
 Bluetooth updates and becomes unavailable if that reading is stale or disconnected.
-Hardware compatibility remains experimental; the sensor cannot reset the total.
+the sensor cannot reset the total.

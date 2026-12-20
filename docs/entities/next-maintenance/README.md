@@ -19,7 +19,7 @@ Negative hours mean servicing is overdue; this is not a lifetime operating total
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ✅ Experimental, after verified pairing |
+| M2 | ✅ | ✅ After verified pairing |
 
 ✅ Subject to the conditions below. M1 remains Cloud-only.
 
@@ -28,8 +28,7 @@ sensor unavailable.
 
 With the [M2 BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs),
 the same sensor reports whole remaining hours, including negative overdue hours.
-Partial hours are discarded. Stale readings become unavailable; hardware
-compatibility remains experimental.
+Partial hours are discarded. Stale readings become unavailable.
 
 It cannot reset the service reminder. Follow the service intervals in your manual even
 if this reading is missing.

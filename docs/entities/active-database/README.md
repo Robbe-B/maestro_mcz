@@ -26,8 +26,8 @@ Appears after a usable name is received or identified, including on a later upda
 without reloading. Not every identifier can be translated into a name. Enabled by
 default for history; live connection loss makes it unavailable.
 
-Experimental M2 BLE refreshes the reported name when connecting and hourly while
-connected, even if automatic live polling is disabled. Hardware compatibility
-still needs testing; blank names and untranslated numeric identifiers stay unavailable.
+M2 BLE refreshes the reported name when connecting and hourly while
+connected, even if automatic live polling is disabled. Blank names and
+untranslated numeric identifiers stay unavailable.
 
 This entity cannot select, edit or download settings databases.

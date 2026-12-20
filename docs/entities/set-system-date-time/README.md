@@ -34,9 +34,9 @@ timer.
 Available when your model provides stove-clock settings; enabled by default. Only
 supported clock components are sent. M1 clock controls do not include seconds.
 
-Experimental M2 BLE uses the same clock operation as [Date & time](../date-time/README.md)
+M2 BLE uses the same clock operation as [Date & time](../date-time/README.md)
 and requires complete model-supported clock settings and fresh Bluetooth readback.
 It copies Home Assistant's time, including seconds, only when you press the button;
 it never synchronizes automatically. BLE accepts years **2000–2099**, preserves
 the clock-display format and leaves daylight-saving settings unchanged. Check the
-physical clock after a command; hardware compatibility still needs testing.
+physical clock after a command.

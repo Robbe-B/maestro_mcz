@@ -68,49 +68,12 @@ After correcting a connection problem, try reloading the account entry from **Se
 
 ### Bluetooth pilot and recovery
 
-The pilot is experimental. With BLE connected, the standalone
-**Ambient temperature**, **Exhaust temperature**, **Board temperature**,
-**Auger screw speed**, **Exhaust fan speed** and **Current mode** sensors, limited
-[Current state](entities/current-state/README.md) and the **Alarm** warning
-and the [lifetime totals](entities.md#lifetime-statistics) and
-[Next maintenance](entities/next-maintenance/README.md) countdown are supported,
-along with [Motherboard firmware](entities/motherboard-firmware/README.md) and
-[Active database](entities/active-database/README.md) and
-[Panel firmware](entities/panel-firmware/README.md). The existing
-[Start / stop](entities/start-stop/README.md) eco switch and
-[Timer](entities/timer/README.md) saved-schedule switch also work on supported models,
-as does the [Manual power](entities/manual-power/README.md) dropdown with model-declared levels.
-Model-supported [AIR fans](entities/fans/README.md) and the
-[HYDRO room fan](entities/room-fan/README.md) use the same existing fan controls.
-Silent applies to all room fans and can make them unavailable until it is left;
-fan commands for Auto, numbered speeds or Off clear it globally.
-The existing [climate control](entities/climate/README.md) also supports Heat/Off,
-room temperature, the model-selected target and presets. Its display follows
-reported state, not just command acknowledgements. Unknown or stale power readings
-prevent a power command. Schedule editing and water targets still
-require Cloud. Information readings refresh on connection and hourly.
-The existing [Tones](entities/tones/README.md) dropdown and the
-[ambient](entities/ambient-negative-hysteresis/README.md) and
-[eco start / stop](entities/start-stop-negative-hysteresis/README.md) hysteresis
-controls also work when the model declares their choices and limits. Missing or
-stale BLE readings make these controls unavailable; old Cloud values cannot
-authorize a command.
-The [ignition](entities/ignition-delay/README.md) and
-[shutdown](entities/start-stop-shutdown-delay/README.md) standby delays also work
-in whole seconds. BLE reads these two settings together in a separate small read
-on each normal update; it does not display a requested value as confirmed before
-readback. This is a narrow exception to the usual full-block reads.
-Eligible [HYDRO temperature margins](entities.md#water-temperature-margins) and
-[pump-on minimum temperature](entities/pump-minimum-temperature/README.md) also
-work, using the existing normal updates without extra reads.
-The existing [clock controls](entities.md#stove-clock) also work with complete
-model-supported clock settings and fresh Bluetooth readback. They use Home
-Assistant's timezone and do not synchronize automatically. If a clock command
-fails, check the physical stove before retrying; an acknowledgment can be lost
-after the command reaches it.
-Other stove entities and consumption history are unavailable rather than
-being kept on stale Cloud values. Cloud uploads and requests for that stove
-pause, so the official app loses remote status and control too.
+Read the shared [BLE support and limits](configuration.md#ble-support-and-limits)
+and [supported feature list](entities.md#reading-the-support-tables) first.
+Feature pages explain which readings or commands require fresh data. Missing
+or stale BLE observations cannot authorize commands using older Cloud values.
+If a clock command fails, check the physical stove before retrying: a reply can
+be lost after the command reaches it.
 
 To restore normal operation, open the account's **Configure** action, select the
 stove and save **Cloud only**. This works even with Labs off. Cloud can resume
@@ -123,12 +86,8 @@ or reload the integration. Resolve any Bluetooth adapter or proxy trouble first.
 If Home Assistant still cannot reload the account, restart Home Assistant.
 Retrying reload alone is not guaranteed to clear a failed disconnection.
 
-Cloud-first mode briefly disconnects BLE every five minutes to check for Cloud
-recovery. Expect a possible temperature interruption of up to a minute during
-each check. Recovery needs the Cloud to report the stove connected and two
-distinct updates newer than the pre-disconnection update. Repeated unchanged
-replies do not count. This timing and freshness check are assumptions awaiting
-hardware tests, not guarantees. Retry waits grow from 30 seconds to five minutes.
+Cloud-first mode temporarily disconnects BLE to check Cloud recovery, which can
+interrupt temperature readings. See [recovery timing and assumptions](configuration.md#pilot-timing-and-recovery).
 
 The selected mode is the saved preference; the effective mode reflects Labs and
 pairing eligibility. Neither replaces the actual connection indicators.
@@ -195,7 +154,7 @@ available without a separate tank-temperature sensor.
 The model must also provide the particular setting or reading; the installation
 number alone does not guarantee every entity.
 
-The existing HYDRO hysteresis numbers support experimental M2 BLE with their
+The existing HYDRO hysteresis numbers support M2 BLE with their
 normal 0.1-degree steps. Pump-on minimum temperature retains its one-degree step
 and model requirements. Water targets remain Cloud-only.
 If BLE starts with only saved model metadata, installation-dependent controls
@@ -321,7 +280,7 @@ its other raw fields do not grant additional controls.
 [Supported BLE observations and lifetime totals](entities.md#reading-the-support-tables),
 including the maintenance countdown, are interpreted;
 the remaining raw values are retained for diagnosis, not exposed as additional sensors.
-These reads are experimental and still need confirmation on physical stoves.
+The shared [BLE support and limits](configuration.md#ble-support-and-limits) apply.
 If any requested block fails, the whole live update becomes unavailable.
 Successfully collected blocks keep their own capture times in diagnostics;
 a newer block does not make an older reading fresh.

@@ -38,8 +38,7 @@ levels, not measured airflow.
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. BLE is an experimental M2 pilot, not verified
-hardware compatibility or complete local stove control.
+✅ Subject to the model and reading conditions below.
 
 Your model and current stove preset determine which fans, speed levels and presets are
 available. A missing or disabled fan setting for that mode makes the fan unavailable.

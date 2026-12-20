@@ -44,9 +44,7 @@ presets may not work; use Manual or Auto if that happens.
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ✅ |
 
-✅ Subject to your model's controls and the conditions below. BLE remains an
-[experimental M2 pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs);
-hardware compatibility and recovery still need testing.
+✅ Subject to your model's controls and the conditions below.
 
 BLE uses this same entity for Heat/Off, room temperature, the selected room target
 and your model's presets. A successful command does not mean ignition or shutdown

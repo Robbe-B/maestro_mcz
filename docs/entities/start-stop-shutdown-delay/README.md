@@ -30,8 +30,7 @@ not rounded.
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. BLE is an experimental M2 pilot, not verified
-hardware compatibility or complete local control. M1 remains Cloud-only.
+✅ Subject to the model and reading conditions below. M1 remains Cloud-only.
 
 Available when your model provides this setting and valid adjustment limits.
 The displayed limits come from your stove.

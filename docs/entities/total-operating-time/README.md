@@ -18,7 +18,7 @@ displays whole hours while preserving finer detail when supplied.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ✅ Experimental, after verified pairing |
+| M2 | ✅ | ✅ After verified pairing |
 
 ✅ Subject to the conditions below. M1 remains Cloud-only.
 
@@ -30,6 +30,5 @@ offline, but not during a cloud or statistics-request failure.
 With the [M2 BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs),
 the same sensor reports whole hours, including zero, from Bluetooth updates.
 It becomes unavailable when its reading is stale or disconnected.
-Hardware compatibility remains experimental.
 
 This is not a live session timer and cannot be reset from this sensor.

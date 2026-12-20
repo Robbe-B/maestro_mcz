@@ -455,7 +455,7 @@ ENTITY_DESCRIPTIONS = {
     ),
     "motherboard_firmware": StoveEntityDescription(
         identity_suffix="sm_vs_app",
-        name="Motherboard firmware",
+        name="Board firmware",
         translation_key="motherboard_firmware",
         unit=None,
         display_precision=None,

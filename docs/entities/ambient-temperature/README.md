@@ -22,7 +22,7 @@ room target through [Stove climate control](../climate/README.md), when offered.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ✅ Experimental, after verified pairing and with Labs enabled |
+| M2 | ✅ | ✅ After verified pairing and with Labs enabled |
 
 ✅ Subject to the conditions below. M1 BLE is not supported.
 
@@ -30,9 +30,7 @@ Appears when the stove supplies this reading during setup. If it first becomes a
 later, reload the integration. Live connection loss makes the sensor unavailable.
 
 The [BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
-can update this standalone sensor on a verified M2 stove. The reading's decoding
-is established, but physical stove and adapter compatibility still need testing.
-It does not establish a thermostat source or enable the climate control.
+can update this standalone sensor on a verified M2 stove. It does not establish a thermostat source or enable the climate control.
 [Current mode](../current-mode/README.md), limited [Current state](../current-state/README.md)
 and [Alarm](../alarm/README.md) are
 also read-only BLE observations.

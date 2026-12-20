@@ -13,7 +13,7 @@ and saved the link for an M2 stove.
 *Home Assistant dark-theme example with sample data.*
 
 The screenshot shows an inactive connection. **Connected** means the integration
-owns a live Bluetooth link for the experimental pilot.
+owns a live Bluetooth link.
 Saving Bluetooth details, seeing a nearby stove or completing the setup check
 does not mean it is connected.
 It stays available when the cloud fails so you can still see this distinction.
@@ -32,7 +32,7 @@ work while BLE is active, including the maintenance countdown.
 Current mode is an observation, not preset or control support. Other stove readings and all commands are
 unavailable; Cloud updates, history and statistics pause, and the official app
 loses remote status and control. A Connected indicator does not establish that
-every reading is supported or fresh. Hardware compatibility is unverified.
+every reading is supported or fresh.
 See [connection modes and recovery checks](../../configuration.md#pilot-timing-and-recovery).
 
 The [Integration to cloud connection](../cloud-connection-status/README.md)
