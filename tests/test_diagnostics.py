@@ -3,6 +3,7 @@
 import json
 from copy import deepcopy
 from dataclasses import asdict
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
@@ -15,6 +16,54 @@ from custom_components.maestro_mcz.const import (
 from custom_components.maestro_mcz.diagnostics import async_get_config_entry_diagnostics
 from custom_components.maestro_mcz.maestro.cloud.responses.stove_info import StoveInfo
 from custom_components.maestro_mcz.maestro.cloud.stove import CloudStove
+from custom_components.maestro_mcz.maestro.features.updates import FirmwareInfo
+
+
+@pytest.mark.parametrize("success", [True, False])
+async def test_firmware_diagnostics_distinguishes_missing_versions_from_failed_checks(
+    hass, entry, coordinator, stove, controller, success
+):
+    """Expose independent firmware evidence without borrowing Status values or fetching data."""
+    # 1. One component lacks a candidate; a later failure must retain the capture time.
+    captured_at = datetime(2020, 1, 2, 12, tzinfo=UTC)
+    provider = stove._cloud_provider
+    provider.firmware = {
+        "board": FirmwareInfo("2.0", None, None, None, captured_at),
+        "panel": FirmwareInfo("2.0", "3.0", None, 4, captured_at),
+    }
+    provider.firmware_updated_at = captured_at
+    provider.firmware_update_success = success
+    provider.firmware_attempted_at = captured_at
+    provider.firmware_result = "success" if success else "connection_failed"
+    provider.firmware_failed_request = None if success else "board_detail"
+    provider.firmware_current_groups = ("board", "panel")
+    provider.firmware_latest_groups = ("board", "panel")
+    controller.supports_firmware_metadata = True
+    requests = list(controller.mock_calls)
+
+    # 2. Export only the cached metadata through the ordinary Cloud diagnostics.
+    report = await async_get_config_entry_diagnostics(hass, entry)
+    firmware = report["devices"]["Living Room"]["cloud"]["firmware"]
+
+    # 3. Missing Board data and acquisition failure remain independently visible.
+    assert firmware["last_update_success"] is success
+    assert firmware["last_successful_update"] == captured_at.isoformat()
+    assert firmware["values"]["board"]["installed_version"] == "2.0"
+    assert firmware["values"]["board"]["latest_version"] is None
+    assert firmware["values"]["panel"]["latest_version"] == "3.0"
+    assert firmware["values"]["panel"]["captured_at"] == captured_at.isoformat()
+    assert firmware["components"]["board"]["unavailable_reason"] == (
+        None if success else "check_failed"
+    )
+    assert firmware["components"]["board"]["available"] is success
+    assert firmware["components"]["board"]["update_status_unknown_reason"] == (
+        "missing_latest_version" if success else "check_failed"
+    )
+    assert firmware["components"]["panel"]["available"] is success
+    assert firmware["last_result"] == ("success" if success else "connection_failed")
+    assert firmware["failed_request"] == (None if success else "board_detail")
+    assert controller.mock_calls == requests
+    json.dumps(report)
 
 
 async def test_diagnostics_redaction_and_round_trip(
@@ -44,6 +93,11 @@ async def test_diagnostics_redaction_and_round_trip(
     for key in ("sm_sn", "ssid_wifi", "pwd_wifi", "mac_wifi"):
         assert cloud["Status"][key] == REDACTED
     assert cloud["State"]["temp_amb_install"] == 20.5
+    assert cloud["firmware"]["last_update_success"] is False
+    assert cloud["firmware"]["values"] is None
+    assert cloud["firmware"]["last_successful_update"] is None
+    assert cloud["firmware"]["last_attempt"] is None
+    assert cloud["firmware"]["last_result"] is None
     assert device["model"]["definition"]["model_name"] == "Synthetic Air Stove"
     assert list(device) == ["identity", "model", "connection", "cloud", "ble"]
     assert "Model" not in cloud

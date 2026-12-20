@@ -115,6 +115,11 @@ class MockedController(MaestroControllerInterface):
         """Returns the current authentication state."""
         return self._is_authenticated
 
+    @property
+    def supports_firmware_metadata(self) -> bool:
+        """Diagnostics recordings contain no live firmware catalogue."""
+        return False
+
     async def make_request(
         self,
         method: str,

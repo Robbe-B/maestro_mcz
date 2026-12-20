@@ -215,6 +215,9 @@
     "counters_invalid_response": {
       "message": "Il servizio Maestro ha restituito statistiche della stufa non valide"
     },
+    "firmware_invalid_auth": {"message": "Autenticazione non riuscita durante il recupero delle informazioni sul firmware"},
+    "firmware_cannot_connect": {"message": "Impossibile recuperare le informazioni sul firmware: {error}"},
+    "firmware_invalid_response": {"message": "Il servizio Maestro ha restituito informazioni sul firmware non valide"},
     "consumption_invalid_auth": {
       "message": "Autenticazione non riuscita durante il recupero dello storico dei consumi"
     },
@@ -226,6 +229,10 @@
     }
   },
   "entity": {
+    "update": {
+      "board_firmware": {"name": "Firmware della scheda"},
+      "panel_firmware": {"name": "Firmware del pannello"}
+    },
     "water_heater": {
       "heating_water": {"name": "Acqua di riscaldamento", "state": {"on": "Acceso", "off": "Spento"}},
       "domestic_hot_water": {"name": "Acqua calda sanitaria", "state": {"on": "Acceso", "off": "Spento"}},

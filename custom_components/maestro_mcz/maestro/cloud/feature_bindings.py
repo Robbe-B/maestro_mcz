@@ -1,6 +1,6 @@
 """Supported Cloud fields and commands, in model-matching priority order."""
 
-from ..features.definitions import FEATURES
+from ..features.definitions import BOARD_UPDATE, FEATURES, PANEL_UPDATE
 from ..features.installation import InstallationSupport
 from .binding_types import (
     CloudActionBinding,
@@ -12,6 +12,7 @@ from .binding_types import (
     CloudClockSyncBinding,
     CloudCounterBinding,
     CloudFanBinding,
+    CloudFirmwareBinding,
     CloudInstallationRule,
     CloudNumericSettingBinding,
     CloudPowerBinding,
@@ -22,6 +23,16 @@ from .binding_types import (
     CloudWaterHeaterBinding,
     StoveGeneration,
 )
+
+# Docs: docs/entities/firmware-updates/README.md
+BOARD_FIRMWARE = CloudFirmwareBinding(
+    feature=BOARD_UPDATE, binding_id="board_update", group="board"
+)
+# Docs: docs/entities/firmware-updates/README.md
+PANEL_FIRMWARE = CloudFirmwareBinding(
+    feature=PANEL_UPDATE, binding_id="panel_update", group="panel"
+)
+FIRMWARE_UPDATES = (BOARD_FIRMWARE, PANEL_FIRMWARE)
 
 CURRENT_STATE_ALIASES = {
     "attesa allarme sicurezze": "safety-alarm-wait",

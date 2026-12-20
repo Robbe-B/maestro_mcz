@@ -30,6 +30,8 @@ from .coordinator import (
 )
 from .maestro.ble.data import SERIAL_REGISTER, SERIAL_WORD_COUNT, BleData
 from .maestro.ble.operations.readings import BleReading
+from .maestro.cloud.operations.updates import supports_firmware_updates
+from .maestro.cloud.stove import CloudStove
 from .maestro.diagnostics_formats import CURRENT_DIAGNOSTICS_VERSION
 from .maestro.feature_mappings import ConfiguredFeature
 from .maestro.features.types import FeatureValue, Reading
@@ -172,6 +174,119 @@ def _ble_diagnostics(
     }
 
 
+def _firmware_observation_fields(
+    group: str | None, version: str | None, firmware_name: str | None
+) -> dict[str, Any]:
+    """Limit diagnostic text explicitly while retaining normal protocol values verbatim."""
+    fields = {"Group": group, "Version": version, "FirmwareName": firmware_name}
+    return {
+        **{
+            key: value[:256] if value is not None else None
+            for key, value in fields.items()
+        },
+        "truncated_fields": [
+            key
+            for key, value in fields.items()
+            if value is not None and len(value) > 256
+        ],
+    }
+
+
+def _firmware_diagnostics(stove: CloudStove) -> dict[str, Any]:
+    """Explain cached component availability without exposing request addresses or payloads."""
+    provider = stove._cloud_provider
+    supported = supports_firmware_updates(stove)
+    components = {}
+    for group in ("board", "panel"):
+        value = provider.firmware.get(group)
+        reason = None
+        if not provider.live_enabled:
+            reason = "cloud_inactive"
+        elif not supported:
+            reason = "unsupported_model_or_controller"
+        elif not provider.firmware_update_success:
+            reason = (
+                "check_in_progress"
+                if provider.firmware_result == "in_progress"
+                else "check_failed"
+                if provider.firmware_attempted_at is not None
+                else "not_checked"
+            )
+        elif group not in provider.firmware_current_groups:
+            reason = "missing_current_component"
+        elif value is None or value.installed_version is None:
+            reason = "missing_installed_version"
+        update_reason = None
+        if reason is None:
+            if value is not None and value.no_applicable_update:
+                update_reason = None
+            elif group not in provider.firmware_latest_groups:
+                update_reason = "missing_latest_component"
+            elif value is not None and value.latest_version is None:
+                update_reason = "missing_latest_version"
+        components[group] = {
+            "available": reason is None,
+            "unavailable_reason": reason,
+            "update_status_unknown_reason": reason or update_reason,
+            "update_available": (
+                value.effective_latest_version != value.installed_version
+                if reason is None and update_reason is None and value is not None
+                else None
+            ),
+            "effective_latest_version": value.effective_latest_version
+            if reason is None and value is not None
+            else None,
+            "latest_version_derivation": "no_applicable_update"
+            if reason is None and value is not None and value.no_applicable_update
+            else None,
+            "current_component_observed": group in provider.firmware_current_groups,
+            "latest_component_observed": group in provider.firmware_latest_groups,
+        }
+    return {
+        "last_update_success": provider.firmware_update_success,
+        "last_attempt": provider.firmware_attempted_at.isoformat()
+        if provider.firmware_attempted_at is not None
+        else None,
+        "last_result": provider.firmware_result,
+        "failed_request": provider.firmware_failed_request
+        if provider.firmware_result not in (None, "success", "in_progress")
+        else None,
+        "components": components,
+        "latest_response": {
+            "captured_at": provider.firmware_updated_at.isoformat(),
+            "stale": not provider.firmware_update_success or not provider.live_enabled,
+            "record_count": provider.firmware_latest_observation_count,
+            "truncated": (
+                provider.firmware_latest_observation_count is not None
+                and provider.firmware_latest_observation_count
+                > len(provider.firmware_latest_observations)
+            ),
+            "records": [
+                _firmware_observation_fields(
+                    observation.group,
+                    observation.version,
+                    observation.firmware_name,
+                )
+                for observation in provider.firmware_latest_observations
+            ],
+        }
+        if provider.firmware_updated_at is not None
+        else None,
+        "values": {
+            group: {
+                **dataclasses.asdict(value),
+                "captured_at": value.captured_at.isoformat(),
+            }
+            for group, value in provider.firmware.items()
+        }
+        if provider.firmware_updated_at is not None
+        else None,
+        "last_successful_update": provider.firmware_updated_at.isoformat()
+        if provider.firmware_updated_at is not None
+        else None,
+    }
+
+
 def _cloud_diagnostics(
     coordinator: MczAccountCoordinator, shared_stove: MaestroStove
 ) -> dict[str, Any] | None:
@@ -218,6 +333,7 @@ def _cloud_diagnostics(
         if provider.counters_updated_at is not None
         else None,
     }
+    cloud["firmware"] = _firmware_diagnostics(stove)
     return async_redact_data(cloud, DATA_FIELDS_TO_REDACT)
 
 

@@ -215,6 +215,9 @@
     "counters_invalid_response": {
       "message": "Der Maestro-Dienst hat ungültige Ofenstatistiken zurückgegeben"
     },
+    "firmware_invalid_auth": {"message": "Authentifizierung beim Abrufen der Firmware-Informationen fehlgeschlagen"},
+    "firmware_cannot_connect": {"message": "Firmware-Informationen konnten nicht abgerufen werden: {error}"},
+    "firmware_invalid_response": {"message": "Der Maestro-Dienst hat ungültige Firmware-Informationen zurückgegeben"},
     "consumption_invalid_auth": {
       "message": "Authentifizierung beim Abrufen des Verbrauchsverlaufs fehlgeschlagen"
     },
@@ -226,6 +229,10 @@
     }
   },
   "entity": {
+    "update": {
+      "board_firmware": {"name": "Platinen-Firmware"},
+      "panel_firmware": {"name": "Bedienfeld-Firmware"}
+    },
     "water_heater": {
       "heating_water": {"name": "Heizwasser", "state": {"on": "Ein", "off": "Aus"}},
       "domestic_hot_water": {"name": "Brauchwarmwasser", "state": {"on": "Ein", "off": "Aus"}},

@@ -23,6 +23,15 @@ class StoveGeneration(Enum):
     M2_PLUS = 2
 
 
+@dataclass(frozen=True, kw_only=True)
+class CloudFirmwareBinding:
+    """Select one explicitly reported firmware group, not a Status diagnostic alias."""
+
+    feature: FeatureDefinition
+    binding_id: str
+    group: str
+
+
 class CloudResponseSource(Enum):
     """Select the single cached API response supplying a feature reading."""
 

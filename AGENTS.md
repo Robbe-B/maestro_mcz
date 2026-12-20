@@ -112,6 +112,13 @@ and comments that merely restate the code.
   changing metadata or timezone genuinely require them. Runtime injects timezone.
 - `cloud/account.py` owns account discovery, linked stoves and account-wide
   refresh failures. Live refresh never fetches history or lifetime counters.
+  M2 firmware metadata also uses independent native acquisition, daily and on
+  explicit entity refresh, with the same Cloud admission and joined cancellation.
+  `cloud/operations/updates.py` reads the provider's complete cached board/panel
+  snapshot through the ordinary `stove.features.updates` family. Versions and
+  translated release descriptions are read-only; no installation, confirmation
+  endpoint or BLE fallback is implemented. Do not equate API panel firmware with
+  the connection-module diagnostic or infer semantic version ordering.
   A per-stove native HA counter acquisition coordinator owns hourly scheduling,
   debounce, retries and errors without blocking live updates or commands. It only
   fetches into Cloud's provider cache and has one publication bridge to the main

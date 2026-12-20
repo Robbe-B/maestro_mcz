@@ -10,6 +10,8 @@ OPERATING_MODE = FeatureDefinition("operating_mode", ValueKind.TEXT)
 CLOCK = FeatureDefinition("clock", ValueKind.DATETIME)
 ALARM_RESET = FeatureDefinition("alarm_reset", ValueKind.BOOLEAN)
 ROOM_CLIMATE = FeatureDefinition("room_climate", ValueKind.COMPOSITE)
+BOARD_UPDATE = FeatureDefinition("board_update", ValueKind.COMPOSITE)
+PANEL_UPDATE = FeatureDefinition("panel_update", ValueKind.COMPOSITE)
 
 SCALAR_FEATURES = {
     definition.key: definition
@@ -94,6 +96,8 @@ FEATURES = {
             CLOCK,
             ALARM_RESET,
             ROOM_CLIMATE,
+            BOARD_UPDATE,
+            PANEL_UPDATE,
             FeatureDefinition("clock_sync", ValueKind.DATETIME),
             FeatureDefinition("heating_water_setpoint", ValueKind.NUMBER, "celsius"),
             FeatureDefinition(

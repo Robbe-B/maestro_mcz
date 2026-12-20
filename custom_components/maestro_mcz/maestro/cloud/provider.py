@@ -4,8 +4,17 @@ import asyncio
 import logging
 from collections.abc import Callable
 from datetime import datetime
+from urllib.parse import quote
 
 from ..features.errors import FeatureUnavailable
+from ..features.updates import FirmwareInfo
+from .const import (
+    CURRENT_FIRMWARE_URL,
+    FIRMWARE_DETAIL_URL,
+    FIRMWARE_LABELS_URL,
+    FIRMWARE_LANGUAGES,
+    LATEST_FIRMWARE_URL,
+)
 from .controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
@@ -13,6 +22,12 @@ from .controller.controller import (
 from .controller.controller_interface import MaestroControllerInterface
 from .requests.activate_program import ProgramCommand
 from .responses.counters import Counters
+from .responses.firmware import (
+    FirmwareDetail,
+    FirmwareVersion,
+    parse_firmware_labels,
+    parse_firmware_versions,
+)
 from .responses.model import SensorConfiguration
 from .responses.state import State
 from .responses.status import Status
@@ -59,6 +74,148 @@ class CloudStoveProvider:
         self.counters: Counters | None = None
         self.counters_updated_at: datetime | None = None
         self.counters_update_success = False
+        self.firmware: dict[str, FirmwareInfo] = {}
+        self.firmware_updated_at: datetime | None = None
+        self.firmware_update_success = False
+        self.firmware_attempted_at: datetime | None = None
+        self.firmware_result: str | None = None
+        self.firmware_failed_request: str | None = None
+        self.firmware_current_groups: tuple[str, ...] = ()
+        self.firmware_latest_groups: tuple[str, ...] = ()
+        self.firmware_latest_observations: tuple[FirmwareVersion, ...] = ()
+        self.firmware_latest_observation_count: int | None = None
+
+    @property
+    def supports_firmware_metadata(self) -> bool:
+        return self._controller.supports_firmware_metadata
+
+    async def async_refresh_firmware(
+        self, now: Callable[[], datetime], *, language: str = "en-us"
+    ) -> None:
+        """Publish one complete read-only snapshot, preserving its original capture time.
+
+        Each request is admitted separately: a disabled Cloud path cannot continue
+        to the next endpoint. Descriptions are translation keys, never raw notes.
+        No installation or confirmation endpoint is part of this acquisition.
+        """
+        completed = False
+        self.firmware_attempted_at = now()
+        self.firmware_result = "in_progress"
+        self.firmware_failed_request = "current"
+
+        async def get(url: str) -> object:
+            if not self.live_enabled or not self.supports_firmware_metadata:
+                raise FeatureUnavailable("Cloud firmware information is inactive")
+            reply = await self._controller.make_request("GET", url)
+            if not self.live_enabled:
+                raise FeatureUnavailable("Cloud firmware information is inactive")
+            return reply
+
+        try:
+            language = FIRMWARE_LANGUAGES.get(
+                language.lower().replace("_", "-").split("-")[0], "en-us"
+            )
+            device_id = quote(self._device_id, safe="")
+            current = parse_firmware_versions(
+                await get(f"{CURRENT_FIRMWARE_URL}/{device_id}")
+            )
+            self.firmware_failed_request = "latest"
+            latest = parse_firmware_versions(
+                await get(f"{LATEST_FIRMWARE_URL}/{device_id}")
+            )
+            versions = {item.group: item for item in latest}
+            installed = {item.group: item for item in current}
+            details: dict[str, FirmwareDetail] = {}
+            for group in ("board", "panel"):
+                candidate = versions.get(group)
+                if candidate is not None and candidate.firmware_name is not None:
+                    self.firmware_failed_request = f"{group}_detail"
+                    detail = FirmwareDetail.parse(
+                        await get(
+                            f"{FIRMWARE_DETAIL_URL}/"
+                            f"{quote(self._sensor_set_type_id, safe='')}/"
+                            f"{quote(candidate.firmware_name, safe='')}"
+                        )
+                    )
+                    details[group] = detail
+            self.firmware_failed_request = "translations"
+            labels = (
+                parse_firmware_labels(
+                    await get(
+                        f"{FIRMWARE_LABELS_URL}/{quote(language, safe='')}"
+                        "?fallbacklang=en-us"
+                    )
+                )
+                if any(
+                    detail.description_key is not None for detail in details.values()
+                )
+                else {}
+            )
+            captured_at = now()
+            # Only a complete, recognized candidate list can establish an omitted update.
+            complete_candidates = all(
+                item.group in ("board", "panel") and item.version is not None
+                for item in latest
+            )
+            snapshot: dict[str, FirmwareInfo] = {}
+            for group in ("board", "panel"):
+                current_version = installed.get(group)
+                candidate = versions.get(group)
+                if current_version is None and candidate is None:
+                    continue
+                release_detail = details.get(group)
+                summary = (
+                    labels.get(release_detail.description_key)
+                    if release_detail is not None
+                    and release_detail.description_key is not None
+                    else None
+                )
+                snapshot[group] = FirmwareInfo(
+                    current_version.version if current_version is not None else None,
+                    candidate.version if candidate is not None else None,
+                    summary if summary and summary.strip() else None,
+                    release_detail.release if release_detail is not None else None,
+                    captured_at,
+                    no_applicable_update=(
+                        complete_candidates
+                        and candidate is None
+                        and current_version is not None
+                        and current_version.version is not None
+                    ),
+                )
+            self.firmware = snapshot
+            # Keep bounded parsed evidence; diagnostics reports omitted records explicitly.
+            self.firmware_latest_observations = latest[:32]
+            self.firmware_latest_observation_count = len(latest)
+            self.firmware_current_groups = tuple(
+                group for group in ("board", "panel") if group in installed
+            )
+            self.firmware_latest_groups = tuple(
+                group for group in ("board", "panel") if group in versions
+            )
+            self.firmware_updated_at = captured_at
+            self.firmware_update_success = True
+            self.firmware_result = "success"
+            self.firmware_failed_request = None
+            completed = True
+        except asyncio.CancelledError:
+            self.firmware_result = "cancelled"
+            raise
+        except FeatureUnavailable:
+            self.firmware_result = "inactive"
+            raise
+        except MaestroAuthenticationException:
+            self.firmware_result = "authentication_failed"
+            raise
+        except MaestroConnectionException:
+            self.firmware_result = "connection_failed"
+            raise
+        except (TypeError, ValueError):
+            self.firmware_result = "invalid_response"
+            raise
+        finally:
+            if not completed:
+                self.firmware_update_success = False
 
     async def async_refresh_counters(self, now: Callable[[], datetime]) -> None:
         """Fetch the independent endpoint without occupying the live command lock.
@@ -88,6 +245,7 @@ class CloudStoveProvider:
         if enabled != self.enabled:
             self._is_cloud_connected = False
             self._is_stove_connected = False
+            self.firmware_update_success = False
         self.enabled = enabled
         self.live_enabled = enabled and not observations_only
 

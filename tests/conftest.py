@@ -175,6 +175,7 @@ def controller(stove_info_payload, model_payload):
     """Stand in for the cloud while keeping the real response-parsing code."""
     mocked_controller = AsyncMock(spec=MaestroController)
     mocked_controller.is_authenticated = True
+    mocked_controller.supports_firmware_metadata = False
     mocked_controller.get_consumption_for_stove.return_value = ConsumptionHistory(
         days=(), total=0, vs_previous_interval=None
     )

@@ -29,6 +29,20 @@ def get_entity_description(
 
 
 ENTITY_DESCRIPTIONS = {
+    "board_update": StoveEntityDescription(
+        identity_suffix="board_update",
+        name=None,
+        translation_key="board_firmware",
+        category=EntityCategory.DIAGNOSTIC,
+        requires_coordinator_success=False,
+    ),
+    "panel_update": StoveEntityDescription(
+        identity_suffix="panel_update",
+        name=None,
+        translation_key="panel_firmware",
+        category=EntityCategory.DIAGNOSTIC,
+        requires_coordinator_success=False,
+    ),
     "main_climate": StoveEntityDescription(
         identity_suffix="climate",
         name=None,
