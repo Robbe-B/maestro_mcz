@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, tzinfo
@@ -55,6 +62,7 @@ from .maestro.cloud.features import prepare_features as prepare_cloud_features
 from .maestro.cloud.model_features import decode_model_features
 from .maestro.cloud.model_matching import BleModelEligibility, get_ble_model_eligibility
 from .maestro.cloud.model_metadata import SavedModelDefinition, SavedModelError
+from .maestro.cloud.operations.updates import supports_firmware_updates
 from .maestro.cloud.stove import CloudStove
 from .maestro.connection import TransportConnectionStatus
 from .maestro.feature_mappings import (
@@ -74,6 +82,7 @@ from .transport_failover import TransportFailover
 _LOGGER = logging.getLogger(__name__)
 CONSUMPTION_UPDATE_INTERVAL = timedelta(hours=1)
 COUNTERS_UPDATE_INTERVAL = timedelta(hours=1)
+FIRMWARE_UPDATE_INTERVAL = timedelta(days=1)
 INFORMATION_UPDATE_INTERVAL = timedelta(hours=1)
 
 
@@ -239,6 +248,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             )
         self.consumption_coordinators: dict[str, MczConsumptionCoordinator] = {}
         self.counter_acquisitions: dict[str, MczCounterAcquisitionCoordinator] = {}
+        self.firmware_acquisitions: dict[str, MczFirmwareAcquisitionCoordinator] = {}
         self._command_refresh_task: asyncio.Task[None] | None = None
         self._commands_stopped = False
         self.transports: dict[str, StoveTransportState] = {}
@@ -394,7 +404,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                         await state.task
                     state.task = None
                 self._cloud_permission(code, False)
-                await self._cancel_counter_update(code)
+                await self._pause_cloud_acquisitions(code)
                 if not await self._release_ble(state):
                     continue
                 state.controller = None
@@ -551,7 +561,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         """A single bounded transition/read; no command is ever replayed."""
         try:
             if self.has_cloud_stove(code):
-                await self._cancel_counter_update(code)
+                await self._pause_cloud_acquisitions(code)
                 await self.cloud_stove(code).async_suspend_cloud()
             if check_cloud:
                 # BLE suppresses stove-to-Cloud updates: disconnect before checking recovery.
@@ -733,6 +743,8 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         self._transports_stopped = True
         for acquisition in self.counter_acquisitions.values():
             await acquisition.async_shutdown()
+        for firmware in self.firmware_acquisitions.values():
+            await firmware.async_shutdown()
         for state in self.transports.values():
             if state.information_acquisition is not None:
                 await state.information_acquisition.async_shutdown()
@@ -896,6 +908,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         self._tick_transports()
 
         self._prepare_counter_acquisitions()
+        self._prepare_firmware_acquisitions()
         self._update_devices()
 
     @callback
@@ -992,7 +1005,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 # One bridge keeps native polling alive and publishes ordinary sensors.
                 self.config_entry.async_on_unload(
                     acquisition.async_add_listener(
-                        partial(self._publish_counter_readings, code)
+                        partial(self._publish_cloud_readings, code)
                     )
                 )
                 acquisition.request_refresh()
@@ -1001,17 +1014,52 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 acquisition.request_refresh()
 
     @callback
-    def _publish_counter_readings(self, code: str) -> None:
+    def _publish_cloud_readings(self, code: str) -> None:
         """Attach first Cloud sources before retained operations notify sensor listeners."""
         if self._transports_stopped:
             return
         self.stoves.get(code)
         self.async_update_listeners()
 
-    async def _cancel_counter_update(self, code: str) -> None:
+    def _prepare_firmware_acquisitions(self) -> None:
+        """Start independent daily metadata requests only for confirmed M2 Cloud implementations."""
+        if self._account is None or self._transports_stopped:
+            return
+        assert self.config_entry is not None
+        for code, stove in self._account.stoves.items():
+            acquisition = self.firmware_acquisitions.get(code)
+            if not stove.cloud_enabled or not supports_firmware_updates(stove):
+                if acquisition is not None:
+                    acquisition.update_interval = None
+                    acquisition._async_unsub_refresh()
+                continue
+            if acquisition is None:
+                acquisition = MczFirmwareAcquisitionCoordinator(
+                    self.hass, self.config_entry, stove
+                )
+                self.firmware_acquisitions[code] = acquisition
+                self.config_entry.async_on_unload(
+                    acquisition.async_add_listener(
+                        partial(self._publish_cloud_readings, code)
+                    )
+                )
+                acquisition.request_refresh()
+            elif acquisition.update_interval is None:
+                acquisition.update_interval = FIRMWARE_UPDATE_INTERVAL
+                acquisition.request_refresh()
+
+    async def _pause_cloud_acquisitions(self, code: str) -> None:
         """Join a cancelled independent read before BLE takeover or unload."""
         if (acquisition := self.counter_acquisitions.get(code)) is not None:
             await acquisition.async_pause()
+        if (firmware := self.firmware_acquisitions.get(code)) is not None:
+            await firmware.async_pause()
+
+    @callback
+    def request_update_refresh(self, code: str) -> None:
+        """Submit an independent metadata check without starting a live update."""
+        if (acquisition := self.firmware_acquisitions.get(code)) is not None:
+            acquisition.request_refresh()
 
     async def async_shutdown(self) -> None:
         """Cancel shared post-command work along with ordinary polling on unload."""
@@ -1082,32 +1130,41 @@ class ConsumptionData:
     last_updated: datetime
 
 
-class MczCounterAcquisitionCoordinator(DataUpdateCoordinator[None]):
-    """Acquire hourly Cloud counters into the provider cache, with no entity API.
+class MczCloudAcquisitionCoordinator(DataUpdateCoordinator[None]):
+    """Acquire independent Cloud data into the provider cache, with no entity API.
 
     HA owns scheduling, debounce, retries and error publication. Only the active
     fetch is tracked because native shutdown cancels timers, not an in-flight GET.
     """
 
     def __init__(
-        self, hass: HomeAssistant, config_entry: MczConfigEntry, stove: CloudStove
+        self,
+        hass: HomeAssistant,
+        config_entry: MczConfigEntry,
+        stove: CloudStove,
+        *,
+        kind: str,
+        interval: timedelta,
+        refresh: Callable[[Callable[[], datetime]], Awaitable[None]],
     ) -> None:
         super().__init__(
-            # The entry's polling switch controls live readings, not hourly counters.
+            # The entry's polling switch controls live readings, not auxiliary metadata.
             hass,
             _LOGGER,
             config_entry=None,
-            name=f"{config_entry.title} / {stove.Name} counters",
-            update_interval=COUNTERS_UPDATE_INTERVAL,
+            name=f"{config_entry.title} / {stove.Name} {kind}",
+            update_interval=interval,
         )
         self._entry = config_entry
         config_entry.async_on_unload(self.async_shutdown)
         self.stove = stove
+        self._kind = kind
+        self._refresh = refresh
         self._fetch_task: asyncio.Task[object] | None = None
 
     @callback
     def request_refresh(self) -> None:
-        """Submit a native debounced request without waiting for a slow counter reply."""
+        """Submit a native debounced request without waiting for a slow reply."""
         if (
             self._shutdown_requested
             or not self.stove.cloud_enabled
@@ -1121,24 +1178,27 @@ class MczCounterAcquisitionCoordinator(DataUpdateCoordinator[None]):
     async def _async_update_data(self) -> None:
         self._fetch_task = asyncio.current_task()
         try:
-            await self.stove._cloud_provider.async_refresh_counters(dt_util.utcnow)
+            await self._refresh(dt_util.utcnow)
         except FeatureUnavailable as err:
-            raise UpdateFailed("Cloud counters are inactive for this stove") from err
+            raise UpdateFailed(
+                f"Cloud {self._kind} are inactive for this stove"
+            ) from err
         except MaestroAuthenticationException as err:
             self._entry.async_start_reauth_if_available(self.hass)
             raise ConfigEntryAuthFailed(
-                translation_domain=DOMAIN, translation_key="counters_invalid_auth"
+                translation_domain=DOMAIN, translation_key=f"{self._kind}_invalid_auth"
             ) from err
         except MaestroConnectionException as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
-                translation_key="counters_cannot_connect",
+                translation_key=f"{self._kind}_cannot_connect",
                 translation_placeholders={"error": str(err)},
                 retry_after=err.retry_after,
             ) from err
         except (TypeError, ValueError) as err:
             raise UpdateFailed(
-                translation_domain=DOMAIN, translation_key="counters_invalid_response"
+                translation_domain=DOMAIN,
+                translation_key=f"{self._kind}_invalid_response",
             ) from err
         finally:
             self._fetch_task = None
@@ -1156,6 +1216,48 @@ class MczCounterAcquisitionCoordinator(DataUpdateCoordinator[None]):
     async def async_shutdown(self) -> None:
         await super().async_shutdown()
         await self.async_pause()
+
+
+class MczCounterAcquisitionCoordinator(MczCloudAcquisitionCoordinator):
+    """Keep hourly counters separate from live polling and firmware metadata."""
+
+    def __init__(
+        self, hass: HomeAssistant, config_entry: MczConfigEntry, stove: CloudStove
+    ) -> None:
+        super().__init__(
+            hass,
+            config_entry,
+            stove,
+            kind="counters",
+            interval=COUNTERS_UPDATE_INTERVAL,
+            refresh=stove._cloud_provider.async_refresh_counters,
+        )
+
+
+class MczFirmwareAcquisitionCoordinator(MczCloudAcquisitionCoordinator):
+    """Acquire daily read-only metadata and join its fetch before releasing Cloud."""
+
+    def __init__(
+        self, hass: HomeAssistant, config_entry: MczConfigEntry, stove: CloudStove
+    ) -> None:
+        super().__init__(
+            hass,
+            config_entry,
+            stove,
+            kind="firmware",
+            interval=FIRMWARE_UPDATE_INTERVAL,
+            refresh=partial(
+                self._refresh_metadata,
+                language=hass.config.language.lower().replace("_", "-"),
+            ),
+        )
+
+    async def _refresh_metadata(
+        self, now: Callable[[], datetime], *, language: str
+    ) -> None:
+        if not supports_firmware_updates(self.stove):
+            raise FeatureUnavailable("The model does not support firmware information")
+        await self.stove._cloud_provider.async_refresh_firmware(now, language=language)
 
 
 class MczInformationAcquisitionCoordinator(DataUpdateCoordinator[None]):

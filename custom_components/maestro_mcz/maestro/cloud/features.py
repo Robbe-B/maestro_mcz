@@ -53,6 +53,7 @@ from .operations.settings import (
     CloudChoiceSetting,
     CloudNumericSetting,
 )
+from .operations.updates import CloudFirmwareReading, supports_firmware_updates
 from .operations.water_heater import CloudWaterHeater
 from .responses.model import SensorConfigurationMultipleModes
 
@@ -245,6 +246,15 @@ def prepare_features(
     else:
         current = previous
     _update_readings(stove, current)
+    current.features.updates = _retain(
+        current.features.updates,
+        [
+            ResolvedFeature(CloudFirmwareReading(stove, binding), binding.binding_id)
+            for binding in feature_bindings.FIRMWARE_UPDATES
+            if supports_firmware_updates(stove)
+            and binding.group in stove._cloud_provider.firmware
+        ],
+    )
     return current.features
 
 

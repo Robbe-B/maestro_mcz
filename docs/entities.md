@@ -15,6 +15,7 @@ Home Assistant example, instructions and a support table for your stove.
 | Adjust eco standby, timing or temperature margins | [General settings](#other-settings) or [water margins](#water-temperature-margins) |
 | Understand a reading or operating phase | [Measurements and status](#measurements-and-status) |
 | Check alarms or a connection problem | [Connectivity and alarms](#connectivity-and-alarms) |
+| Check installed and available firmware versions | [Firmware updates](entities/firmware-updates/README.md) |
 | Check consumption, lifetime totals or the clock | [Statistics](#lifetime-statistics), [consumption](#consumption-history) or [clock](#stove-clock) |
 
 **AIR** stoves heat rooms with air and fans. **HYDRO** stoves heat water and
@@ -195,6 +196,12 @@ for refresh timing, missing values and recovery.
 
 [Yesterday's consumption](entities/yesterdays-consumption/README.md) is a dated cloud
 estimate, not a live meter or electricity measurement.
+
+## Firmware updates
+
+[Firmware updates](entities/firmware-updates/README.md) provides separate,
+read-only **Board firmware** and **Panel firmware** update entities for supported
+M2 Cloud stoves. Checks run daily, and Home Assistant offers no installation action.
 
 ## Connectivity and alarms
 

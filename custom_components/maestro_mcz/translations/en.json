@@ -215,6 +215,9 @@
       "counters_invalid_response": {
         "message": "The Maestro service returned invalid stove statistics"
       },
+        "firmware_invalid_auth": {"message": "Authentication failed while retrieving firmware information"},
+        "firmware_cannot_connect": {"message": "Could not retrieve firmware information: {error}"},
+        "firmware_invalid_response": {"message": "The Maestro service returned invalid firmware information"},
         "consumption_invalid_auth": {
             "message": "Authentication failed while retrieving consumption history"
         },
@@ -226,6 +229,10 @@
         }
     },
     "entity": {
+      "update": {
+        "board_firmware": {"name": "Board firmware"},
+        "panel_firmware": {"name": "Panel firmware"}
+      },
       "water_heater": {
         "heating_water": {"name": "Heating water", "state": {"on": "On", "off": "Off"}},
         "domestic_hot_water": {"name": "Domestic hot water", "state": {"on": "On", "off": "Off"}},

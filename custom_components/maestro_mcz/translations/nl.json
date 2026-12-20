@@ -215,6 +215,9 @@
     "counters_invalid_response": {
       "message": "De Maestro-dienst heeft ongeldige kachelstatistieken teruggestuurd"
     },
+    "firmware_invalid_auth": {"message": "Authenticatie mislukt bij het ophalen van firmware-informatie"},
+    "firmware_cannot_connect": {"message": "Firmware-informatie kon niet worden opgehaald: {error}"},
+    "firmware_invalid_response": {"message": "De Maestro-dienst heeft ongeldige firmware-informatie teruggestuurd"},
     "consumption_invalid_auth": {
       "message": "Authenticatie mislukt bij het ophalen van de verbruiksgeschiedenis"
     },
@@ -226,6 +229,10 @@
     }
   },
   "entity": {
+    "update": {
+      "board_firmware": {"name": "Printplaatfirmware"},
+      "panel_firmware": {"name": "Paneelfirmware"}
+    },
     "water_heater": {
       "heating_water": {"name": "Verwarmingswater", "state": {"on": "Aan", "off": "Uit"}},
       "domestic_hot_water": {"name": "Sanitair warm water", "state": {"on": "Aan", "off": "Uit"}},

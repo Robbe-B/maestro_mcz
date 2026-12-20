@@ -18,6 +18,7 @@ from .types import (
     SensorReading,
     Setting,
 )
+from .updates import FirmwareInfo
 from .water_heater import WaterHeater
 
 
@@ -118,4 +119,5 @@ class StoveFeatures:
     climates: list[ResolvedFeature[ClimateFeature]] = field(default_factory=list)
     fans: list[ResolvedFeature[Fan]] = field(default_factory=list)
     water_heaters: list[ResolvedFeature[WaterHeater]] = field(default_factory=list)
+    updates: list[ResolvedFeature[Reading[FirmwareInfo]]] = field(default_factory=list)
     deferred: dict[str, str] = field(default_factory=dict)

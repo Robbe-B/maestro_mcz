@@ -215,6 +215,9 @@
     "counters_invalid_response": {
       "message": "Le service Maestro a renvoyé des statistiques de poêle non valides"
     },
+    "firmware_invalid_auth": {"message": "Échec de l'authentification lors de la récupération des informations du micrologiciel"},
+    "firmware_cannot_connect": {"message": "Impossible de récupérer les informations du micrologiciel : {error}"},
+    "firmware_invalid_response": {"message": "Le service Maestro a renvoyé des informations de micrologiciel non valides"},
     "consumption_invalid_auth": {
       "message": "Échec de l'authentification lors de la récupération de l'historique de consommation"
     },
@@ -226,6 +229,10 @@
     }
   },
   "entity": {
+    "update": {
+      "board_firmware": {"name": "Micrologiciel de la carte"},
+      "panel_firmware": {"name": "Micrologiciel du panneau"}
+    },
     "water_heater": {
       "heating_water": {"name": "Eau de chauffage", "state": {"on": "Allumé", "off": "Éteint"}},
       "domestic_hot_water": {"name": "Eau chaude sanitaire", "state": {"on": "Allumé", "off": "Éteint"}},

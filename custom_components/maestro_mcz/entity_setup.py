@@ -28,6 +28,7 @@ from .maestro.features.types import (
     SensorReading,
     Setting,
 )
+from .maestro.features.updates import FirmwareInfo
 from .maestro.features.water_heater import WaterHeater
 from .maestro.stove import MaestroStove
 
@@ -84,6 +85,12 @@ def sensor_features(
     coordinator: MczAccountCoordinator, stove: MaestroStove
 ) -> Iterator[tuple[SensorReading, StoveEntityDescription]]:
     yield from _present(stove.features.readings)
+
+
+def update_features(
+    coordinator: MczAccountCoordinator, stove: MaestroStove
+) -> Iterator[tuple[Reading[FirmwareInfo], StoveEntityDescription]]:
+    yield from _present(stove.features.updates)
 
 
 def binary_features(

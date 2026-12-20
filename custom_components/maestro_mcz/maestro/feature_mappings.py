@@ -28,6 +28,7 @@ from .features.types import (
     SensorReading,
     Setting,
 )
+from .features.updates import FirmwareInfo
 
 
 def compose_reading[T](
@@ -357,6 +358,9 @@ class ConfiguredFeatures:
     climates: list[ConfiguredFeature[ClimateFeature]] = field(default_factory=list)
     clocks: list[ConfiguredFeature[Clock]] = field(default_factory=list)
     clock_sync: list[ConfiguredFeature[Clock]] = field(default_factory=list)
+    updates: list[ConfiguredFeature[Reading[FirmwareInfo]]] = field(
+        default_factory=list
+    )
 
     def prepared_source(self, source: str) -> StoveFeatures:
         """Expose retained source operations to their owner without sharing composition state."""
@@ -385,6 +389,7 @@ class ConfiguredFeatures:
             climates=entries(self.climates),
             clocks=entries(self.clocks),
             clock_sync=entries(self.clock_sync),
+            updates=entries(self.updates),
         )
 
 
@@ -425,6 +430,7 @@ def join_prepared_features(
         )
 
     join(catalogue.readings, prepared.readings, resources.readings, compose_reading)
+    join(catalogue.updates, prepared.updates, resources.updates, compose_reading)
     join(
         catalogue.system_info,
         prepared.system_info,

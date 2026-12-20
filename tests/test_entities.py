@@ -1292,13 +1292,17 @@ async def test_empty_model_does_not_invent_controls(
 
 @pytest.mark.parametrize(
     "platform",
-    [str(platform) for platform in PLATFORMS if str(platform) != "water_heater"],
+    [
+        str(platform)
+        for platform in PLATFORMS
+        if str(platform) not in {"water_heater", "update"}
+    ],
 )
 def test_regular_entities_require_coordinator_and_stove_connectivity(
     entities, coordinator, stove, platform
 ):
     """Make controls unavailable when either HA, the cloud, or the stove cannot communicate."""
-    # 1. This AIR stove has no water-heating controls; exclude connection indicators too.
+    # 1. AIR has no water controls; independently acquired update diagnostics have their own contract.
     regular_controls = [
         control
         for control in entities[platform]

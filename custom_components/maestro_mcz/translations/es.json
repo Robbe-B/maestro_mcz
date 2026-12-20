@@ -215,6 +215,9 @@
     "counters_invalid_response": {
       "message": "El servicio Maestro ha devuelto estadísticas de la estufa no válidas"
     },
+    "firmware_invalid_auth": {"message": "La autenticación ha fallado al obtener la información del firmware"},
+    "firmware_cannot_connect": {"message": "No se ha podido obtener la información del firmware: {error}"},
+    "firmware_invalid_response": {"message": "El servicio Maestro ha devuelto información del firmware no válida"},
     "consumption_invalid_auth": {
       "message": "La autenticación ha fallado al obtener el historial de consumo"
     },
@@ -226,6 +229,10 @@
     }
   },
   "entity": {
+    "update": {
+      "board_firmware": {"name": "Firmware de la placa"},
+      "panel_firmware": {"name": "Firmware del panel"}
+    },
     "water_heater": {
       "heating_water": {"name": "Agua de calefacción", "state": {"on": "Encendido", "off": "Apagado"}},
       "domestic_hot_water": {"name": "Agua caliente sanitaria", "state": {"on": "Encendido", "off": "Apagado"}},

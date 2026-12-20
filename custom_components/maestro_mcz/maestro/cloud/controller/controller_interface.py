@@ -25,6 +25,11 @@ class MaestroControllerInterface(Protocol):
         """Returns the current authentication state."""
         ...
 
+    @property
+    def supports_firmware_metadata(self) -> bool:
+        """Whether this implementation supplies live read-only firmware endpoints."""
+        ...
+
     async def make_request(
         self,
         method: str,

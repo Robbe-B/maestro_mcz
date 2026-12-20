@@ -112,6 +112,10 @@ class MaestroController(MaestroControllerInterface):
         """Returns the current authentication state."""
         return self._token is not None
 
+    @property
+    def supports_firmware_metadata(self) -> bool:
+        return True
+
     async def _login(self) -> None:
         """Allow at most three login attempts, never retrying rejected credentials."""
         for attempt in range(MAX_ATTEMPTS):
