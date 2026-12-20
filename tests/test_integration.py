@@ -1021,8 +1021,8 @@ async def test_translated_names_preserve_registered_ids_custom_names_and_icons(
             "sensor",
             "sm_vs_app",
             "motherboard_firmware",
-            "Motherboard firmware",
-            "Moederbordfirmware",
+            "Board firmware",
+            "Printplaatfirmware",
         ),
         (
             "sensor",

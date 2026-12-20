@@ -46,6 +46,14 @@ class MczBleProtocolError(BleakError):
     """A BLE response cannot satisfy the pending request."""
 
 
+class MczBleIdentityError(MczBleProtocolError):
+    """A verified physical identity does not match the configured stove."""
+
+
+class MczBleConfigurationError(MczBleProtocolError):
+    """The configured device or GATT capabilities cannot support this connection."""
+
+
 class MczBleAuthError(MczBleProtocolError):
     """The encrypted response does not contain the expected MCZ token."""
 
@@ -280,9 +288,11 @@ class MczBleClient:
                 frame = self._build_frame(pdu)
                 characteristic = client.services.get_characteristic(_CHAR_WRITE)
                 if characteristic is None:
-                    raise MczBleProtocolError("MCZ write characteristic is missing")
+                    raise MczBleConfigurationError(
+                        "MCZ write characteristic is missing"
+                    )
                 if len(frame) > characteristic.max_write_without_response_size:
-                    raise MczBleProtocolError(
+                    raise MczBleConfigurationError(
                         f"MCZ requires a {len(frame)}-byte GATT write; this connection "
                         f"supports {characteristic.max_write_without_response_size}. "
                         "Outbound fragmentation is not implemented"

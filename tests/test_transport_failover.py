@@ -39,8 +39,14 @@ from custom_components.maestro_mcz.maestro.ble import binding_types
 from custom_components.maestro_mcz.maestro.ble import feature_bindings as ble_bindings
 from custom_components.maestro_mcz.maestro.ble.binding_types import BleReadingBinding
 from custom_components.maestro_mcz.maestro.ble.ble_client import (
+    MczBleAuthError,
     MczBleClient,
+    MczBleConfigurationError,
+    MczBleModbusError,
     MczBleProtocolError,
+)
+from custom_components.maestro_mcz.maestro.ble.controller import (
+    controller as ble_controller,
 )
 from custom_components.maestro_mcz.maestro.ble.controller.controller_interface import (
     BleRegisterValues,
@@ -143,8 +149,8 @@ async def test_existing_datetime_and_sync_share_ble_calendar_commands(
         state = coordinator.transports[CODE]
         assert hass.states.get(entity_id).state == before.state
         assert (
-            state.clocks[0].sources["ble"].data
-            is state.clock_sync[0].sources["ble"].data
+            state.features.clocks[0].sources["ble"].data
+            is state.features.clock_sync[0].sources["ble"].data
         )
         now = datetime.fromisoformat(requested)
         with (
@@ -216,7 +222,10 @@ async def test_clock_model_changes_revoke_and_restore_existing_operations(
     coordinator = await start(Mode.BLE_ONLY)
     cloud = coordinator.cloud_stove(CODE)
     state = coordinator.transports[CODE]
-    operations = [state.clocks[0].operation, state.clock_sync[0].operation]
+    operations = [
+        state.features.clocks[0].operation,
+        state.features.clock_sync[0].operation,
+    ]
     original_model = deepcopy(cloud.Model)
     partial = deepcopy(original_model)
     group = next(
@@ -251,8 +260,8 @@ async def test_clock_model_changes_revoke_and_restore_existing_operations(
     await coordinator.async_reconcile_transports()
     await coordinator.async_refresh()
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert state.clocks[0].operation is operations[0]
-    assert state.clock_sync[0].operation is operations[1]
+    assert state.features.clocks[0].operation is operations[0]
+    assert state.features.clock_sync[0].operation is operations[1]
     assert all(operation.available for operation in operations)
     assert entity_registry.async_get(original.entity_id).id == original.id
 
@@ -277,10 +286,10 @@ async def test_saved_model_clock_needs_no_cloud_implementation(
     await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
     state = coordinator.transports[CODE]
-    for resource in (*state.clocks, *state.clock_sync):
+    for resource in (*state.features.clocks, *state.features.clock_sync):
         resource.sources.pop("cloud")
     coordinator._wire_readings(CODE, coordinator.stoves[CODE], state)
-    for resource in (*state.clocks, *state.clock_sync):
+    for resource in (*state.features.clocks, *state.features.clock_sync):
         assert resource.operation.available
         assert resource.operation.writable
         await resource.operation.set_value(
@@ -312,7 +321,7 @@ async def test_calendar_command_is_joined_before_unload(hass, entry, pilot, outc
             raise MczBleProtocolError("Uncertain calendar acknowledgment")
 
     clients[0].write_registers.side_effect = write
-    operation = coordinator.transports[CODE].clocks[0].operation
+    operation = coordinator.transports[CODE].features.clocks[0].operation
     command = asyncio.create_task(operation.set_value(datetime(2028, 1, 1, tzinfo=UTC)))
     await submitted.wait()
     # 2. Unload cannot release this client or overlap it with another owner.
@@ -503,7 +512,7 @@ async def test_saved_climate_uses_declared_capabilities_without_cloud_execution(
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
-    resource = coordinator.transports[CODE].climates[0]
+    resource = coordinator.transports[CODE].features.climates[0]
     assert not resource.sources["cloud"].available
     resource.sources.pop("cloud")
     coordinator._wire_readings(
@@ -613,9 +622,11 @@ async def test_climate_model_updates_refresh_existing_capabilities(
 
 
 @pytest.mark.parametrize("command", ["power", "temperature", "preset"])
-@pytest.mark.parametrize("error_type", [BleakError, asyncio.CancelledError])
+@pytest.mark.parametrize(
+    "error_type", [BleakError, MczBleProtocolError, asyncio.CancelledError]
+)
 async def test_uncertain_climate_commands_never_retry_on_either_transport(
-    controller, pilot, command, error_type
+    hass, controller, pilot, command, error_type, freezer
 ):
     """A missing climate acknowledgement must discard the session without replaying the toggle or another setting."""
     # 1. The selected owner has one verified live connection.
@@ -641,6 +652,13 @@ async def test_uncertain_climate_commands_never_retry_on_either_transport(
     clients[0].write_register.assert_awaited_once()
     cloud_write.assert_not_called()
     assert operation.state.heating_enabled is None
+    # 4. A later automatic acquisition may reconnect, but never repeats the failed command.
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass, datetime.now(UTC))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert coordinator.transports[CODE].phase == "ble"
+    clients[0].write_register.assert_awaited_once()
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
 
 
 @pytest.mark.parametrize("completed_cycle", [False, True])
@@ -709,7 +727,7 @@ async def test_ble_power_rechecks_permission_after_command_admission(pilot, chan
     coordinator = await start(Mode.BLE_ONLY, powered_off=True)
     state = coordinator.transports[CODE]
     operation = coordinator.stoves[CODE].features.climates[0].operation
-    source = state.climates[0].sources["ble"]
+    source = state.features.climates[0].sources["ble"]
     async with coordinator._transport_lock:
         command = asyncio.create_task(operation.set_heating_enabled(True))
         await asyncio.sleep(0)
@@ -933,13 +951,13 @@ async def test_saved_fans_keep_all_entities_without_cloud_execution(
     await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
     state = coordinator.transports[CODE]
-    for resource in state.fans:
+    for resource in state.features.fans:
         assert not resource.sources["cloud"].write_available
         resource.sources.pop("cloud")
     coordinator._wire_readings(CODE, coordinator.stoves[CODE], state)
 
     # 3. Every restored fan keeps its entity and supports its own ordinary command.
-    for number, resource in enumerate(state.fans, start=1):
+    for number, resource in enumerate(state.features.fans, start=1):
         assert resource.operation.reading_available
         assert resource.operation.read_state().presets == ("auto", "silent")
         await resource.operation.set_speed(number)
@@ -978,7 +996,7 @@ async def test_fan_mode_and_model_updates_keep_existing_entity_capabilities(
     model.model_configurations.append(comfort)
     start, clients, _, _ = pilot
     coordinator = await start(Mode.BLE_ONLY)
-    resource = coordinator.transports[CODE].fans[0]
+    resource = coordinator.transports[CODE].features.fans[0]
     operation = resource.operation
     entity_id = entity_registry.async_get_entity_id(
         "fan", DOMAIN, f"{CODE}-set_vent_v1"
@@ -1451,7 +1469,7 @@ async def test_hydro_configuration_needs_no_cloud_implementation(
     state = coordinator.transports[CODE]
     resources = [
         item
-        for item in state.numbers
+        for item in state.features.numbers
         if item.sources.get("ble") is not None
         and item.sources["ble"].binding.address in addresses
     ]
@@ -1809,7 +1827,7 @@ async def test_configuration_saved_model_keeps_existing_entities(
     state = coordinator.transports[CODE]
     resources = [
         item
-        for item in [*state.choices, *state.numbers]
+        for item in [*state.features.choices, *state.features.numbers]
         if item.operation.definition.key
         in {
             "tones",
@@ -1890,7 +1908,7 @@ async def test_configuration_model_changes_refresh_retained_entities(
     entity_id = entity_registry.async_get_entity_id("number", DOMAIN, f"{CODE}-{field}")
     original = entity_registry.async_get(entity_id)
     state = coordinator.transports[CODE]
-    resources = [*state.choices, *state.numbers]
+    resources = [*state.features.choices, *state.features.numbers]
     cloud = coordinator.cloud_stove(CODE)
     original_model = deepcopy(cloud.Model)
     changed = deepcopy(original_model)
@@ -1977,7 +1995,7 @@ async def test_saved_manual_power_retains_choices_and_rejects_unknown_readback(
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
-    resource = coordinator.transports[CODE].choices[0]
+    resource = coordinator.transports[CODE].features.choices[0]
     assert not resource.sources["cloud"].supported
     resource.sources.pop("cloud")
     coordinator._wire_readings(
@@ -2027,7 +2045,7 @@ async def test_manual_power_model_change_updates_options_without_replacing_entit
     coordinator = await start(Mode.BLE_ONLY)
     cloud = coordinator.cloud_stove(CODE)
     model = deepcopy(cloud.Model)
-    operation = coordinator.transports[CODE].choices[0].operation
+    operation = coordinator.transports[CODE].features.choices[0].operation
     entity_id = "select.living_room_manual_power"
     original_entity = entity_registry.async_get(entity_id)
 
@@ -2097,7 +2115,7 @@ async def test_manual_power_without_usable_model_choices_is_not_invented(
     )
     assert not any(
         item.operation.definition.key == "manual_power"
-        for item in coordinator.transports[CODE].choices
+        for item in coordinator.transports[CODE].features.choices
     )
     clients[0].write_register.assert_not_called()
 
@@ -2109,7 +2127,7 @@ async def test_manual_power_missing_ble_observation_never_uses_cached_cloud_valu
     # 1. A live BLE dropdown has a different source from its retained Cloud observation.
     start, clients, _, _ = pilot
     coordinator = await start(Mode.CLOUD_WITH_BLE_FAILOVER)
-    resource = coordinator.transports[CODE].choices[0]
+    resource = coordinator.transports[CODE].features.choices[0]
     assert resource.sources["cloud"].value == "3"
     coordinator.cloud_stove(CODE).Status.is_connected = False
     await coordinator.async_refresh()
@@ -2430,7 +2448,9 @@ async def test_ble_does_not_invent_switch_support_and_requires_current_readback(
         is None
     )
     setting = next(
-        item for item in state.settings if item.operation.definition.key == "start_stop"
+        item
+        for item in state.features.settings
+        if item.operation.definition.key == "start_stop"
     )
 
     # 2. The selected setting loses its current complete readback while Cloud retains an old true value.
@@ -2455,7 +2475,7 @@ async def test_ble_switch_model_removal_drops_source_and_restoration_keeps_ident
     coordinator = await start(Mode.BLE_ONLY)
     cloud = coordinator.cloud_stove(CODE)
     original_model = deepcopy(cloud.Model)
-    original_setting = coordinator.transports[CODE].settings[0].operation
+    original_setting = coordinator.transports[CODE].features.settings[0].operation
     entity_id = "switch.living_room_start_stop"
     original_entity = entity_registry.async_get(entity_id)
 
@@ -2489,8 +2509,11 @@ async def test_ble_switch_model_removal_drops_source_and_restoration_keeps_ident
     assert entity_registry.async_get(entity_id).id == original_entity.id
 
 
+@pytest.mark.parametrize(
+    "initial_mode", [Mode.CLOUD_ONLY, Mode.CLOUD_WITH_BLE_FAILOVER]
+)
 async def test_counter_failover_preserves_entities_units_and_independent_values(
-    hass, entry, pilot, controller, entity_registry
+    hass, entry, pilot, controller, entity_registry, initial_mode
 ):
     """Lifetime counters and maintenance must change sources without duplicate entities, units or requests."""
     # 1. Cloud has already published all seven lifetime totals and the maintenance countdown.
@@ -2503,7 +2526,7 @@ async def test_counter_failover_preserves_entities_units_and_independent_values(
     )
     controller.get_stove_status_for_stove.return_value.ore_prox_manut = -5
     start, clients, _, _ = pilot
-    coordinator = await start(Mode.CLOUD_WITH_BLE_FAILOVER)
+    coordinator = await start(initial_mode)
     stove = coordinator.stoves[CODE]
     expected = {
         "ignition_count": ("num_acc", 100, 65538),
@@ -2533,7 +2556,14 @@ async def test_counter_failover_preserves_entities_units_and_independent_values(
     cloud_requests = controller.get_counters_for_stove.await_count
 
     # 2. The existing state batch supplies distinct lifetime values, not resettable service totals.
-    coordinator.cloud_stove(CODE).Status.is_connected = False
+    if initial_mode is Mode.CLOUD_ONLY:
+        association = dict(entry.data[CONF_BLE_ASSOCIATIONS][CODE])
+        association[CONF_CONNECTION_PREFERENCE] = Mode.BLE_ONLY.value
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_BLE_ASSOCIATIONS: {CODE: association}}
+        )
+    else:
+        coordinator.cloud_stove(CODE).Status.is_connected = False
     await coordinator.async_refresh()
     await hass.async_block_till_done(wait_background_tasks=True)
     words = [0] * 67
@@ -2587,7 +2617,8 @@ async def test_counter_failover_preserves_entities_units_and_independent_values(
     ]
     assert controller.get_counters_for_stove.await_count == cloud_requests
     assert all(
-        item.sources["ble"].data is state.controller.data for item in state.readings
+        item.sources["ble"].data is state.controller.data
+        for item in state.features.readings
     )
 
     # 4. Failed Cloud schedules cannot disable a healthy cached BLE counter.
@@ -2611,7 +2642,7 @@ async def test_installation_refresh_retains_independent_counter_operations(
     original_features = stove.features
     resources = [
         item
-        for item in coordinator.transports[CODE].readings
+        for item in coordinator.transports[CODE].features.readings
         if isinstance(item.sources.get("cloud"), CloudReading)
         and item.sources["cloud"]._binding.value_response_source
         is CloudResponseSource.COUNTERS
@@ -2820,7 +2851,7 @@ async def test_ble_information_is_session_cached_with_existing_entity_identities
     await coordinator.async_refresh()
     await hass.async_block_till_done(wait_background_tasks=True)
     state = coordinator.transports[CODE]
-    retained = [item.operation for item in state.system_info]
+    retained = [item.operation for item in state.features.system_info]
     component = [0] * 92
     component[24:32] = information_words("DM2.AIR")
     component[32:40] = information_words("01.02.003-rc1")
@@ -2871,7 +2902,7 @@ async def test_ble_information_is_session_cached_with_existing_entity_identities
         == expected_firmware
     )
     assert hass.states.get(original["active_database"].entity_id).state == "TA08-TEST"
-    assert [item.operation for item in state.system_info] == retained
+    assert [item.operation for item in state.features.system_info] == retained
     for record in original.values():
         assert entity_registry.async_get(record.entity_id).id == record.id
         assert entity_registry.async_get(record.entity_id).device_id == record.device_id
@@ -2985,10 +3016,7 @@ async def test_information_refreshes_hourly_without_live_polling_or_another_conn
     assert clients[0].read_registers.await_args_list == [call(108, 92), call(1991, 8)]
     assert clients[0].connect.await_count == 1
     assert state.controller.information.registers[0].captured_at > previous_capture
-    assert (
-        hass.states.get("sensor.living_room_motherboard_firmware").state
-        == "DM2.AIR.02.00"
-    )
+    assert hass.states.get("sensor.living_room_board_firmware").state == "DM2.AIR.02.00"
     assert hass.states.get("sensor.living_room_active_database").state == "UPDATED-TEST"
     assert hass.states.get("sensor.living_room_panel_firmware").state == "03.00"
     assert state.information_acquisition.last_update_success
@@ -3018,7 +3046,8 @@ async def test_system_information_recovers_original_cloud_sources_after_ble(
     await hass.async_block_till_done(wait_background_tasks=True)
     state = coordinator.transports[CODE]
     retained = {
-        item.operation.definition.key: item.operation for item in state.system_info
+        item.operation.definition.key: item.operation
+        for item in state.features.system_info
     }
     if failed_information:
 
@@ -3056,15 +3085,17 @@ async def test_system_information_recovers_original_cloud_sources_after_ble(
             )
             is retained[key]
         )
-    assert all(item.sources.get("cloud") is not None for item in state.system_info)
+    assert all(
+        item.sources.get("cloud") is not None for item in state.features.system_info
+    )
 
     # 4. Temporary empty Cloud data retains source ownership; a rebuilt model attaches fresh sources.
-    sources = [item.sources.get("cloud") for item in state.system_info]
+    sources = [item.sources.get("cloud") for item in state.features.system_info]
     status.nome_banca_dati_sel = None
     status.mc_vs_app = None
     await coordinator.async_refresh()
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert [item.sources.get("cloud") for item in state.system_info] == sources
+    assert [item.sources.get("cloud") for item in state.features.system_info] == sources
     assert hass.states.get(ids["active_database"]).state in {"unknown", "unavailable"}
     assert hass.states.get(ids["panel_firmware"]).state in {"unknown", "unavailable"}
     status.nome_banca_dati_sel = "REBUILT-DB"
@@ -3076,6 +3107,66 @@ async def test_system_information_recovers_original_cloud_sources_after_ble(
     assert hass.states.get(ids["panel_firmware"]).state == "07.08"
     for key in keys:
         assert entity_registry.async_get(ids[key]).id == registry_ids[key]
+
+
+async def test_live_mode_change_publishes_information_to_existing_cloud_entities(
+    hass, entry, pilot, entity_registry
+):
+    """Independent BLE information must reach already-created firmware and database sensors."""
+    # 1. Cloud-only has populated the ordinary diagnostic entities.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.CLOUD_ONLY)
+    expected = {
+        "sm_vs_app": "M2S.AIR.01.02",
+        "nome_banca_dati_sel": "SAMPLE-DB",
+        "mc_vs_app": "03.00",
+    }
+    entities = {}
+    identities = {}
+    for suffix in expected:
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{CODE}-{suffix}"
+        )
+        entities[suffix] = hass.data["entity_components"]["sensor"].get_entity(
+            entity_id
+        )
+        identities[suffix] = (entity_id, entity_registry.async_get(entity_id).id)
+    operations = {suffix: entity._feature for suffix, entity in entities.items()}
+
+    # 2. Change the live preference, then publish a complete independent information batch.
+    association = dict(entry.data[CONF_BLE_ASSOCIATIONS][CODE])
+    association[CONF_CONNECTION_PREFERENCE] = Mode.BLE_ONLY.value
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_BLE_ASSOCIATIONS: {CODE: association}}
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    original_read = clients[0].read_registers.side_effect
+
+    async def information_reply(address, count):
+        if (address, count) == (108, 92):
+            component = [0] * 92
+            component[24:32] = information_words("M2S.AIR")
+            component[32:40] = information_words("01.02")
+            component[82:90] = information_words("03.00")
+            return component
+        if (address, count) == (1991, 8):
+            return information_words("SAMPLE-DB")
+        return await original_read(address, count)
+
+    clients[0].read_registers.side_effect = information_reply
+    state = coordinator.transports[CODE]
+    await state.information_acquisition.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # 3. The native publication bridge updates the same entities without a reload.
+    for suffix, value in expected.items():
+        entity_id, registry_id = identities[suffix]
+        assert hass.states.get(entity_id).state == value
+        assert entities[suffix]._feature is operations[suffix]
+        assert entity_registry.async_get(entity_id).id == registry_id
+    assert coordinator is entry.runtime_data.coordinator
 
 
 async def test_ble_information_updates_saved_only_device_metadata_without_cloud(
@@ -3097,7 +3188,7 @@ async def test_ble_information_updates_saved_only_device_metadata_without_cloud(
     await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
     state = coordinator.transports[CODE]
-    retained = [item.operation for item in state.system_info]
+    retained = [item.operation for item in state.features.system_info]
     original_reply = clients[-1].read_registers.side_effect
 
     async def information_reply(address, count):
@@ -3123,7 +3214,7 @@ async def test_ble_information_updates_saved_only_device_metadata_without_cloud(
         device_registry.async_get(original_entity.device_id).sw_version
         == "DM2.AIR.OFFLINE-TEST"
     )
-    assert [item.operation for item in state.system_info] == retained
+    assert [item.operation for item in state.features.system_info] == retained
     assert not coordinator.has_cloud_stove(CODE)
     controller.retrieve_linked_stove_infos.assert_not_awaited()
     controller.get_stove_model_for_stove.assert_not_awaited()
@@ -3166,7 +3257,7 @@ async def test_information_fetch_is_joined_before_transport_shutdown(hass, pilot
     assert state.information_acquisition._fetch_task is None
     assert state.information_acquisition.update_interval is None
     assert not state.owns_ble
-    assert all(not item.operation.available for item in state.system_info)
+    assert all(not item.operation.available for item in state.features.system_info)
 
 
 async def test_failed_hourly_information_discards_the_session_without_partial_publication(
@@ -3201,15 +3292,13 @@ async def test_failed_hourly_information_discards_the_session_without_partial_pu
     assert state.information_acquisition.update_interval is None
     assert not state.owns_ble
     assert not clients[0].is_connected
-    assert state.blocked
-    assert all(not item.operation.available for item in state.system_info)
+    assert not state.blocked
+    assert state.reason == "ble_protocol_retry_backoff"
+    assert all(not item.operation.available for item in state.features.system_info)
     assert (
         hass.states.get("sensor.living_room_ambient_temperature").state == "unavailable"
     )
-    assert (
-        hass.states.get("sensor.living_room_motherboard_firmware").state
-        == "unavailable"
-    )
+    assert hass.states.get("sensor.living_room_board_firmware").state == "unavailable"
     assert state.controller.information.registers[1] is retained_database
     assert controller.do_ping_for_stove.await_count == cloud_requests
     report = await async_get_config_entry_diagnostics(hass, entry)
@@ -3404,6 +3493,156 @@ async def test_cloud_only_never_opens_ble(hass, entry, controller, pilot, mode):
     assert transport["preference_source"] == ("default" if mode is None else "saved")
 
 
+@pytest.mark.parametrize("mode", [Mode.BLE_ONLY, Mode.BLE_WITH_CLOUD_FAILOVER])
+async def test_live_cloud_only_to_ble_only_updates_existing_entities(
+    hass, entry, controller, pilot, entity_registry, mode
+):
+    """A live mode change must update existing entities without reloading their Cloud readers."""
+    # 1. Cloud-only creates the normal sensor and its user-owned registry identity.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.CLOUD_ONLY)
+    entity_id = "sensor.living_room_ambient_temperature"
+    entity = hass.data["entity_components"]["sensor"].get_entity(entity_id)
+    operation = entity._feature
+    before = hass.states.get(entity_id).state
+    original = entity_registry.async_get(entity_id)
+    entity_registry.async_update_entity(entity_id, name="Sample room")
+    cloud_requests = controller.get_stove_state_for_stove.await_count
+    assert hass.states.get(entity_id).state != "unavailable"
+
+    # 2. The real entry listener changes mode and publishes a complete BLE acquisition.
+    association = dict(entry.data[CONF_BLE_ASSOCIATIONS][CODE])
+    association[CONF_CONNECTION_PREFERENCE] = mode.value
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_BLE_ASSOCIATIONS: {CODE: association}}
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # 3. The same entity consumes BLE, with no reload or Cloud fallback.
+    assert coordinator is entry.runtime_data.coordinator
+    assert clients[0].is_connected
+    assert hass.states.get(entity_id).state == "-3.2"
+    assert entity._feature is operation
+    assert entity_registry.async_get(entity_id).id == original.id
+    assert entity_registry.async_get(entity_id).name == "Sample room"
+    assert controller.get_stove_state_for_stove.await_count == cloud_requests
+
+    # 4. Switching back restores Cloud through the same operation and closes BLE first.
+    association[CONF_CONNECTION_PREFERENCE] = Mode.CLOUD_ONLY.value
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_BLE_ASSOCIATIONS: {CODE: association}}
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(entity_id).state == before
+    assert entity._feature is operation
+    assert not clients[0].is_connected
+    assert coordinator is entry.runtime_data.coordinator
+    assert entity_registry.async_get(entity_id).id == original.id
+    assert entity_registry.async_get(entity_id).name == "Sample room"
+
+
+@pytest.mark.parametrize("failure", [None, "connect", "identity"])
+async def test_live_failover_preference_change_attempts_ble_and_reports_fallback(
+    hass, entry, controller, pilot, entity_registry, failure
+):
+    """A BLE-preferred change must attempt BLE, while a real failure still permits Cloud fallback."""
+    # 1. A configured Cloud-preferred policy has a healthy Cloud link and no BLE session.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.CLOUD_WITH_BLE_FAILOVER)
+    state = coordinator.transports[CODE]
+    assert state.phase == "cloud"
+    assert clients == []
+    original_factory = ble_controller.MczBleClient
+
+    def create_client(*args):
+        client = original_factory(*args)
+        if failure == "connect":
+            client.connect = AsyncMock(side_effect=BleakError("Sample connect failure"))
+        elif failure == "identity":
+            original_read = client.read_registers.side_effect
+
+            async def wrong_identity(address, count):
+                if (address, count) == (2780, 8):
+                    return information_words("OTHER-DEVICE")
+                return await original_read(address, count)
+
+            client.read_registers.side_effect = wrong_identity
+        return client
+
+    # 2. The options listener, not a reload or explicit refresh, must schedule the new preference.
+    association = dict(entry.data[CONF_BLE_ASSOCIATIONS][CODE])
+    association[CONF_CONNECTION_PREFERENCE] = Mode.BLE_WITH_CLOUD_FAILOVER.value
+    with patch.object(ble_controller, "MczBleClient", side_effect=create_client):
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_BLE_ASSOCIATIONS: {CODE: association}}
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # 3. Actual outcomes determine both the active source and the connection diagnostics.
+    assert coordinator is entry.runtime_data.coordinator
+    assert coordinator.transports[CODE] is state
+    assert state.mode is Mode.BLE_WITH_CLOUD_FAILOVER
+    assert state.effective is Mode.BLE_WITH_CLOUD_FAILOVER
+    assert len(clients) == 1
+    clients[0].connect.assert_awaited_once()
+    report = await async_get_config_entry_diagnostics(hass, entry)
+    connection = report["devices"]["Living Room"]["connection"]
+    assert connection["selected_preference"] == Mode.BLE_WITH_CLOUD_FAILOVER.value
+    cloud_id = entity_registry.async_get_entity_id(
+        "binary_sensor", DOMAIN, f"{CODE}-Cloud_Connection_Status"
+    )
+    ble_id = entity_registry.async_get_entity_id(
+        "binary_sensor", DOMAIN, f"{CODE}-BLE_Connection_Status"
+    )
+    if failure:
+        assert state.phase == "cloud"
+        assert state.reason == (
+            "ble_identity_rejected" if failure == "identity" else "ble_retry_backoff"
+        )
+        assert state.blocked is (failure == "identity")
+        assert state.retry_at > hass.loop.time()
+        assert hass.states.get(ble_id).state == "off"
+        assert not clients[0].is_connected
+        assert coordinator.cloud_stove(CODE).cloud_enabled
+        # 4. The next ordinary poll establishes Cloud fallback without replaying BLE.
+        await coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        report = await async_get_config_entry_diagnostics(hass, entry)
+        assert (
+            report["devices"]["Living Room"]["connection"]["active_transport"]
+            == "cloud"
+        )
+        assert hass.states.get(cloud_id).state == "on"
+        assert len(clients) == 1
+        clients[0].connect.assert_awaited_once()
+        if failure == "identity":
+            assert (
+                state.next_action(
+                    now=state.retry_at + 1,
+                    eligible=True,
+                    enabled=True,
+                    cloud_connected=True,
+                    cloud_observed_connected=True,
+                    marker=None,
+                    cloud_admitted=True,
+                )
+                is None
+            )
+    else:
+        assert state.phase == "ble"
+        assert state.reason == "ble_preferred"
+        assert connection["active_transport"] == "ble"
+        assert hass.states.get("sensor.living_room_ambient_temperature").state == "-3.2"
+        assert clients[0].is_connected
+        assert hass.states.get(cloud_id).state == "off"
+        assert hass.states.get(ble_id).state == "on"
+        assert not coordinator.cloud_stove(CODE).cloud_enabled
+
+
 async def test_cloud_first_rejects_cached_recovery_and_isolates_other_stoves(
     hass, controller, pilot, stove_info_payload
 ):
@@ -3504,7 +3743,7 @@ async def test_ble_failure_uses_only_selected_fallback(hass, controller, pilot, 
         controller.get_stove_state_for_stove.assert_not_awaited()
     else:
         controller.get_stove_state_for_stove.assert_awaited_once()
-        assert state.readings[0].operation.value == 20.5
+        assert state.features.readings[0].operation.value == 20.5
     clients[0].write_register.assert_not_called()
     controller.activate_program_with_commands_for_stove.assert_not_awaited()
     # 4. A later bounded retry can restore BLE, without a write or an overlapping client.
@@ -3515,6 +3754,99 @@ async def test_ble_failure_uses_only_selected_fallback(hass, controller, pilot, 
     assert state.phase == "ble"
     assert len(clients) == 1
     assert clients[0].connect.await_count == 2
+
+
+@pytest.mark.parametrize("mode", [Mode.BLE_WITH_CLOUD_FAILOVER, Mode.BLE_ONLY])
+@pytest.mark.parametrize("failure", ["framing", "length", "information", "busy"])
+async def test_initial_malformed_acquisition_retries_automatically(
+    hass, entry, controller, pilot, freezer, mode, failure
+):
+    """Invalid initial evidence must stay unavailable but recover on a fresh scheduled session."""
+    # 1. The first session verifies identity but cannot complete a valid acquisition.
+    start, clients, _, _ = pilot
+    original_read = ble_controller.MaestroBleController._read_register_values
+
+    async def malformed_read(self, address, count):
+        registers = await original_read(self, address, count)
+        if address == (1991 if failure == "information" else 800):
+            if failure == "length":
+                return replace(registers, values=registers.values[:-1])
+            if failure == "busy":
+                raise MczBleModbusError(3, 6)
+            raise MczBleProtocolError("Sample malformed reply")
+        return registers
+
+    with patch.object(
+        ble_controller.MaestroBleController, "_read_register_values", malformed_read
+    ):
+        coordinator = await start(mode)
+    state = coordinator.transports[CODE]
+    assert not state.blocked
+    assert state.reason == "ble_protocol_retry_backoff"
+    assert not state.owns_ble
+    assert not clients[0].is_connected
+    assert all(not reading.available for reading in state.iter_measurements())
+    assert coordinator.cloud_stove(CODE).cloud_enabled is (
+        mode is Mode.BLE_WITH_CLOUD_FAILOVER
+    )
+    report = await async_get_config_entry_diagnostics(hass, entry)
+    assert report["devices"]["Living Room"]["connection"]["retry_in_seconds"] > 0
+    assert report["devices"]["Living Room"]["connection"]["ble_retry_blocked"] is False
+
+    # 2. Native polling, not a reload/manual refresh or retry-deadline reset, reconnects after backoff.
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass, datetime.now(UTC))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # 3. Only the new complete acquisition is live; no command or forbidden fallback ran.
+    assert coordinator is entry.runtime_data.coordinator
+    assert state.phase == "ble"
+    assert state.failures == 0
+    assert clients[0].connect.await_count == 2
+    assert len(clients) == 1
+    assert hass.states.get("sensor.living_room_ambient_temperature").state == "-3.2"
+    clients[0].write_register.assert_not_awaited()
+    if mode is Mode.BLE_ONLY:
+        controller.get_stove_state_for_stove.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        MczBleAuthError("Sample authentication rejection"),
+        MczBleConfigurationError("Sample unsupported connection"),
+        MczBleModbusError(3, 1),
+        MczBleModbusError(3, 2),
+        MczBleModbusError(3, 3),
+    ],
+)
+async def test_permanent_ble_connection_rejection_does_not_retry(
+    hass, pilot, freezer, error
+):
+    """Authentication and unsupported connection capabilities need explicit reconsideration."""
+    # 1. A verified association encounters a permanent connection violation.
+    start, _, _, _ = pilot
+    with patch.object(
+        ble_controller.MaestroBleController,
+        "async_start",
+        AsyncMock(side_effect=error),
+    ) as connect:
+        coordinator = await start(Mode.BLE_WITH_CLOUD_FAILOVER)
+        state = coordinator.transports[CODE]
+        assert state.blocked
+        assert state.reason == (
+            "ble_authentication_rejected"
+            if isinstance(error, MczBleAuthError)
+            else "ble_configuration_rejected"
+        )
+        # 2. Even past the backoff deadline, scheduled updates must not reconnect.
+        freezer.tick(timedelta(seconds=61))
+        async_fire_time_changed(hass, datetime.now(UTC))
+        await hass.async_block_till_done(wait_background_tasks=True)
+        # 3. Cloud remains the permitted fallback without another BLE attempt.
+        connect.assert_awaited_once()
+        assert state.phase == "cloud"
+        assert coordinator.cloud_stove(CODE).cloud_enabled
 
 
 @pytest.mark.parametrize("mode", [Mode.BLE_ONLY, Mode.BLE_WITH_CLOUD_FAILOVER])
@@ -3572,7 +3904,7 @@ async def test_ble_only_offline_restart(hass, entry, controller, pilot, bounds):
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
-    held_temperature = coordinator.transports[CODE].readings[0].operation
+    held_temperature = coordinator.transports[CODE].features.readings[0].operation
     await coordinator.async_refresh()
     await hass.async_block_till_done(wait_background_tasks=True)
     # 3. The read-only BLE value is live without discovery or model HTTP.
@@ -3586,8 +3918,12 @@ async def test_ble_only_offline_restart(hass, entry, controller, pilot, bounds):
     assert not coordinator.counter_acquisitions
     assert len(coordinator.stoves[CODE].features.readings) == 15
     assert hass.states.get("sensor.living_room_ignition_count").state == "0"
-    assert coordinator.transports[CODE].readings[0].sources["ble"].value == -3.2
-    assert coordinator.transports[CODE].readings[0].operation is held_temperature
+    assert (
+        coordinator.transports[CODE].features.readings[0].sources["ble"].value == -3.2
+    )
+    assert (
+        coordinator.transports[CODE].features.readings[0].operation is held_temperature
+    )
     climates = hass.states.async_all("climate")
     assert len(climates) == 1
     expected_target = (
@@ -3634,7 +3970,7 @@ async def test_saved_model_ble_switches_are_available_before_any_command(
     coordinator = entry.runtime_data.coordinator
     state = coordinator.transports[CODE]
     setting = next(
-        item for item in state.settings if item.operation.definition.key == key
+        item for item in state.features.settings if item.operation.definition.key == key
     )
     assert state.controller.is_connected
     assert setting.sources["ble"].available
@@ -3731,8 +4067,10 @@ async def test_mixed_account_offline_restart_keeps_ble_independent(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
-    assert coordinator.transports[CODE].readings[0].sources["ble"].value == -3.2
-    held_operation = coordinator.transports[CODE].readings[0].operation
+    assert (
+        coordinator.transports[CODE].features.readings[0].sources["ble"].value == -3.2
+    )
+    held_operation = coordinator.transports[CODE].features.readings[0].operation
     assert not coordinator.cloud_stove("SERIAL-002").is_connected
     if other_model_cached:
         controller.get_stove_model_for_stove.assert_not_awaited()
@@ -3753,9 +4091,11 @@ async def test_mixed_account_offline_restart_keeps_ble_independent(
     await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
     assert coordinator.cloud_stove("SERIAL-002").is_connected
-    assert coordinator.transports[CODE].readings[0].sources["ble"].value == -3.2
+    assert (
+        coordinator.transports[CODE].features.readings[0].sources["ble"].value == -3.2
+    )
     assert len(clients) == initial_clients + 1
-    assert coordinator.transports[CODE].readings[0].operation is held_operation
+    assert coordinator.transports[CODE].features.readings[0].operation is held_operation
     assert hass.states.get("sensor.bedroom_ambient_temperature").state == "20.5"
 
 
@@ -3793,7 +4133,9 @@ async def test_account_failures_preserve_ble_without_repeated_cloud_requests(
     await coordinator.consumption_coordinators["SERIAL-002"].async_refresh()
     assert controller.get_counters_for_stove.await_count == counters
     assert controller.get_consumption_for_stove.await_count == history
-    assert coordinator.transports[CODE].readings[0].sources["ble"].value == -3.2
+    assert (
+        coordinator.transports[CODE].features.readings[0].sources["ble"].value == -3.2
+    )
     snapshot = await async_get_config_entry_diagnostics(hass, entry)
     transport = snapshot["devices"]["Living Room"]["connection"]
     assert transport["active_transport"] == "ble"
@@ -3809,7 +4151,7 @@ async def test_account_failures_preserve_ble_without_repeated_cloud_requests(
         assert coordinator.transports[CODE].phase == "ble"
 
 
-async def test_serial_rejection_blocks_automatic_retries(hass, pilot):
+async def test_serial_rejection_blocks_automatic_retries(hass, entry, pilot, freezer):
     """A definitive physical mismatch must not be retried like an intermittent connection failure."""
     # 1. The saved association names one stove, but the live serial names another.
     start, clients, _, _ = pilot
@@ -3821,12 +4163,19 @@ async def test_serial_rejection_blocks_automatic_retries(hass, pilot):
         # 2. Polling continues, but the rejected identity never becomes a source.
         await coordinator.async_refresh()
         await hass.async_block_till_done(wait_background_tasks=True)
+        freezer.tick(timedelta(seconds=301))
+        async_fire_time_changed(hass, datetime.now(UTC))
+        await hass.async_block_till_done(wait_background_tasks=True)
         # 3. There is no automatic new connection or guessed temperature.
         state = coordinator.transports[CODE]
         assert state.blocked
-        assert state.reason == "ble_protocol_or_identity_rejected"
+        assert state.reason == "ble_identity_rejected"
+        report = await async_get_config_entry_diagnostics(hass, entry)
+        assert (
+            report["devices"]["Living Room"]["connection"]["ble_retry_blocked"] is True
+        )
         assert not state.owns_ble
-        assert state.readings[0].operation.value is None
+        assert state.features.readings[0].operation.value is None
         clients[0].connect.assert_awaited_once()
 
 
@@ -4053,7 +4402,9 @@ async def test_declared_readings_share_acquisition_and_export_without_special_ca
     start, clients, _, _ = pilot
     coordinator = await start(Mode.BLE_ONLY)
     state = coordinator.transports[CODE]
-    retained_operations = [configured.operation for configured in state.readings]
+    retained_operations = [
+        configured.operation for configured in state.features.readings
+    ]
     words = list(range(67))
     words[6] = 0xFFE0
     clients[0].read_registers.reset_mock()
@@ -4075,9 +4426,9 @@ async def test_declared_readings_share_acquisition_and_export_without_special_ca
         call(900, 11),
     ]
     assert clients[0].read_registers.await_count == before_export
-    assert len(state.readings) == 16
-    assert [item.operation for item in state.readings] == retained_operations
-    assert [item.operation.value for item in state.readings] == [
+    assert len(state.features.readings) == 16
+    assert [item.operation for item in state.features.readings] == retained_operations
+    assert [item.operation.value for item in state.features.readings] == [
         -3.2,
         None,
         "standby",
@@ -4096,7 +4447,8 @@ async def test_declared_readings_share_acquisition_and_export_without_special_ca
         524297,
     ]
     assert all(
-        item.sources["ble"].data is state.controller.data for item in state.readings
+        item.sources["ble"].data is state.controller.data
+        for item in state.features.readings
     )
     assert set(snapshot["state"]) == {
         "panel_firmware",
@@ -4212,7 +4564,7 @@ async def test_exhaust_uses_existing_entity_and_its_own_capture(
     state = coordinator.transports[CODE]
     retained = next(
         item.operation
-        for item in state.readings
+        for item in state.features.readings
         if item.operation.definition.key == "exhaust_temperature"
     )
     sensor_before = hass.states.get("sensor.living_room_exhaust_temperature")
@@ -4255,7 +4607,7 @@ async def test_exhaust_uses_existing_entity_and_its_own_capture(
     assert (
         next(
             item.operation
-            for item in state.readings
+            for item in state.features.readings
             if item.operation.definition.key == "exhaust_temperature"
         )
         is retained
@@ -4371,7 +4723,7 @@ async def test_diagnostic_readings_share_live_values_offsets_and_capture(
     start, clients, _, _ = pilot
     coordinator = await start(Mode.BLE_ONLY)
     state = coordinator.transports[CODE]
-    retained = [item.operation for item in state.readings]
+    retained = [item.operation for item in state.features.readings]
     live_words = list(range(30))
     for offset, value in zip((5, 19, 22), words, strict=True):
         live_words[offset] = value
@@ -4417,7 +4769,7 @@ async def test_diagnostic_readings_share_live_values_offsets_and_capture(
             "origin": "live",
         }
     assert snapshot["registers"][1]["values"] == live_words
-    assert [item.operation for item in state.readings] == retained
+    assert [item.operation for item in state.features.readings] == retained
     assert clients[0].read_registers.await_args_list == [
         call(800, 67),
         call(700, 30),
@@ -4518,7 +4870,7 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
     start, clients, _, _ = pilot
     coordinator = await start(Mode.BLE_ONLY)
     state = coordinator.transports[CODE]
-    retained_operations = [item.operation for item in state.readings]
+    retained_operations = [item.operation for item in state.features.readings]
     words = [0] * 67
     words[6] = 0xFFE0
     words[13:16] = [4, mode_word, 2]
@@ -4540,12 +4892,13 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
         call(1789, 2),
         call(900, 11),
     ]
-    assert len(state.readings) == 15
-    assert [item.operation for item in state.readings] == retained_operations
+    assert len(state.features.readings) == 15
+    assert [item.operation for item in state.features.readings] == retained_operations
     assert all(
-        item.sources["ble"].data is state.controller.data for item in state.readings
+        item.sources["ble"].data is state.controller.data
+        for item in state.features.readings
     )
-    assert [item.operation.value for item in state.readings] == [
+    assert [item.operation.value for item in state.features.readings] == [
         -3.2,
         expected_mode,
         "power-on",
@@ -4556,10 +4909,10 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
         0,
         *([0] * 7),
     ]
-    assert state.readings[0].operation.available
-    assert state.readings[1].operation.available is (expected_mode is not None)
-    assert state.binary_readings[0].operation.available
-    assert state.binary_readings[0].operation.value is False
+    assert state.features.readings[0].operation.available
+    assert state.features.readings[1].operation.available is (expected_mode is not None)
+    assert state.features.binary_readings[0].operation.available
+    assert state.features.binary_readings[0].operation.value is False
     assert hass.states.get("sensor.living_room_ambient_temperature").state == "-3.2"
     mode_sensor = hass.states.get("sensor.living_room_current_mode")
     assert mode_sensor.state == (expected_mode or "unavailable")
@@ -4601,7 +4954,7 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
     # 4. Another update does not spam warnings or replace operations; a known mode recovers.
     await coordinator.async_refresh()
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert [item.operation for item in state.readings] == retained_operations
+    assert [item.operation for item in state.features.readings] == retained_operations
     repeated_warnings = [
         record
         for record in caplog.records
@@ -4612,8 +4965,8 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
         words[14] = 1
         await coordinator.async_refresh()
         await hass.async_block_till_done(wait_background_tasks=True)
-        assert state.readings[1].operation is retained_operations[1]
-        assert state.readings[1].operation.available
+        assert state.features.readings[1].operation is retained_operations[1]
+        assert state.features.readings[1].operation.available
         assert hass.states.get("sensor.living_room_current_mode").state == "auto"
 
 
@@ -4749,7 +5102,7 @@ async def test_ble_current_state_reuses_existing_entity_and_detail_priority(
     state = coordinator.transports[CODE]
     retained = next(
         item.operation
-        for item in state.readings
+        for item in state.features.readings
         if item.operation.definition.key == "current_state"
     )
     words = [0] * 67
@@ -4813,7 +5166,7 @@ async def test_ble_current_state_reuses_existing_entity_and_detail_priority(
     await hass.async_block_till_done(wait_background_tasks=True)
     current = next(
         item.operation
-        for item in state.readings
+        for item in state.features.readings
         if item.operation.definition.key == "current_state"
     )
     assert current is retained
@@ -4831,7 +5184,7 @@ async def test_ble_current_state_tracks_startup_and_shutdown_without_guessing_va
     state = coordinator.transports[CODE]
     retained = next(
         configured.operation
-        for configured in state.readings
+        for configured in state.features.readings
         if configured.operation.definition.key == "current_state"
     )
     words = [0] * 67
@@ -4886,7 +5239,7 @@ async def test_ble_current_state_tracks_startup_and_shutdown_without_guessing_va
         )
         current = next(
             configured.operation
-            for configured in state.readings
+            for configured in state.features.readings
             if configured.operation.definition.key == "current_state"
         )
         assert current is retained
@@ -4954,7 +5307,7 @@ async def test_ble_alarm_uses_low_byte_and_existing_binary_entity(
     start, clients, _, _ = pilot
     coordinator = await start(Mode.BLE_ONLY)
     state = coordinator.transports[CODE]
-    retained = state.binary_readings[0].operation
+    retained = state.features.binary_readings[0].operation
     words = [0] * 67
     words[2] = alarm_word
     words[6] = 210
@@ -4976,8 +5329,8 @@ async def test_ble_alarm_uses_low_byte_and_existing_binary_entity(
         call(1789, 2),
         call(900, 11),
     ]
-    assert len(state.binary_readings) == 1
-    assert state.binary_readings[0].operation is retained
+    assert len(state.features.binary_readings) == 1
+    assert state.features.binary_readings[0].operation is retained
     assert retained.available
     assert retained.value is expected
     assert hass.states.get("binary_sensor.living_room_alarm").state == (
@@ -5056,7 +5409,7 @@ async def test_ble_acquisition_rejects_invalid_batches(hass, pilot, failure):
     coordinator = await start(Mode.BLE_ONLY)
     state = coordinator.transports[CODE]
     capture = state.controller.data
-    reading = state.readings[0].sources["ble"]
+    reading = state.features.readings[0].sources["ble"]
     assert reading.value == -3.2
     result = BleRegisterValues(
         799 if failure == "address" else 800,
@@ -5141,7 +5494,9 @@ async def test_other_stove_model_failure_cannot_block_verified_ble(
         await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
     # 3. BLE remains usable, with no Cloud live/history requests defeating the blocker.
-    assert coordinator.transports[CODE].readings[0].sources["ble"].value == -3.2
+    assert (
+        coordinator.transports[CODE].features.readings[0].sources["ble"].value == -3.2
+    )
     assert len(clients) == 2
     assert coordinator.cloud_auth_failed == (failure == "authentication")
     if failure == "server_backoff":
@@ -5239,7 +5594,7 @@ async def test_unavailable_bluetooth_uses_backoff_and_permitted_cloud(
     assert not state.owns_ble
     assert state.retry_at > hass.loop.time()
     assert coordinator.cloud_stove(CODE).is_connected
-    assert state.readings[0].operation.value == 20.5
+    assert state.features.readings[0].operation.value == 20.5
     for client in clients:
         client.connect.assert_not_awaited()
 

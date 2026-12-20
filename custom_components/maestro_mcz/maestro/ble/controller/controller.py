@@ -9,7 +9,12 @@ from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 
 from ...features.identity import StoveIdentity
-from ..ble_client import MczBleClient, MczBleConnectionError, MczBleProtocolError
+from ..ble_client import (
+    MczBleClient,
+    MczBleConnectionError,
+    MczBleIdentityError,
+    MczBleProtocolError,
+)
 from ..data import INFORMATION_BLOCKS, SERIAL_REGISTER, SERIAL_WORD_COUNT, BleData
 from .controller_interface import BleRegisterValues, MaestroBleControllerInterface
 
@@ -90,7 +95,7 @@ class MaestroBleController(MaestroBleControllerInterface):
                 await async_read_serial_number(self._client)
                 != self.identity.unique_code
             ):
-                raise MczBleProtocolError("BLE serial does not match the paired stove")
+                raise MczBleIdentityError("BLE serial does not match the paired stove")
             if not self._client.is_connected:
                 raise MczBleConnectionError("BLE disconnected during identification")
             self._identified = True

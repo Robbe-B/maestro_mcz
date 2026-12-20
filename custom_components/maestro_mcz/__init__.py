@@ -371,6 +371,7 @@ async def async_setup_entry(
 
     # 8. Set up the entity platforms.
     #    Sensor setup starts the dated consumption refreshes in the background.
+    coordinator.prepare_transport_features()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await coordinator.async_setup_transports()
     return True

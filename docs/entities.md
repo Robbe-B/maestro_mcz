@@ -29,8 +29,8 @@ Every feature page has an M1/M2 table for **Cloud** and **BLE** (Bluetooth).
 that page are met**, not guaranteed on every stove. ❌ means unavailable:
 for Cloud, that generation is excluded; for BLE, support is **not implemented**,
 not a statement about the stove's Bluetooth hardware.
-Most controls and readings need the Maestro cloud. The opt-in
-[M2 BLE pilot](configuration.md#bluetooth-discovery-and-pairing-labs)
+BLE is opt-in; read the shared [BLE support and limits](configuration.md#ble-support-and-limits).
+The supported M2 BLE features are listed below. BLE
 only supports the standalone [Ambient temperature](entities/ambient-temperature/README.md),
 [Exhaust temperature](entities/exhaust-temperature/README.md) and
 [Current mode](entities/current-mode/README.md) sensors, plus diagnostic
@@ -45,7 +45,7 @@ but not Cloud's hot/cold variants or power levels. Normal shutdown uses
 observation; use the climate entity for model-supported presets. The same pilot also reads the
 [lifetime totals](#lifetime-statistics) and
 [Next maintenance](entities/next-maintenance/README.md) countdown.
-It reads [Motherboard firmware](entities/motherboard-firmware/README.md) and
+It reads [Board firmware](entities/motherboard-firmware/README.md) and
 [Active database](entities/active-database/README.md), plus
 [Panel firmware](entities/panel-firmware/README.md), when connecting and hourly.
 The existing [Start / stop](entities/start-stop/README.md) eco-function and
@@ -136,7 +136,7 @@ Leave physical installation changes to your installer.
 Negative and positive hysteresis are the temperature margins below and above
 a target. They are separate number entities, not extra water heaters.
 Use your stove manual or installer to decide appropriate values.
-These controls also support experimental M2 BLE with the same model limits and
+These controls also support M2 BLE with the same model limits and
 0.1-degree steps. Their installation requirements still apply; saved model
 metadata alone does not confirm the connected equipment.
 
@@ -170,12 +170,12 @@ is a different feature: a temperature threshold, not an on/off switch.
 
 ### System information
 
-[Motherboard firmware](entities/motherboard-firmware/README.md),
+[Board firmware](entities/motherboard-firmware/README.md),
 [Active database](entities/active-database/README.md) and
 [Panel firmware](entities/panel-firmware/README.md) are diagnostic sensors, not
 update or configuration controls.
 
-The experimental M2 BLE pilot refreshes all three when connecting and hourly while connected.
+M2 BLE refreshes all three when connecting and hourly while connected.
 
 ### Lifetime statistics
 
@@ -183,7 +183,7 @@ The experimental M2 BLE pilot refreshes all three when connecting and hourly whi
 [Total operating time](entities/total-operating-time/README.md) and
 [Operating time at power 1 through 5](entities/operating-time-at-power/README.md)
 are lifetime totals, not session timers. Cloud refreshes them hourly.
-The experimental M2 BLE pilot reads these same totals during Bluetooth updates.
+M2 BLE reads these same totals during Bluetooth updates.
 
 #### Statistics refresh behavior
 
@@ -225,7 +225,7 @@ Cloud only is the default. A saved mode does not prove a connection; see
 [Set system date & time](entities/set-system-date-time/README.md) is a synchronization
 button. [Date & time](entities/date-time/README.md) is a separate editable clock entity,
 disabled by default. Neither edits the stove's timer schedule.
-Both support experimental M2 BLE when the model provides complete clock settings,
+Both support M2 BLE when the model provides complete clock settings,
 using Home Assistant's timezone. Synchronization happens only on request.
 
 ## Why entities differ between stoves

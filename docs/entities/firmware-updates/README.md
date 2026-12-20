@@ -49,7 +49,7 @@ make the entity unavailable. Unrecognized candidate groups or a supplied compone
 with a missing version leave update status unknown, not up-to-date. The installed
 version remains available in the entity's `installed_version` state attribute.
 Saved models and diagnostics recordings do not supply a
-firmware catalogue. BLE remains an experimental pilot and does not check firmware.
+firmware catalogue. BLE does not check firmware.
 
 ![Board firmware showing installed version and up-to-date status after confirmed no applicable update](no-update.png)
 

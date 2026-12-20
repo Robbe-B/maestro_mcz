@@ -119,8 +119,10 @@ class TransportFailover:
             self.transition("ble", reason)
         self.failures = 0
 
-    def secondary_failed(self, *, now: float, terminal: bool) -> bool:
-        """Back off transient failures; invalid protocol or identity stops retries."""
+    def secondary_failed(
+        self, *, now: float, terminal: bool, reason: str | None = None
+    ) -> bool:
+        """Back off retryable failures; caller-confirmed permanent violations block retries."""
         self.blocked = terminal
         self.failures += 1
         self.retry_at = now + min(
@@ -129,7 +131,10 @@ class TransportFailover:
         cloud = self.effective is not BleConnectionPreference.BLE_ONLY
         self.transition(
             "cloud" if cloud else "unavailable",
-            "ble_protocol_or_identity_rejected" if terminal else "ble_retry_backoff",
+            reason
+            or (
+                "ble_protocol_or_identity_rejected" if terminal else "ble_retry_backoff"
+            ),
         )
         return cloud
 

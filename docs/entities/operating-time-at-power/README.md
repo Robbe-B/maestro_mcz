@@ -21,7 +21,7 @@ Power 1 is the representative example; the other levels use the same presentatio
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ✅ Experimental, after verified pairing |
+| M2 | ✅ | ✅ After verified pairing |
 
 ✅ Subject to the conditions below. M1 remains Cloud-only.
 
@@ -33,5 +33,4 @@ but not during a cloud or statistics-request failure.
 
 With the [M2 BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs),
 these same five sensors report whole hours, including zero, from Bluetooth updates.
-Stale or disconnected readings become unavailable; hardware compatibility remains
-experimental. These are lifetime totals, not resettable service or session timers.
+Stale or disconnected readings become unavailable. These are lifetime totals, not resettable service or session timers.

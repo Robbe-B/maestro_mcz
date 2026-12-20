@@ -33,7 +33,7 @@ Turn the switch on to enable the function, or off to disable it.
 Available when your model provides the eco start / stop setting. Separate delay and
 hysteresis settings appear only if the model also supplies those controls.
 
-BLE control is experimental and requires an enabled, verified M2 pairing and
+BLE control requires an enabled, verified M2 pairing and
 a [BLE connection mode](../../configuration.md#bluetooth-discovery-and-pairing-labs).
 The switch reports the next stove reading, not an immediate confirmation that
 standby or restarting has occurred. Delay and hysteresis controls remain Cloud-only.

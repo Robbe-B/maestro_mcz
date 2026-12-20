@@ -28,8 +28,7 @@ Use the displayed range. M1 adjustments are in whole degrees; M2 uses 0.1-degree
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. BLE is an experimental M2 pilot; hardware
-compatibility is not verified. M1 remains Cloud-only.
+✅ Subject to the model and installation conditions below. M1 remains Cloud-only.
 
 Available when your model supplies the setting and valid adjustment limits.
 M1 needs the buffer input configured for

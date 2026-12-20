@@ -27,6 +27,6 @@ silence fans or bypass safety alarms.
 ✅ Subject to the conditions below. ❌ Not supported.
 
 Available when your model provides this setting and usable choices.
-The displayed choices come from your stove. Experimental BLE uses the same
+The displayed choices come from your stove. BLE uses the same
 dropdown and requires a current connected reading. See the
 [Bluetooth pilot limits](../../configuration.md#bluetooth-discovery-and-pairing-labs).

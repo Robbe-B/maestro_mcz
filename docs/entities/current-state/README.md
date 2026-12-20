@@ -28,7 +28,7 @@ and [alarm troubleshooting](../../troubleshooting.md#stove-reports-an-alarm).
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ✅ Experimental, after verified pairing and with Labs enabled |
+| M2 | ✅ | ✅ After verified pairing and with Labs enabled |
 
 ✅ Subject to the conditions below. M1 BLE is not supported.
 
@@ -54,4 +54,4 @@ BLE is available only for eligible M2 stoves. Shutdown uses the same Shutting do
 state as Cloud. Full state-value parity remains unverified; other state values may
 still differ after failover, which can affect automations relying on an exact state.
 
-Hardware compatibility still needs testing. These observations enable no controls.
+These observations enable no controls.

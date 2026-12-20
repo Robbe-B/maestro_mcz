@@ -33,7 +33,7 @@ or disable it.
 Available when your model provides a timer setting. Switching it on does not mean the
 stove is heating now.
 
-BLE control is experimental and requires an enabled, verified M2 pairing and
+BLE control requires an enabled, verified M2 pairing and
 a [BLE connection mode](../../configuration.md#bluetooth-discovery-and-pairing-labs).
 It changes only whether the saved schedule is enabled. Schedule editing and
 clock controls remain Cloud-only; use Cloud mode to edit them in the official app.

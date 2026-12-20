@@ -29,8 +29,7 @@ indication, see [Pump running](../pump-running/README.md).
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. BLE is an experimental M2 pilot; hardware
-compatibility is not verified. M1 remains Cloud-only.
+✅ Subject to the model and installation conditions below. M1 remains Cloud-only.
 
 Offered when the model supplies this pump threshold setting and valid adjustment limits.
 The integration adds no

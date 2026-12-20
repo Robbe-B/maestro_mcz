@@ -27,6 +27,5 @@ Available only on M2, after a usable panel version is received. It can appear on
 update without reloading and is enabled by default for history. M1 does not provide this
 entity; live connection loss makes it unavailable.
 
-Experimental M2 BLE refreshes this information when connecting and hourly while
-connected, even if automatic live polling is disabled. Hardware compatibility
-still needs testing.
+M2 BLE refreshes this information when connecting and hourly while
+connected, even if automatic live polling is disabled.

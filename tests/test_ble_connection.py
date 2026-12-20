@@ -10,6 +10,7 @@ from bleak.backends.device import BLEDevice
 from custom_components.maestro_mcz.maestro.ble import ble_client as client_module
 from custom_components.maestro_mcz.maestro.ble.ble_client import (
     MczBleClient,
+    MczBleConfigurationError,
     MczBleConnectionError,
     MczBleProtocolError,
 )
@@ -675,7 +676,7 @@ async def test_negotiated_write_limit_never_causes_invented_outbound_fragmentati
     )
     # 2. Reject insufficient GATT capacity before any write, or send one intact frame.
     if limit < frame_size:
-        with pytest.raises(MczBleProtocolError, match="Outbound fragmentation"):
+        with pytest.raises(MczBleConfigurationError, match="Outbound fragmentation"):
             await request
         ble_gatt.write_gatt_char.assert_not_awaited()
         assert not client.is_connected
@@ -692,7 +693,7 @@ async def test_missing_write_characteristic_is_explicit(connected_ble_client, bl
     # 1. The connected service list contains no MCZ write characteristic.
     ble_gatt.services.get_characteristic.return_value = None
     # 2. Attempt a low-level write.
-    with pytest.raises(MczBleProtocolError, match="characteristic is missing"):
+    with pytest.raises(MczBleConfigurationError, match="characteristic is missing"):
         await connected_ble_client.write_register(0, 1)
     # 3. Nothing was sent and the unusable session was closed.
     ble_gatt.write_gatt_char.assert_not_awaited()
