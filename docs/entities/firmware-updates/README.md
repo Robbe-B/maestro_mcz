@@ -5,7 +5,7 @@
 **Board firmware** and **Panel firmware** are read-only Home Assistant update
 entities for supported M2 AIR and HYDRO stoves. Each shows its Cloud-reported
 installed version and latest candidate, with release information when provided.
-These are separate from the existing firmware diagnostic sensors; the panel
+These are separate from the existing firmware diagnostic sensors. The panel
 update does not use the connection-module version reported by that sensor.
 
 ![Board and Panel firmware update entities, with an available update and an up-to-date component](overview.png)
@@ -15,11 +15,10 @@ firmware versions.
 
 ## Checking versions
 
-The integration checks firmware information on initial Cloud setup and daily,
-independently of ordinary stove polling. Refreshing an update entity requests
-another check. An update is reported when the service's latest version differs
-from the installed version; the integration does not interpret version numbers
-as dates or assume they follow a standard numbering scheme.
+Checks follow the separate [firmware refresh schedule](../../configuration.md#polling-interval).
+An update is reported when the service's latest version differs from the
+installed version. The integration does not interpret version numbers as dates
+or assume they follow a standard numbering scheme.
 
 When a complete, recognized Cloud candidate list omits a component whose
 installed version is known, that component has **no available update**.
@@ -34,7 +33,7 @@ the information was retrieved, not when firmware was installed.
 
 ![Board firmware details showing installed and latest versions and release information without an Install action](details.png)
 
-**Skip** dismisses that candidate in Home Assistant; it does not change the stove.
+**Skip** dismisses that candidate in Home Assistant. It does not change the stove.
 
 ## Support and limits
 
@@ -54,7 +53,7 @@ firmware catalogue. BLE does not check firmware.
 ![Board firmware showing installed version and up-to-date status after confirmed no applicable update](no-update.png)
 
 This default dark-theme example uses sample data. For ambiguous **Unknown**
-update status, Home Assistant hides the version table; the installed version
+update status, Home Assistant hides the version table. The installed version
 remains in Developer tools state attributes and integration diagnostics.
 
 There is **no Install action** in Home Assistant. Checking versions here never
@@ -69,5 +68,5 @@ but does not make them current. Missing firmware versions are not replaced by
 the separate firmware diagnostic sensors.
 The latest-response records preserve component names exactly, including unknown
 groups, so a missing candidate can be distinguished from an unrecognized name.
-Record counts and any truncation are explicit; retained responses are marked stale
+Record counts and any truncation are explicit. Retained responses are marked stale
 after a failed check or while Cloud is inactive.

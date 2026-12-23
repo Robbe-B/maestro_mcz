@@ -17,23 +17,19 @@ owns a live Bluetooth link.
 Saving Bluetooth details, seeing a nearby stove or completing the setup check
 does not mean it is connected.
 It stays available when the cloud fails so you can still see this distinction.
-Start pairing through [Bluetooth discovery and pairing in Labs](../../configuration.md#bluetooth-discovery-and-pairing-labs).
 Turning Labs off keeps this indicator and its saved setup details.
-It disconnects BLE; modes allowing Cloud can return after safe cleanup, while
-BLE only remains unavailable without Cloud fallback.
+For pairing and what turning Labs off changes, see
+[Local Bluetooth connection in Labs](../../configuration.md#bluetooth-discovery-and-pairing-labs).
 
-| Generation | Connection indicator | BLE pilot |
+| Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ❌ | ❌ |
-| M2 | ✅ After confirmed Bluetooth setup | ✅ [Supported readings and lifetime totals](../../entities.md#reading-the-support-tables), with Labs enabled |
+| M2 | ❌ | ✅ After confirmed Bluetooth setup |
 
-The [supported BLE readings and lifetime totals](../../entities.md#reading-the-support-tables)
-work while BLE is active, including the maintenance countdown.
-Current mode is an observation, not preset or control support. Other stove readings and all commands are
-unavailable; Cloud updates, history and statistics pause, and the official app
-loses remote status and control. A Connected indicator does not establish that
-every reading is supported or fresh.
-See [connection modes and recovery checks](../../configuration.md#pilot-timing-and-recovery).
+A Connected indicator does not establish that every reading is supported or
+fresh. Check the [feature guide](../../entities.md) for individual requirements
+or [Bluetooth recovery](../../troubleshooting.md#bluetooth-pilot-and-recovery)
+for an unexpected disconnection.
 
 The [Integration to cloud connection](../cloud-connection-status/README.md)
 and [Stove to cloud connection](../device-connection-status/README.md)

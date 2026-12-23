@@ -2,7 +2,7 @@
 
 **From installation to everyday control.**
 
-Bring a stove linked to your Maestro account into Home Assistant. These guides explain how to install the integration, understand its controls, and find the right information when something goes wrong.
+Install the integration, find your stove's controls, or get help with a problem.
 
 [Repository home](../README.md) | [Install now](installation.md) | [Get help](troubleshooting.md)
 
@@ -11,47 +11,31 @@ Bring a stove linked to your Maestro account into Home Assistant. These guides e
 | Your goal | Read this |
 |---|---|
 | Add Maestro MCZ to Home Assistant | [Installation](installation.md) |
-| Connect an account, choose a connection mode or change the update interval | [Configuration](configuration.md) |
+| Pair Bluetooth or choose Cloud/Bluetooth connection modes | [Connection setup](configuration.md#bluetooth-discovery-and-pairing-labs) |
+| Check refresh times or use a custom polling schedule | [Update schedules](configuration.md#polling-interval) |
 | Understand a control or find a missing entity | [Entities and controls](entities.md) |
 | Fix a problem or gather a useful bug report | [Troubleshooting](troubleshooting.md) |
 | Suggest or make a correction to these guides | [Maintaining the documentation](maintaining-docs.md) |
 
 ## Before you begin
 
-Initial account, model and stove-identity setup requires the Maestro cloud.
-First confirm that you can sign in to the official Maestro app and see your stove online.
-
-<p>
-  <img src="app_icon.png" alt="Maestro app icon" width="72" height="72">
-  <img src="old_app_icon.png" alt="Earlier Maestro app icon" width="72" height="72">
-</p>
-
-The icons above help you recognize the Maestro app. An icon alone does not mean your stove is supported.
+Check the [installation requirements](installation.md#prerequisites), then follow
+[Add your account](installation.md#add-your-account). Initial setup needs Cloud,
+even if you plan to use Bluetooth later.
 
 ## How the connection works
 
-```text
-Default:       Home Assistant  <-->  Maestro cloud service  <-->  Your stove
-Optional M2:   Home Assistant  <------------ BLE ------------>  Your stove
-```
-
-By default, Home Assistant retrieves data and sends supported commands through the
-Maestro cloud. Optional BLE modes use a direct connection for the
-[supported local readings and controls](entities.md#reading-the-support-tables);
-Cloud access for that stove pauses while BLE is active. The integration provides
-separate [connection indicators](entities.md#connectivity-and-alarms).
-
-> [!NOTE]
-> Optional experimental M2 BLE requires Labs opt-in and verified pairing; it does
-> not provide fully offline setup. Read the shared [BLE support and limits](configuration.md#ble-support-and-limits)
-> before choosing a connection mode. See [Configuration](configuration.md#polling-interval)
-> for polling intervals.
+Cloud is the default. For optional experimental Bluetooth, read
+[connection modes and limits](configuration.md#bluetooth-discovery-and-pairing-labs).
+To understand the connection indicators, see
+[connection status](configuration.md#connectivity-and-limitations).
 
 ## What to expect
 
-Available controls and settings depend on your stove model, operating mode, and accessories. Not every example in these guides will be available for your stove.
-
-Cloud updates are not instantaneous. After changing a setting, allow time for the stove and cloud to report the new value. The [configuration guide](configuration.md#updates-and-response-time) explains this behavior.
+Each [feature guide](entities.md) explains what the control does and which models
+and equipment it needs. Screenshots use sample data, not a promise of features
+on every stove. For delayed changes, see
+[updates and response time](configuration.md#updates-and-response-time).
 
 ---
 

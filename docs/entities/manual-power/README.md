@@ -13,13 +13,11 @@ power.
 
 ## Using the control
 
-Choose a level from the dropdown. Your model supplies the range; whether the setting is
+Choose a level from the dropdown. Your model supplies the range. Whether the setting is
 used in the current preset is decided by the stove.
 Values outside the displayed choices are rejected, including in automations.
 
 ## Availability
-
-**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
@@ -31,11 +29,9 @@ Values outside the displayed choices are rejected, including in automations.
 Available when your model provides this setting and usable choices.
 The displayed choices come from your stove.
 
-BLE support requires [verified M2 pairing](../../configuration.md#bluetooth-discovery-and-pairing-labs).
-It uses the same dropdown and model-declared levels, including after an offline
-restart with confirmed saved model details. A live BLE connection and a current
-supported level are required. After choosing a level, the displayed state changes
-when the stove reports it; a command is never silently resent through Cloud.
+BLE needs a current supported level and can use confirmed saved model details
+after an offline restart. As with other controls, the display waits for
+[the reported result](../../configuration.md#updates-and-response-time).
 
 Use [Stove climate control](../climate/README.md) for Heat/Off and
 [fan controls](../fans/README.md) for ventilation.

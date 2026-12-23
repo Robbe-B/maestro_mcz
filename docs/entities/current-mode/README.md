@@ -14,8 +14,6 @@ reported. An unknown BLE mode makes only this sensor unavailable.
 
 ## Availability
 
-**Stoves:** AIR and HYDRO.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
@@ -23,13 +21,11 @@ reported. An unknown BLE mode makes only this sensor unavailable.
 
 ✅ Subject to the conditions below. M1 BLE is not supported.
 
-Appears when the stove supplies this reading during setup. If it first becomes available
-later, reload the integration. Live connection loss makes the sensor unavailable.
+Appears after a valid reading, including on a later update. Connection loss or
+stale BLE data makes it unavailable.
 
-The [BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
-can update this same sensor on a verified M2 stove. Unknown modes are logged once per distinct
-code; the original reading is retained in diagnostics. The screenshot shows the
-same sensor, not proof of a BLE connection.
+Unknown BLE modes are logged once per distinct code. The original reading is
+retained in diagnostics.
 
 Change available presets through [Stove climate control](../climate/README.md). This
 reading alone does not establish support for additional presets or controls.

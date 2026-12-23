@@ -13,7 +13,7 @@ or cooling down. It gives more detail than the climate control's Heat/Off choice
 
 > [!NOTE]
 > Known labels follow Home Assistant's language. Unfamiliar Cloud text stays visible as
-> reported; this is not itself a stove fault. The original text is also kept in the
+> reported. This is not itself a stove fault. The original text is also kept in the
 > sensor's attributes.
 
 For recognized alarm messages, the label includes the code and a short
@@ -23,8 +23,6 @@ and [alarm troubleshooting](../../troubleshooting.md#stove-reports-an-alarm).
 
 ## Availability
 
-**Stoves:** AIR and HYDRO.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
@@ -32,14 +30,13 @@ and [alarm troubleshooting](../../troubleshooting.md#stove-reports-an-alarm).
 
 ✅ Subject to the conditions below. M1 BLE is not supported.
 
-Appears when the stove supplies this reading during setup. If it first becomes available
-later, reload the integration. Live connection loss makes the sensor unavailable.
+Appears after a valid reading, including on a later update. Connection loss or
+stale BLE data makes it unavailable.
 
 For a label that needs reporting, see
 [untranslated states](../../troubleshooting.md#current-state-is-not-translated).
 
-The [BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
-reports Power on, Off, Standby, Working, On, Cold test and Feed screw loading.
+BLE reports Power on, Off, Standby, Working, On, Cold test and Feed screw loading.
 During startup it shows Startup check, Cleaning, Loading phase, Startup phase 1 or 2,
 Stabilization or Anti-condensation phase. Unrecognized startup detail keeps the
 general Startup label. During shutdown it shows Shutting down, without changing

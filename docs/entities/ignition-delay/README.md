@@ -23,8 +23,6 @@ not rounded.
 
 ## Availability
 
-**Stoves:** AIR and HYDRO.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
@@ -35,5 +33,5 @@ not rounded.
 Available when your model provides this setting and valid adjustment limits.
 The displayed limits come from your stove.
 
-BLE confirms changes through [normal updates](../../troubleshooting.md#bluetooth-pilot-and-recovery).
+BLE confirms changes through [normal updates](../../configuration.md#updates-and-response-time).
 Missing or stale readings prevent adjustment.

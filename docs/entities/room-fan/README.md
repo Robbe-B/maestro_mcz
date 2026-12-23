@@ -14,12 +14,10 @@ circulation or shared stove power.
 ## Using the control
 
 Select one of the available speed levels, turn the fan off or choose a preset such as
-**Auto** or **Silent** when offered. Percentages select levels; they are not measured
+**Auto** or **Silent** when offered. Percentages select levels. They are not measured
 airflow.
 
 ## Availability
-
-**Stoves:** HYDRO models with room ventilation.
 
 | Generation | Cloud | BLE |
 |---|---|---|
@@ -30,8 +28,8 @@ airflow.
 
 Available when the model offers an enabled room-fan setting. Unlike the
 [AIR fan controls](../fans/README.md), it does not depend on matching a climate preset.
-The stove's Silent setting can still make readings unavailable. Silent applies to
-all room fans; selecting Auto, a numbered speed or Off clears it globally before
-changing this fan. Commands are not retried automatically after a failure.
+On Cloud, Silent can still make readings unavailable. For Bluetooth's shared
+Silent setting and how changing one fan affects the others, see
+[Silent and BLE](../fans/README.md#silent-and-ble).
 
 For water circulation, see [Pump running](../pump-running/README.md).

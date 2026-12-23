@@ -14,8 +14,6 @@ install firmware or check for updates.
 
 ## Availability
 
-**Stoves:** AIR and HYDRO.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ❌ | ❌ |
@@ -25,7 +23,6 @@ install firmware or check for updates.
 
 Available only on M2, after a usable panel version is received. It can appear on a later
 update without reloading and is enabled by default for history. M1 does not provide this
-entity; live connection loss makes it unavailable.
+entity. Live connection loss makes it unavailable.
 
-M2 BLE refreshes this information when connecting and hourly while
-connected, even if automatic live polling is disabled.
+BLE follows the separate [information refresh schedule](../../configuration.md#polling-interval).

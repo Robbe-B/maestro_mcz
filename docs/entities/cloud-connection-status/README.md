@@ -14,8 +14,6 @@ displays **Connected** or **Disconnected**.
 
 ## Availability
 
-**Stoves:** AIR and HYDRO.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
@@ -33,6 +31,6 @@ known assessment, not a continuous internet test. See
 
 It does not describe the
 [Integration to stove BLE connection](../bluetooth-connection/README.md).
-The pilot pauses this stove's Cloud requests while BLE is active, so this
+Bluetooth pauses this stove's Cloud requests while active, so this
 indicator cannot establish fresh stove data during that period.
 A saved connection mode is a preference, not the current connection state.

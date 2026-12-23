@@ -12,36 +12,34 @@ available.
 
 *Home Assistant dark-theme example with sample data.*
 
-Sample temperatures and limits; your stove supplies its own.
+Sample temperatures and limits. Your stove supplies its own.
 
 ## Using the control
 
 Adjust the target with the dial or buttons, using the displayed limits.
-Whole-degree-only controls reject fractional values; M2 decimal controls offer
+Whole-degree-only controls reject fractional values. M2 decimal controls offer
 0.1-degree buttons. A setting can be read-only if adjustment is not allowed or its
 limits are missing. The stove's reported heating-water maximum can further lower the
 upper limit.
 
 > [!NOTE]
 > There is **no independent power or mode control**. On/Off follows
-> [shared stove power](../climate/README.md), including On during standby; it does not
+> [shared stove power](../climate/README.md), including On during standby. It does not
 > mean this water is actively being heated.
 
 ## Availability
-
-**Stoves:** HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
 | M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented for M1.
+✅ Subject to the conditions below. M1 is Cloud-only.
 
-Your model must supply this target setting; a separate temperature sensor or hysteresis
+Your model must supply this target setting. A separate temperature sensor or hysteresis
 setting does not guarantee it is available. M1 has no additional numbered-installation
 restriction. M2 needs
-[HYDRO installation configuration](../../troubleshooting.md#hydro-water-controls-and-probes)
+[HYDRO installation configuration](../../configuration.md#hydro-installation-configuration)
 1–6. Lost installation support or connectivity makes the entity unavailable.
 BLE adjustment also needs valid current target and water-temperature readings,
 plus a fresh heating-water maximum from the stove. Missing limits leave adjustment

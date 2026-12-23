@@ -13,8 +13,6 @@ minute. This is not one of the adjustable [room-air fans](../fans/README.md).
 
 ## Availability
 
-**Stoves:** AIR and HYDRO.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
@@ -22,13 +20,10 @@ minute. This is not one of the adjustable [room-air fans](../fans/README.md).
 
 ✅ Subject to the conditions below. M1 BLE is not supported.
 
-Appears when the stove supplies this reading during setup. If it first becomes available
-later, reload the integration. Live connection loss makes the sensor unavailable.
+Appears after a valid reading, including on a later update. Connection loss or
+stale BLE data makes it unavailable.
 
 The expected speed depends on the stove's operating phase. Use your manual or service
 support to interpret unusual readings.
 
-The [BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
-uses this same diagnostic sensor from its shared Live values batch. It reports
-actual speed, not the requested speed or fan output. A failed Bluetooth update
-makes it unavailable.
+BLE reports actual speed, not the requested speed or fan output.

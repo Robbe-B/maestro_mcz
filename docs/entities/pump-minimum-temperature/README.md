@@ -22,8 +22,6 @@ indication, see [Pump running](../pump-running/README.md).
 
 ## Availability
 
-**Stoves:** HYDRO water heating.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |

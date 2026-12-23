@@ -22,8 +22,6 @@ timer.
 
 ## Availability
 
-**Stoves:** AIR and HYDRO.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
@@ -31,12 +29,9 @@ timer.
 
 ✅ Subject to the conditions below. ❌ Not supported.
 
-Available when your model provides stove-clock settings; enabled by default. Only
+Available when your model provides stove-clock settings. Enabled by default. Only
 supported clock components are sent. M1 clock controls do not include seconds.
 
-M2 BLE uses the same clock operation as [Date & time](../date-time/README.md)
-and requires complete model-supported clock settings and fresh Bluetooth readback.
-It copies Home Assistant's time, including seconds, only when you press the button;
-it never synchronizes automatically. BLE accepts years **2000–2099**, preserves
-the clock-display format and leaves daylight-saving settings unchanged. Check the
-physical clock after a command.
+It synchronizes only when you press the button, never automatically.
+For M2 Bluetooth requirements, the supported years and preserved display settings,
+see [BLE clock requirements](../date-time/README.md#ble-clock-requirements).

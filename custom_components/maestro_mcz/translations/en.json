@@ -11,8 +11,8 @@
     },
     "preview_features": {
       "bluetooth_pairing": {
-        "name": "Bluetooth discovery and pairing",
-        "description": "Experimental M2 Bluetooth pairing and failover with limited feature support. Enabling activates saved BLE modes. Disabling stops BLE and setup but keeps pairings; Cloud can return after safe disconnection, except in BLE only."
+        "name": "Local Bluetooth connection",
+        "description": "Try a direct Bluetooth connection to your M2 stove (experimental). Enabling allows pairing and follows your chosen connection preference. Turning this off stops Bluetooth but keeps pairings. Cloud can take over unless you chose BLE only."
       }
     },
     "config": {

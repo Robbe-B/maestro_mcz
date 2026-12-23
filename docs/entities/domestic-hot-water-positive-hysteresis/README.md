@@ -13,15 +13,13 @@ water target. It is not a second target or an on/off control.
 
 ## Using the control
 
-Use the displayed range. M1 adjustments are in whole degrees; M2 uses 0.1-degree steps.
+Use the displayed range. M1 adjustments are in whole degrees. M2 uses 0.1-degree steps.
 
 > [!WARNING]
 > Follow your stove manual or installer when choosing a temperature margin. The image
 > shows sample values, not recommended settings.
 
 ## Availability
-
-**Stoves:** HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
@@ -33,12 +31,8 @@ Use the displayed range. M1 adjustments are in whole degrees; M2 uses 0.1-degree
 Available when your model supplies the setting and valid adjustment limits.
 M1 needs the domestic-tank input
 configured for a thermostat or probe. M2 needs
-[HYDRO installation configuration](../../troubleshooting.md#hydro-water-controls-and-probes)
-3 or 4. A thermostat is enough; a measured tank temperature is not required. Lost
+[HYDRO installation configuration](../../configuration.md#hydro-installation-configuration)
+3 or 4. A thermostat is enough. A measured tank temperature is not required. Lost
 installation support makes it unavailable and prevents adjustment.
 
-BLE uses the same control and limits, with current installation evidence even
-after a BLE-only restart. Eligible controls appear without reloading or a prior
-Cloud reading. Missing or stale readback prevents adjustment;
-[saved model metadata alone](../../troubleshooting.md#hydro-water-controls-and-probes)
-does not confirm the installation.
+BLE adjustment needs current installation information and a fresh setting reading.
