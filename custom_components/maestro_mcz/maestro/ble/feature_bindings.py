@@ -14,12 +14,16 @@ from ..features.definitions import (
 )
 from ..features.types import FeatureValue
 from .binding_types import (
+    BleActionBinding,
     BleClimateBinding,
     BleClockBinding,
     BleFanBinding,
     BleReadingBinding,
     BleSettingBinding,
+    BleWaterHeaterBinding,
     decode_alarm,
+    decode_alarm_history_offset,
+    decode_binary_word,
     decode_boolean_word,
     decode_calendar,
     decode_clock_format,
@@ -30,15 +34,18 @@ from .binding_types import (
     decode_heating_state,
     decode_motherboard_firmware,
     decode_operating_hours,
+    decode_pellet_level_low,
     decode_power_level,
     decode_service_hours,
     decode_signed_tenths,
     decode_silent_enabled,
+    decode_stored_alarm,
     decode_text,
     decode_timer_enabled,
     decode_tones,
     decode_unsigned_dword,
     decode_unsigned_word,
+    decode_water_temperature,
     decode_weekday,
     encode_boolean,
     encode_calendar,
@@ -49,6 +56,37 @@ from .binding_types import (
     encode_temperature,
     encode_tones,
     encode_unsigned_word,
+)
+from .data import (
+    ALARM_HISTORY_HEADER,
+    ALARM_HISTORY_RECORD_WORD_COUNT,
+    ALARM_HISTORY_START,
+)
+
+ALARM_HISTORY_OFFSET = BleReadingBinding(
+    feature=FEATURES["last_alarm"],
+    address=ALARM_HISTORY_HEADER.address,
+    word_count=ALARM_HISTORY_HEADER.word_count,
+    decode=decode_alarm_history_offset,
+    presentation_key="last_alarm",
+)
+LAST_ALARM: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["last_alarm"],
+    address=ALARM_HISTORY_START,
+    word_count=ALARM_HISTORY_RECORD_WORD_COUNT,
+    decode=decode_stored_alarm,
+    presentation_key="last_alarm",
+    offset_by=ALARM_HISTORY_OFFSET,
+)
+INFORMATION_READINGS = (LAST_ALARM,)
+
+ACTIONS = (
+    BleActionBinding(
+        feature=FEATURES["alarm_reset"],
+        write_address=907,
+        value=1,
+        presentation_key="alarm_reset",
+    ),
 )
 
 CLOCK = BleClockBinding(
@@ -263,6 +301,100 @@ BOARD_TEMPERATURE: BleReadingBinding[FeatureValue] = BleReadingBinding(
     decode=decode_signed_tenths,
     presentation_key="board_temperature",
 )
+WATER_TEMPERATURE: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["water_temperature"],
+    address=703,
+    word_count=1,
+    decode=decode_water_temperature,
+    presentation_key="water_temperature",
+    requires_supported_declaration=True,
+)
+DOMESTIC_HOT_WATER_TEMPERATURE: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["domestic_hot_water_temperature"],
+    address=706,
+    word_count=1,
+    decode=decode_water_temperature,
+    presentation_key="domestic_hot_water_temperature",
+    requires_supported_declaration=True,
+)
+PUFFER_TEMPERATURE: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["puffer_temperature"],
+    address=704,
+    word_count=1,
+    decode=decode_water_temperature,
+    presentation_key="puffer_temperature",
+    requires_supported_declaration=True,
+)
+PUMP_RUNNING = BleReadingBinding(
+    feature=FEATURES["pump_running"],
+    address=728,
+    word_count=1,
+    decode=decode_binary_word,
+    presentation_key="pump_running",
+    requires_supported_declaration=True,
+)
+PELLET_LEVEL_LOW = BleReadingBinding(
+    feature=FEATURES["pellet_level_low"],
+    address=717,
+    word_count=1,
+    decode=decode_pellet_level_low,
+    presentation_key="pellet_level_low",
+    requires_supported_declaration=True,
+    enabled_by=BleReadingBinding(
+        feature=FEATURES["pellet_level_low"],
+        address=1023,
+        word_count=1,
+        decode=decode_binary_word,
+        presentation_key="pellet_level_low",
+    ),
+)
+INSTALLATION_CONFIGURATION_ADDRESS = 1043
+HEATING_WATER_MAXIMUM = BleReadingBinding(
+    feature=FEATURES["heating_water_setpoint"],
+    address=1834,
+    word_count=1,
+    decode=decode_water_temperature,
+    presentation_key="heating_water_setpoint",
+)
+WATER_HEATERS = (
+    BleWaterHeaterBinding(
+        feature=FEATURES["heating_water_setpoint"],
+        address=1030,
+        word_count=1,
+        decode=decode_water_temperature,
+        write_address=1030,
+        encode=encode_signed_tenths,
+        temperature=WATER_TEMPERATURE,
+        power=CLIMATES[0].power,
+        installation_address=INSTALLATION_CONFIGURATION_ADDRESS,
+        maximum_temperature=HEATING_WATER_MAXIMUM,
+        presentation_key="heating_water_setpoint:alternative-2",
+    ),
+    BleWaterHeaterBinding(
+        feature=FEATURES["domestic_hot_water_setpoint"],
+        address=1031,
+        word_count=1,
+        decode=decode_water_temperature,
+        write_address=1031,
+        encode=encode_signed_tenths,
+        temperature=DOMESTIC_HOT_WATER_TEMPERATURE,
+        power=CLIMATES[0].power,
+        installation_address=INSTALLATION_CONFIGURATION_ADDRESS,
+        presentation_key="domestic_hot_water_setpoint:alternative-2",
+    ),
+    BleWaterHeaterBinding(
+        feature=FEATURES["buffer_setpoint"],
+        address=1042,
+        word_count=1,
+        decode=decode_water_temperature,
+        write_address=1042,
+        encode=encode_signed_tenths,
+        temperature=PUFFER_TEMPERATURE,
+        power=CLIMATES[0].power,
+        installation_address=INSTALLATION_CONFIGURATION_ADDRESS,
+        presentation_key="buffer_setpoint:alternative-2",
+    ),
+)
 EXHAUST_FAN_SPEED: BleReadingBinding[FeatureValue] = BleReadingBinding(
     feature=FEATURES["exhaust_fan_speed"],
     address=722,
@@ -305,6 +437,9 @@ SENSOR_READINGS = (
     CURRENT_STATE,
     EXHAUST_TEMPERATURE,
     BOARD_TEMPERATURE,
+    WATER_TEMPERATURE,
+    DOMESTIC_HOT_WATER_TEMPERATURE,
+    PUFFER_TEMPERATURE,
     EXHAUST_FAN_SPEED,
     TRANSPORT_SCREW_SPEED,
     NEXT_MAINTENANCE,
@@ -321,7 +456,7 @@ SENSOR_READINGS = (
         for power in range(1, 6)
     ),
 )
-BINARY_READINGS = (ALARM,)
+BINARY_READINGS = (ALARM, PUMP_RUNNING, PELLET_LEVEL_LOW)
 
 MOTHERBOARD_FIRMWARE: BleReadingBinding[FeatureValue] = BleReadingBinding(
     feature=FEATURES["motherboard_firmware"],

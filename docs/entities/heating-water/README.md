@@ -34,15 +34,18 @@ upper limit.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented for M1.
 
 Your model must supply this target setting; a separate temperature sensor or hysteresis
 setting does not guarantee it is available. M1 has no additional numbered-installation
 restriction. M2 needs
 [HYDRO installation configuration](../../troubleshooting.md#hydro-water-controls-and-probes)
 1–6. Lost installation support or connectivity makes the entity unavailable.
+BLE adjustment also needs valid current target and water-temperature readings,
+plus a fresh heating-water maximum from the stove. Missing limits leave adjustment
+unavailable rather than assuming a maximum.
 
 See the separate
 [heating water temperature sensor](../heating-water-temperature/README.md). Missing

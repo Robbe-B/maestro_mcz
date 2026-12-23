@@ -1,6 +1,6 @@
 """Confirmed setting commands over the owned BLE connection."""
 
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 
 from ...features.catalogue import (
     ResolvedFeature,
@@ -8,6 +8,7 @@ from ...features.catalogue import (
     match_feature_entry,
 )
 from ...features.errors import FeatureUnavailable
+from ...features.installation import ModelRequirement
 from ...features.types import (
     ChoiceSetting,
     NumericRange,
@@ -16,7 +17,7 @@ from ...features.types import (
     validate_choice_value,
     validate_numeric_value,
 )
-from ..binding_types import BleSettingBinding
+from ..binding_types import BleRegisterWrite, BleSettingBinding
 from .readings import BleReading
 
 
@@ -27,7 +28,7 @@ class BleSetting[T](BleReading[T]):
         self,
         binding: BleSettingBinding[T],
         connected: Callable[[], bool],
-        write: Callable[[int, int], Awaitable[None]],
+        write: BleRegisterWrite,
     ) -> None:
         super().__init__(binding, connected)
         self._write_address = binding.write_address
@@ -38,19 +39,26 @@ class BleSetting[T](BleReading[T]):
     def writable(self) -> bool:
         return self.available
 
+    def _command_validation(self) -> Callable[[], None] | None:
+        return None
+
     async def set_value(self, value: T) -> None:
         if not self.writable:
             raise FeatureUnavailable("BLE setting has no current observation")
         word = self._encode(value)
         if type(word) is not int or not 0 <= word <= 0xFFFF:
             raise FeatureUnavailable("The encoded command must be an unsigned BLE word")
-        await self._write(self._write_address, word)
+        validate = self._command_validation()
+        if validate is None:
+            await self._write(self._write_address, word)
+        else:
+            await self._write(self._write_address, word, validate=validate)
 
 
 def prepare_boolean_settings(
     bindings: Sequence[BleSettingBinding[bool]],
     connected: Callable[[], bool],
-    write: Callable[[int, int], Awaitable[None]],
+    write: BleRegisterWrite,
     previous: Iterable[Setting[bool]],
 ) -> list[BleSetting[bool]]:
     """Attach implemented commands to retained BLE observations, without model inference."""
@@ -73,10 +81,11 @@ class BleNumericSetting(BleSetting[float]):
         self,
         binding: BleSettingBinding[float],
         connected: Callable[[], bool],
-        write: Callable[[int, int], Awaitable[None]],
+        write: BleRegisterWrite,
         bounds: Callable[[], NumericRange | None],
     ) -> None:
         self._bounds = bounds
+        self._enabled: Callable[[], bool] = lambda: True
         super().__init__(binding, connected, write)
 
     @property
@@ -87,15 +96,32 @@ class BleNumericSetting(BleSetting[float]):
     def available(self) -> bool:
         return super().available and self.bounds is not None
 
+    @property
+    def writable(self) -> bool:
+        return super().writable and self._enabled()
+
     async def set_value(self, value: float) -> None:
         validate_numeric_value(value, self.bounds)
         await super().set_value(value)
+
+    def _command_validation(self) -> Callable[[], None] | None:
+        if self.requirement.installations is None:
+            return None
+        bounds = self.bounds
+
+        def validate() -> None:
+            if not self.writable or self.bounds != bounds:
+                raise FeatureUnavailable(
+                    "BLE setting permission changed before admission"
+                )
+
+        return validate
 
 
 def prepare_numeric_settings(
     bindings: Sequence[BleSettingBinding[float]],
     connected: Callable[[], bool],
-    write: Callable[[int, int], Awaitable[None]],
+    write: BleRegisterWrite,
     declarations: Sequence[ResolvedFeature[NumericSetting]],
     previous: Iterable[NumericSetting],
 ) -> list[BleNumericSetting]:
@@ -127,6 +153,16 @@ def prepare_numeric_settings(
         else:
             retained.remove(setting)
             setting._bounds = read_bounds
+        setting.requirement = (
+            declaration.requirement
+            if declaration is not None
+            else ModelRequirement(False)
+        )
+        setting._enabled = (
+            declaration.numeric.enabled
+            if declaration is not None and declaration.numeric is not None
+            else lambda: False
+        )
         prepared.append(setting)
     return prepared
 
@@ -138,7 +174,7 @@ class BleChoiceSetting(BleSetting[str]):
         self,
         binding: BleSettingBinding[str],
         connected: Callable[[], bool],
-        write: Callable[[int, int], Awaitable[None]],
+        write: BleRegisterWrite,
         options: Callable[[], tuple[str, ...]],
     ) -> None:
         self._options = options
@@ -161,7 +197,7 @@ class BleChoiceSetting(BleSetting[str]):
 def prepare_choice_settings(
     bindings: Sequence[BleSettingBinding[str]],
     connected: Callable[[], bool],
-    write: Callable[[int, int], Awaitable[None]],
+    write: BleRegisterWrite,
     declarations: Sequence[ResolvedFeature[ChoiceSetting]],
     previous: Iterable[ChoiceSetting],
 ) -> list[BleChoiceSetting]:

@@ -1,9 +1,11 @@
 """Shared water-heater temperature readings and target controls."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
+from math import isfinite
 from typing import Protocol
 
+from .installation import ModelRequirement
 from .types import FeatureDefinition, NumericRange
 
 
@@ -13,6 +15,9 @@ class WaterCapabilities:
 
     bounds: NumericRange | None
     precision: float | None
+    enabled: bool = True
+    installation: ModelRequirement = field(default_factory=ModelRequirement)
+    probe: ModelRequirement = field(default_factory=ModelRequirement)
 
 
 class WaterHeaterTargetErrorKind(Enum):
@@ -35,6 +40,29 @@ class WaterHeaterTargetError(ValueError):
         super().__init__(kind.value)
         self.kind = kind
         self.bounds = bounds
+
+
+def water_temperature(value: object) -> float | None:
+    """Keep numeric temperatures, excluding flags and disconnected probes."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    temperature = float(value)
+    return temperature if isfinite(temperature) and temperature != 255 else None
+
+
+def validate_water_heater_target(value: object, bounds: NumericRange | None) -> float:
+    """Share water-target validation without choosing a transport or UI."""
+    if bounds is None:
+        raise WaterHeaterTargetError(WaterHeaterTargetErrorKind.UNAVAILABLE)
+    temperature = water_temperature(value)
+    if temperature is None or not bounds.minimum <= temperature <= bounds.maximum:
+        raise WaterHeaterTargetError(
+            WaterHeaterTargetErrorKind.INVALID_TEMPERATURE,
+            (bounds.minimum, bounds.maximum),
+        )
+    if bounds.integer and not temperature.is_integer():
+        raise WaterHeaterTargetError(WaterHeaterTargetErrorKind.WHOLE_TEMPERATURE)
+    return temperature
 
 
 @dataclass(frozen=True)

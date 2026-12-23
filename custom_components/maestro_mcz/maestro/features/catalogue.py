@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 from .climate import ClimateCapabilities, ClimateFeature
 from .fan import Fan, FanModes
+from .installation import ModelRequirement
 from .types import (
     Action,
     ChoiceSetting,
@@ -19,7 +20,7 @@ from .types import (
     Setting,
 )
 from .updates import FirmwareInfo
-from .water_heater import WaterHeater
+from .water_heater import WaterCapabilities, WaterHeater
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,7 @@ class NumericCapabilities:
     """Normalized model limits, independent of any executable source."""
 
     read_bounds: Callable[[], NumericRange | None]
+    enabled: Callable[[], bool] = lambda: True
 
     @property
     def bounds(self) -> NumericRange | None:
@@ -61,6 +63,9 @@ class ResolvedFeature[T]:
     fan_modes: Callable[[], FanModes] | None = None
     climate: ClimateCapabilities | None = None
     clock: ClockCapabilities | None = None
+    water_heater: Callable[[], WaterCapabilities] | None = None
+    requirement: ModelRequirement = field(default_factory=ModelRequirement)
+    action_enabled: Callable[[], bool] | None = None
 
 
 class FeatureInstanceKey(NamedTuple):
@@ -78,7 +83,9 @@ def feature_instance_key(
     return FeatureInstanceKey(definition.key, presentation_key, identity_suffix)
 
 
-def match_feature_entry[Operation: Reading[object] | Fan | ClimateFeature](
+def match_feature_entry[
+    Operation: Reading[object] | Action | Fan | ClimateFeature | WaterHeater
+](
     entries: Sequence[ResolvedFeature[Operation]],
     key: FeatureInstanceKey,
     consumed: set[int],

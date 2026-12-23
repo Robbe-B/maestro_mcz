@@ -13,8 +13,14 @@ not necessarily mean the alarm is active now.
 
 ## Reading the code
 
-This sensor shows the value **as reported by the stove**, without decoding or
-translating it. [Current state](../current-state/README.md) translates recognized
+On Cloud, this sensor keeps the reported text unchanged. On BLE, it shows the
+newest stored alarm by insertion order, not the event with the greatest clock
+time. Recognized codes appear as **A01**, **A02** and so on, including **A100**,
+without translated descriptions. **A100** has no verified meaning in the table
+below; use your model's manual. Exact equivalence to Cloud's last-alarm text
+remains unverified; the value can differ after failover.
+
+[Current state](../current-state/README.md) translates recognized
 alarm messages into Home Assistant's language. Compare
 [Alarm](../alarm/README.md), Current state and the stove's panel to check whether
 a fault is active now.
@@ -68,9 +74,15 @@ A known description does not mean that an alarm can be safely reset remotely.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ After verified pairing and with Labs enabled |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. M1 BLE is not supported.
 
-Appears when the stove supplies this reading during setup. If it first becomes available
-later, reload the integration. Live connection loss makes the sensor unavailable.
+BLE refreshes this historical reading on connection and hourly, independently of
+live polling. Empty history, unknown codes, missing record data or a history
+change during capture leave it unavailable, not **A00**. A current alarm clearing
+or an acknowledged reset does not clear this reading; only a later history
+capture updates it. Physical compatibility remains unverified.
+
+Appears when the stove first supplies this reading, including a later BLE history
+capture. Connection loss makes the sensor unavailable.

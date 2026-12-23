@@ -1,13 +1,17 @@
 """Prepare Cloud operations from normalized declarations and cached replies."""
 
+from __future__ import annotations
+
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import tzinfo
 from functools import partial
 from typing import TYPE_CHECKING
 
 from ..features.catalogue import ResolvedFeature, StoveFeatures, feature_instance_key
+from ..features.installation import InstallationFacts
 from ..features.types import (
     ChoiceSetting,
     NumericRange,
@@ -92,7 +96,10 @@ def _declared_numeric_bounds(
 
 
 def prepare_features(
-    stove: CloudStove, timezone: Callable[[], tzinfo]
+    stove: CloudStove,
+    timezone: Callable[[], tzinfo],
+    *,
+    facts: InstallationFacts | None = None,
 ) -> StoveFeatures:
     """Prepare configured features on model/fact changes and update cached readings."""
     if stove.Model is None:
@@ -113,7 +120,9 @@ def prepare_features(
             else None
         )
         legacy = (int(version[1]), int(version[2])) < (1, 3) if version else None
-    facts = installation_facts(stove)
+    supplied_facts = facts is not None
+    if facts is None:
+        facts = installation_facts(stove)
     previous = stove._model_features
     changed_model = previous is None or previous.model != stove.Model
     if (
@@ -206,7 +215,12 @@ def prepare_features(
                     stove,
                     water.binding,
                     water.command,
-                    partial(decode_water_capabilities, water.binding, water.command),
+                    partial(
+                        decode_water_capabilities,
+                        water.binding,
+                        water.command,
+                        stove.model_matcher,
+                    ),
                 )
                 water.feature.operation = operation
                 control = water.command.configuration
@@ -222,12 +236,6 @@ def prepare_features(
                         "Hydro control %s has incomplete or invalid command metadata; it is read-only",
                         water.binding.sensor_get_name,
                     )
-        # A live implementation may supply a valid reading even without target limits.
-        current.features.water_heaters = [
-            item.feature
-            for item in current.water_heaters
-            if model_requirement(item.binding, stove.model_matcher).evaluate(facts)
-        ]
         if legacy is None:
             _LOGGER.warning(
                 "Cannot determine bootloader version for '%s'; preset controls are deferred",
@@ -245,7 +253,32 @@ def prepare_features(
         stove._model_features = current
     else:
         current = previous
+    # A live implementation may supply readings even without target limits.
+    current.features.water_heaters = []
+    for water_heater in current.water_heaters:
+        declaration = water_heater.feature
+        assert declaration.water_heater is not None
+        capabilities = declaration.water_heater()
+        support = capabilities.installation.evaluate(facts)
+        key = declaration.operation.definition.key
+        if support is None:
+            current.features.deferred[key] = (
+                "HYDRO installation configuration or probe facts are not confirmed"
+            )
+        elif capabilities.bounds is None:
+            current.features.deferred[key] = "No numeric water-target range is declared"
+        else:
+            current.features.deferred.pop(key, None)
+        if support is True:
+            current.features.water_heaters.append(declaration)
     _update_readings(stove, current)
+    if supplied_facts:
+        _add_reading_declarations(
+            current.features.readings, current.reading_declarations, facts
+        )
+        _add_reading_declarations(
+            current.features.binary_readings, current.binary_declarations, facts
+        )
     current.features.updates = _retain(
         current.features.updates,
         [
@@ -256,6 +289,21 @@ def prepare_features(
         ],
     )
     return current.features
+
+
+def _add_reading_declarations[T](
+    readings: list[ResolvedFeature[T]],
+    declarations: tuple[ResolvedFeature[T], ...],
+    facts: InstallationFacts,
+) -> None:
+    """Let another prepared source supply its own observations, never Cloud stand-ins."""
+    known = {(entry.presentation_key, entry.identity_suffix) for entry in readings}
+    readings.extend(
+        replace(entry)
+        for entry in declarations
+        if (entry.presentation_key, entry.identity_suffix) not in known
+        and entry.requirement.evaluate(facts) is True
+    )
 
 
 def _retain[T: Reading[object]](
@@ -325,7 +373,11 @@ def _update_readings(stove: CloudStove, model: CloudModelFeatures) -> None:
             )
         ):
             binary.extend(
-                ResolvedFeature(feature, binary_binding.binding_id)
+                ResolvedFeature(
+                    feature,
+                    binary_binding.binding_id,
+                    requirement=model_requirement(binary_binding, stove.model_matcher),
+                )
                 for _ in range(count)
             )
     features.binary_readings = _retain(retained.binary_readings, binary)
@@ -344,5 +396,13 @@ def _retain_observations(
         presentation_key = reading._binding.binding_id
         known = any(item.presentation_key == presentation_key for item in previous)
         if reading.supported and (known or reading.has_value):
-            candidates.append(ResolvedFeature(reading, presentation_key))
+            candidates.append(
+                ResolvedFeature(
+                    reading,
+                    presentation_key,
+                    requirement=model_requirement(
+                        reading._binding, reading._stove.model_matcher
+                    ),
+                )
+            )
     return _retain(previous, candidates)

@@ -37,6 +37,8 @@ configured for a thermostat or probe. M2 needs
 3 or 4. A thermostat is enough; a measured tank temperature is not required. Lost
 installation support makes it unavailable and prevents adjustment.
 
-BLE uses the same control and limits. Missing or stale readback prevents adjustment;
+BLE uses the same control and limits, with current installation evidence even
+after a BLE-only restart. Eligible controls appear without reloading or a prior
+Cloud reading. Missing or stale readback prevents adjustment;
 [saved model metadata alone](../../troubleshooting.md#hydro-water-controls-and-probes)
 does not confirm the installation.

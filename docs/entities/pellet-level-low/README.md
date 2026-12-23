@@ -19,13 +19,18 @@ measurement.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ Not supported.
 
 Appears only when the model offers a level-probe setting, the probe is reported enabled
 and a reading is supplied. A model's ability to accept the accessory is not enough.
 
-Disabled, missing or unclear probe readings show unknown, not low pellets. Connection
-loss makes the sensor unavailable. This warning alone does not mean
+Disabled, missing or unclear probe readings never mean **OK** or **Problem**.
+Over BLE, both the enabled setting and input must be current; incomplete or old
+observations make the sensor unavailable. Saved model metadata can restore the
+sensor without earlier Cloud readings, but cannot prove the probe is enabled.
+BLE probe behavior has not been verified on physical hardware.
+
+Connection loss makes the sensor unavailable. This warning alone does not mean
 [Alarm](../alarm/README.md) is active.

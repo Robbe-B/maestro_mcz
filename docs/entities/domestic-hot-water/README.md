@@ -33,9 +33,9 @@ limits are missing.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented for M1.
 
 Your model must supply this target setting; a separate temperature sensor or hysteresis
 setting does not guarantee it is available. M1 needs the domestic-tank input configured
@@ -44,6 +44,8 @@ for a thermostat or probe. M2 needs
 3 (thermostat) or 4 (probe). Configuration 2 supplies instantaneous hot water, not this
 storage-tank feature. Lost installation support or connectivity makes the entity
 unavailable.
+BLE adjustment needs a valid target reading. A probe installation also needs a
+valid measured tank temperature; a thermostat installation does not.
 
 See the separate
 [domestic hot water temperature sensor](../domestic-hot-water-temperature/README.md).

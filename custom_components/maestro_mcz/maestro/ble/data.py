@@ -63,11 +63,13 @@ STATUS_BLOCK = MeasurementBlock("Status", STATUS_REGISTER, STATUS_WORD_COUNT)
 # 708: lower storage-tank probe; 709: exhaust thermocouple; 710: thermocouple
 # temperature setting; 711: panel temperature.
 # 712..714: air pressure (Pascal reading, pressure reading, setting);
-# 715: water pressure; 716: water flow; 717: digital input flags.
+# 715: water pressure; 716: water flow; 717: digital input flags, bit 7 is
+# the hopper probe's enough-pellets input (the low warning inverts it).
 # 718..720: auger requested speed, actual speed, output.
 # 721..723: exhaust-fan requested speed, actual speed, output.
 # 724..727: heat-exchanger fan values 1..4; 728: pump value; 729: digital output flags.
-# Feature bindings currently decode 705/709 temperatures and 719/722 actual speeds.
+# Feature bindings decode supported water and 705/709 temperatures, the 717
+# hopper input, 719/722 actual speeds and the 728 pump output.
 # Other labels do not establish units,
 # scaling, supported controls or equivalence to Cloud fields.
 LIVE_VALUES_BLOCK = MeasurementBlock("Live values", 700, 30)
@@ -90,7 +92,8 @@ STATUS_EXCHANGE_BLOCK = MeasurementBlock("Status exchange", 900, 11)
 # 1011..1014: room negative/positive hysteresis, eco negative/positive hysteresis.
 # 1015..1017: room temperature settings 1..3.
 # 1018..1021: fan settings 1..4; 1022: eco Start / stop enable.
-# 1023..1026: pellet-level sensor, brazier cleaning, room input, display parallel mode.
+# 1023: pellet-level sensor enable, 0 disabled / 1 enabled; other codes unknown.
+# 1024..1026: brazier cleaning, room input, display parallel mode.
 # 1027..1030: pump-on minimum temperature, boiler negative/positive hysteresis,
 #            boiler temperature setting.
 # 1031..1034: storage-tank setting, negative/positive hysteresis, hot-water setting.
@@ -110,6 +113,9 @@ OPERATIONAL_SETTINGS_BLOCK = MeasurementBlock("Operational settings", 1000, 48)
 # 1789: standby-exit (ignition) delay; 1790: standby-entry (shutdown) delay.
 # Both are unscaled unsigned seconds; this two-word block has no reserved fields.
 STANDBY_DELAYS_BLOCK = MeasurementBlock("Standby delays", 1789, 2)
+# The heating-water target's independent maximum-flow cap is a signed-tenths
+# parameter. Acquire only this word when a heating-water control is declared.
+HEATING_WATER_LIMIT_BLOCK = MeasurementBlock("Heating-water limit", 1834, 1)
 MEASUREMENT_BLOCKS = (
     STATUS_BLOCK,
     LIVE_VALUES_BLOCK,
@@ -132,6 +138,12 @@ COMPONENT_INFORMATION_BLOCK = MeasurementBlock("Component information", 108, 92)
 # 1991..1998: active data-bank name, using the same text encoding.
 DATABASE_INFORMATION_BLOCK = MeasurementBlock("Database information", 1991, 8)
 INFORMATION_BLOCKS = (COMPONENT_INFORMATION_BLOCK, DATABASE_INFORMATION_BLOCK)
+ALARM_HISTORY_HEADER = MeasurementBlock("Alarm-history header", 2026, 1)
+ALARM_HISTORY_START = 2028
+ALARM_HISTORY_RECORD_WORD_COUNT = 4
+# Header low byte counts entries (saturating at 100); high byte is the next slot.
+# Each record is a low-word-first timestamp, a full alarm-code word and a reserved word.
+# Capture only the newest insertion, bracketed by matching header reads.
 
 
 @dataclass(frozen=True)
@@ -163,8 +175,19 @@ class BleData:
 
     def read[T](self, binding: BleReadingBinding[T]) -> T | None:
         """Decode from the containing block; missing words remain unknown."""
-        block = self.block_for(binding.address, binding.word_count)
+        address = self.address_for(binding)
+        block = (
+            self.block_for(address, binding.word_count) if address is not None else None
+        )
         if block is None:
             return None
-        offset = binding.address - block.address
+        assert address is not None
+        offset = address - block.address
         return binding.decode(block.values[offset : offset + binding.word_count])
+
+    def address_for[T](self, binding: BleReadingBinding[T]) -> int | None:
+        """Resolve a binding-owned record offset without fabricating a contiguous capture."""
+        if binding.offset_by is None:
+            return binding.address
+        offset = self.read(binding.offset_by)
+        return binding.address + offset if offset is not None else None

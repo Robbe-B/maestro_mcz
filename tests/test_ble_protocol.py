@@ -201,6 +201,7 @@ async def test_boundary_register_is_a_valid_single_read(
         (1789, 0),
         (1789, 61),
         (1790, 65535),
+        (907, 1),
     ],
 )
 async def test_write_requires_exact_echo_and_sends_once(

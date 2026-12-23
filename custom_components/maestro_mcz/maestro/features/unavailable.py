@@ -18,18 +18,25 @@ from .water_heater import WaterHeaterState
 
 
 @dataclass(frozen=True)
-class UnavailableSetting[T]:
-    """Keep a model's feature identity while explicitly rejecting all commands."""
+class UnavailableReading[T]:
+    """Keep a declaration separate from an implemented, observed reading."""
 
     definition: FeatureDefinition
     supported: ClassVar[bool] = False
     available: ClassVar[bool] = False
-    writable: ClassVar[bool] = False
+    raw_text: ClassVar[str | None] = None
 
     @property
     def value(self) -> T | None:
         """No transport has supplied an observation."""
         return None
+
+
+@dataclass(frozen=True)
+class UnavailableSetting[T](UnavailableReading[T]):
+    """Keep a model's feature identity while explicitly rejecting all commands."""
+
+    writable: ClassVar[bool] = False
 
     async def set_value(self, value: T) -> None:
         """Model metadata is not an implemented command."""

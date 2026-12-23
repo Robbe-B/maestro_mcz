@@ -66,7 +66,7 @@ second connection or resume Cloud requests for that stove.
 
 Only the [listed BLE features](entities.md#reading-the-support-tables) work while
 BLE is active. Other entities become unavailable; commands are not silently
-rerouted to Cloud. Water targets and schedule editing remain Cloud-only.
+rerouted to Cloud. Schedule editing remains Cloud-only.
 Feature pages explain model, equipment and reading requirements.
 
 Active BLE pauses this stove's Cloud access, history and statistics; remote Cloud

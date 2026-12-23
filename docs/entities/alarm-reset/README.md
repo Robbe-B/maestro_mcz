@@ -31,9 +31,16 @@ as a reference and follow [alarm troubleshooting](../../troubleshooting.md#stove
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ Not supported.
 
 Available when your model provides a usable remote-reset setting. Some alarms require physical
 intervention and a reset on the stove's panel; the integration cannot bypass this.
+
+Experimental M2 BLE support uses the same button when the model enables the control
+and the direct connection is active. Each press sends one request, without retrying
+an uncertain result. An acknowledged request does not confirm that the fault cleared:
+check subsequent **Alarm** and **Current state** readings. The integration does not
+clear **Last alarm code** itself; later readings reflect the stove's reported history.
+Reset outcomes and timing have not been verified on physical hardware.

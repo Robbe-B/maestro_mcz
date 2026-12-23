@@ -2,10 +2,10 @@
 
 [All entities](../../entities.md#measurements-and-status)
 
-**Read-only temperature sensor · AIR and HYDRO with a wireless probe**
+**Read-only optional temperature sensor**
 
-**Wi-Fi probe temperature** shows the wireless probe reading supplied by the stove. It
-does not pair a probe or select which temperature controls the stove.
+**Wi-Fi probe temperature** shows the Wi-Fi probe reading supplied by the Maestro
+cloud. It does not pair a probe or select which temperature controls the stove.
 
 ![Home Assistant dark-theme Wi-Fi probe temperature entity with sample data](overview.png)
 
@@ -17,15 +17,19 @@ does not pair a probe or select which temperature controls the stove.
 
 ## Availability
 
-**Stoves:** AIR and HYDRO with a wireless probe.
+Requires a configured Wi-Fi probe and an actual reading supplied by the cloud.
+The Wi-Fi accessory is documented for M1; an equivalent M2 reading is unverified.
+A Bluetooth remote with a thermostat does not establish support for this separate
+reading.
 
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | Unverified | ❌ |
 
 ✅ Subject to the conditions below. ❌ BLE is not implemented.
 
-Appears when the stove supplies this reading during setup. If it first becomes available
-later, reload the integration. Live connection loss makes the sensor unavailable. Not
-every model has a wireless probe.
+Appears after the cloud supplies a supported reading, including on a later update.
+Live connection loss makes the sensor unavailable. This sensor is distinct from
+[Ambient temperature](../ambient-temperature/README.md); one reading is not used
+as a substitute for the other.

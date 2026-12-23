@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Sequence
 from typing import TYPE_CHECKING
 
+from homeassistant.core import callback
+
 from .entity_description import StoveEntityDescription
 from .entity_descriptions import (
     ENTITY_DESCRIPTIONS,
@@ -148,31 +150,59 @@ def async_watch_binary_features(
         [Sequence[tuple[str, Reading[bool], StoveEntityDescription]]], None
     ],
 ) -> None:
-    """Discover newly resolved binary operations when account configuration changes."""
+    """Discover binary operations after native publications and association edits."""
+    async_watch_features(entry, binary_features, async_add_features)
+
+
+def async_watch_features[T: Reading[object] | WaterHeater](
+    entry: MczConfigEntry,
+    features: Callable[
+        [MczAccountCoordinator, MaestroStove],
+        Iterator[tuple[T, StoveEntityDescription]],
+    ],
+    async_add_features: Callable[
+        [Sequence[tuple[str, T, StoveEntityDescription]]], None
+    ],
+) -> None:
+    """Present newly eligible declarations through the platform's existing ID guard."""
     coordinator = entry.runtime_data.coordinator
     known = {
-        (stove.UniqueCode, feature.definition.key, description.identity_suffix)
+        (
+            stove.UniqueCode,
+            feature.definition.key,
+            description.identity_suffix,
+            description.name,
+        )
         for stove in coordinator.stoves.values()
-        for feature, description in binary_features(coordinator, stove)
+        for feature, description in features(coordinator, stove)
     }
 
-    async def async_entry_updated(
-        hass: HomeAssistant, updated_entry: MczConfigEntry
-    ) -> None:
+    @callback
+    def discover() -> None:
         additions = []
+        discovered = set()
         for stove in coordinator.stoves.values():
-            for feature, description in binary_features(coordinator, stove):
+            for feature, description in features(coordinator, stove):
                 identity = (
                     stove.UniqueCode,
                     feature.definition.key,
                     description.identity_suffix,
+                    description.name,
                 )
                 if identity not in known:
-                    known.add(identity)
+                    discovered.add(identity)
                     additions.append((stove.UniqueCode, feature, description))
+        # Collisions within one publication must reach the same platform guard.
+        known.update(discovered)
         if additions:
             async_add_features(additions)
 
+    async def async_entry_updated(
+        hass: HomeAssistant, updated_entry: MczConfigEntry
+    ) -> None:
+        discover()
+
+    entry.async_on_unload(coordinator.async_add_listener(discover))
     entry.async_on_unload(entry.add_update_listener(async_entry_updated))
 
 
