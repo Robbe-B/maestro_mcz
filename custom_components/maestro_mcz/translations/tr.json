@@ -1,0 +1,555 @@
+{
+  "selector": {
+    "ble_connection_preference": {
+      "options": {
+        "cloud_only": "Yalnızca Bulut (varsayılan)",
+        "cloud_with_ble_failover": "BLE yedeklemeli Bulut",
+        "ble_with_cloud_failover": "Bulut yedeklemeli BLE",
+        "ble_only": "Yalnızca BLE"
+      }
+    }
+  },
+  "preview_features": {
+    "bluetooth_pairing": {
+      "name": "Bluetooth keşfi ve eşleştirme",
+      "description": "Sınırlı özellik desteğiyle deneysel M2 Bluetooth eşleştirme ve yedekleme. Etkinleştirmek kayıtlı BLE modlarını devreye alır. Devre dışı bırakmak BLE'yi ve kurulumu durdurur ancak eşleştirmeleri korur; Yalnızca BLE hariç güvenli bağlantı kesilmesinin ardından Bulut geri dönebilir."
+    }
+  },
+  "config": {
+    "flow_title": "{name}",
+    "progress": {
+      "ble_identify": "{name} kontrol ediliyor. Bu işlem biraz zaman alabilir. Kontrol bittiğinde Bluetooth bağlantısı kapanacaktır."
+    },
+    "create_entry": {
+      "ble_associated": "{account} hesabındaki {name} için Bluetooth bilgileri ve modu kaydedildi ({address}). BLE modları Labs gerektirir; Yalnızca Bulut varsayılan olarak kalır."
+    },
+    "abort": {
+      "ble_match_changed": "Soba veya hesap bilgileri değişti. Bluetooth kurulumunu yeniden başlatın. Hiçbir şey kaydedilmedi.",
+      "ble_stove_configured": "Bu hesaptaki bir soba Home Assistant'ta zaten mevcut. Yeniden başlayın ve kayıtlı Maestro hesabını seçin. Çift kayıt eklenmedi.",
+      "ble_disabled": "Deneysel Bluetooth yedekleme ve eşleştirme devre dışı.",
+      "ble_not_connectable": "Home Assistant bu Bluetooth cihazına bağlanamıyor. Bağdaştırıcınızı veya vekilinizi kontrol edip keşfi tekrar deneyin.",
+      "ble_already_associated": "Bu soba için Bluetooth bilgileri zaten kaydedilmiş. Yapılacak başka bir kurulum yok.",
+      "ble_account_changed": "Hesap değiştirildi veya kaldırıldı. Bluetooth kurulumunu yeniden başlatın. Hiçbir şey kaydedilmedi.",
+      "ble_associated": "{account} hesabındaki {name} için Bluetooth bilgileri ve modu kaydedildi ({address}). BLE modları Labs gerektirir; Yalnızca Bulut varsayılan olarak kalır.",
+      "already_configured": "Hesap zaten yapılandırılmış",
+      "reauth_successful": "Yeniden kimlik doğrulama başarılı oldu",
+      "unique_id_mismatch": "Bu kayıt için zaten yapılandırılmış Maestro hesabıyla oturum açın.",
+      "reauth_not_supported": "Kayıtlı tanılama raporları bulut parolası kullanmaz. Yeniden kimlik doğrulaması yapılamaz."
+    },
+    "error": {
+      "ble_account_exists": "Bu hesap zaten kayıtlı. Bu pencereyi kapatın, Bluetooth kurulumunu yeniden başlatın ve Kayıtlı bir hesap kullan seçeneğini seçin.",
+      "ble_no_stoves": "Bu hesapta hiç soba bulunamadı. Sobanızı MCZ uygulamasına ekleyin ve tekrar deneyin.",
+      "ble_invalid_metadata": "MCZ'den soba bilgileri kontrol edilemedi. Tekrar deneyin. Sorun devam ederse sobanın MCZ uygulamasında doğru göründüğünü kontrol edin.",
+      "ble_m1_unsupported": "Bu yalnızca bulutu destekleyen bir M1 sobadır. Bluetooth kurulumu yalnızca M2 sobalar için kullanılabilir.",
+      "ble_m2_unconfirmed": "Bu sobanın Bluetooth desteklediği doğrulanamadı. Bağlantı kurulmadı. Tekrar denemeden önce MCZ uygulamasında seçilen sobayı kontrol edin.",
+      "ble_not_available": "Home Assistant sobaya Bluetooth üzerinden ulaşamıyor. Bluetooth bağdaştırıcınızın veya vekilinizin çalıştığından ve menzil içinde olduğundan emin olup tekrar deneyin.",
+      "ble_pairing_failed": "Soba kontrol edilemedi. Bluetooth göstergesinin yanıp söndüğünden ve bağdaştırıcınızın veya vekilinizin menzil içinde olduğundan emin olup tekrar deneyin.",
+      "ble_stove_mismatch": "Bu Bluetooth cihazı seçilen soba değil. Kurulumu kapatın ve tekrar denemeden önce hangi sobayı seçtiğinizi kontrol edin.",
+      "ble_in_progress": "Başka bir kurulum zaten bu sobayı kontrol ediyor. Önce o kurulumu tamamlayın veya kapatın.",
+      "cannot_connect": "Bağlantı başarısız oldu",
+      "invalid_auth": "Geçersiz kimlik doğrulama",
+      "unknown": "Beklenmeyen hata",
+      "ble_invalid_auth": "Maestro'da oturum açılamadı. MCZ uygulaması giriş bilgilerinizi kontrol edin. Kayıtlı bir hesap seçtiyseniz Home Assistant'ta oturum bilgilerini güncelleyin ve bu kurulumu yeniden başlatın.",
+      "ble_cannot_connect": "Maestro'ya ulaşılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin. MCZ uygulaması da kullanılamıyorsa hizmet çalışana kadar bekleyin."
+    },
+    "step": {
+      "bluetooth_existing_confirm": {
+        "title": "Bluetooth kurulumu",
+        "description": "Kayıtlı Maestro hesabınız **{account}** kullanılarak **{name}** için Bluetooth kurulumu yapın. Yeni oturum açma gerekmez.",
+        "submit": "Devam et"
+      },
+      "bluetooth_confirm": {
+        "title": "Bluetooth kurulumu",
+        "description": "**{name}** bulundu. Şimdi Maestro hesabınızı seçin.",
+        "submit": "Devam et"
+      },
+      "ble_account": {
+        "title": "Hesabınızı seçin",
+        "menu_options": {
+          "ble_existing_account": "Kayıtlı bir hesap kullan",
+          "ble_cloud": "Başka bir hesapta oturum aç"
+        }
+      },
+      "ble_existing_account": {
+        "title": "Hesabınızı seçin",
+        "data": {
+          "account": "Maestro hesabı"
+        },
+        "data_description": {
+          "account": "Kayıtlı oturum bilgileriniz kullanılacaktır."
+        },
+        "description": "Bu soba hangi kayıtlı Maestro hesabında yer alıyor?",
+        "submit": "Devam et"
+      },
+      "ble_cloud": {
+        "title": "Maestro'da oturum aç",
+        "description": "MCZ uygulamasında oturum açtığınız hesabı kullanın. Sobanızın Wi-Fi kurulumuyla birlikte orada zaten ekli olması gerekir.\n\nSon adımda **Kaydet** seçeneğini seçmeden Home Assistant'a hiçbir şey eklenmez.",
+        "data": {
+          "password": "Parola",
+          "username": "Kullanıcı adı"
+        },
+        "data_description": {
+          "username": "MCZ uygulaması kullanıcı adınız.",
+          "password": "Home Assistant parolanız değil, MCZ uygulaması parolanız."
+        },
+        "submit": "Oturum aç"
+      },
+      "ble_stove": {
+        "title": "Sobanızı seçin",
+        "description": "**{account}** hesabındaki hangi sobayı kuruyorsunuz?",
+        "data": {
+          "stove": "Soba"
+        },
+        "data_description": {
+          "stove": "MCZ uygulamasında görünen soba adını kullanın."
+        },
+        "submit": "Devam et"
+      },
+      "ble_pairing_prepare": {
+        "title": "{name} hazırlığı",
+        "description": "Soba ekranında Bluetooth göstergesi yanıp sönene kadar **+ ve - tuşlarına birlikte 5 saniye basılı tutun**.\n\nYanıp sönmeye başladığında **Sobayı kontrol et** seçeneğini seçin. Tuşlar çalışmazsa sobayı yeniden başlatmak da eşleştirme modunu açar.\n\nKontrol sırasında bulut güncellemeleri duraklayabilir. Sonrasında Bluetooth bağlantısı kesilir.",
+        "submit": "Sobayı kontrol et"
+      },
+      "ble_connection_preference": {
+        "title": "{name} için bağlantı tercihi",
+        "description": "**Yalnızca Bulut** varsayılan ayardır. Diğer modlar deneyseldir ve Labs içinde **Bluetooth keşfi ve eşleştirme** gerektirir.\n\nEtkin BLE bu sobanın Bulut erişimini duraklatır; yalnızca desteklenen BLE özellikleri çalışır. Labs'ı kapatmak BLE'yi durdurur. Buluta izin veren modlar güvenli bağlantı kesilmesinden sonra geri döner; **Yalnızca BLE** modunda Bulut yedeği yoktur.",
+        "data": {
+          "connection_preference": "Bağlantı tercihi"
+        },
+        "data_description": {
+          "connection_preference": "Bir seçenek belirleyin. Yalnızca bir sonraki ekranda onayladığınızda kaydedilir."
+        },
+        "submit": "Devam et"
+      },
+      "ble_review": {
+        "title": "Bluetooth bilgileri kaydedilsin mi?",
+        "description": "**{account}** hesabındaki **{name}** için kontroller başarıyla geçti.\n\nBluetooth adresi: **{address}**. Kontrol bağlantısı kapatıldı.\n\n**Kaydet** bu bilgileri saklar ve seçtiğiniz modu uygular. Kapatmak her şeyi olduğu gibi bırakır. BLE modları Labs gerektirir.",
+        "submit": "Kaydet"
+      },
+      "user": {
+        "data": {
+          "password": "Parola",
+          "username": "Kullanıcı adı"
+        },
+        "data_description": {
+          "password": "Home Assistant parolanız değil, resmî MCZ uygulamasındaki Maestro hesabınızın parolası.",
+          "username": "Home Assistant kullanıcı adınız değil, resmî MCZ uygulamasındaki Maestro hesabınızın kullanıcı adı."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Yeniden kimlik doğrula",
+        "description": "Mevcut parolanızla Maestro hesabınızda ({username}) yeniden oturum açın. Cihazlarınız ve ayarlarınız korunacaktır.",
+        "data": {
+          "password": "Parola"
+        },
+        "data_description": {
+          "password": "Mevcut Maestro hesap parolanız."
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Eşleştirilmiş bir soba seçin",
+        "description": "Doğrulanmış kayıtlı Bluetooth bilgilerine sahip bir sobanın bağlantı modunu değiştirin. Bu ayarlar Labs kapalıyken de erişilebilir kalır.",
+        "data": {
+          "stove": "Soba"
+        },
+        "submit": "Devam et"
+      },
+      "connection_preference": {
+        "title": "Bağlantı modu",
+        "description": "**Yalnızca Bulut** varsayılan ayardır. Diğer modlar deneyseldir ve Labs içinde **Bluetooth keşfi ve eşleştirme** gerektirir.\n\nEtkin BLE bu sobanın Bulut erişimini duraklatır; yalnızca desteklenen BLE özellikleri çalışır. Labs'ı kapatmak BLE'yi durdurur. Buluta izin veren modlar güvenli bağlantı kesilmesinden sonra geri döner; **Yalnızca BLE** modunda Bulut yedeği yoktur.",
+        "data": {
+          "connection_preference": "Bağlantı modu"
+        },
+        "submit": "Kaydet"
+      }
+    },
+    "abort": {
+      "ble_no_associations": "Bu hesap için doğrulanmış kayıtlı Bluetooth eşleştirmesi yok. Önce Labs üzerinden bir M2 soba eşleştirin.",
+      "ble_account_changed": "Hesap değiştirildi veya kaldırıldı. Ayarlarını tekrar açın. Hiçbir şey kaydedilmedi.",
+      "ble_association_changed": "Bu sobanın Bluetooth bilgileri veya modu değişti. Ayarlarını tekrar açın. Hiçbir şey kaydedilmedi."
+    }
+  },
+  "exceptions": {
+    "feature_unavailable": {
+      "message": "Bu özellik şu anda kullanılamıyor."
+    },
+    "water_heater_unavailable": {
+      "message": "Bu su sıcaklığı şu anda ayarlanamıyor."
+    },
+    "water_heater_invalid_temperature": {
+      "message": "Sıcaklık {minimum} ile {maximum} Santigrat derece arasında olmalıdır."
+    },
+    "water_heater_whole_temperature": {
+      "message": "Bu su sıcaklığını tam derece olarak ayarlayın."
+    },
+    "device_removal_still_linked": {
+      "message": "Bu soba hâlâ Maestro hesabınıza bağlı. Home Assistant'tan silmeyi denemeden önce resmî MCZ uygulamasından bağlantısını kaldırın."
+    },
+    "device_removal_replay_linked": {
+      "message": "Bu soba hâlâ yüklü kayıtlı raporlarda yer alıyor. Tekrar denemeden önce kayıtlı raporları güncelleyin ve bu hesabı yeniden yükleyin."
+    },
+    "device_removal_cannot_verify": {
+      "message": "Bu hesaba hangi sobaların bağlı olduğu doğrulanamadı. Cihaz kaldırılmadı. Hesap bağlantısını kontrol edip tekrar deneyin."
+    },
+    "account_invalid_auth": {
+      "message": "Maestro hesabında yeniden oturum açılması gerekiyor."
+    },
+    "account_cannot_connect": {
+      "message": "Maestro bulutuna bağlanılamadı: {error}"
+    },
+    "account_no_stoves": {
+      "message": "Bu Maestro hesabı için hiç soba bulunamadı."
+    },
+    "command_invalid_auth": {
+      "message": "Bu komut gönderilmeden önce Maestro hesabında yeniden oturum açılması gerekiyor."
+    },
+    "command_cannot_connect": {
+      "message": "Maestro komutu onaylanamadı: {error}. Tekrar denemeden önce sobanın durumunu kontrol edin."
+    },
+    "counters_invalid_auth": {
+      "message": "Soba istatistikleri alınırken kimlik doğrulama başarısız oldu"
+    },
+    "counters_cannot_connect": {
+      "message": "Soba istatistikleri alınamadı: {error}"
+    },
+    "counters_invalid_response": {
+      "message": "Maestro hizmeti geçersiz soba istatistikleri döndürdü"
+    },
+    "firmware_invalid_auth": {
+      "message": "Aygıt yazılımı bilgileri alınırken kimlik doğrulama başarısız oldu"
+    },
+    "firmware_cannot_connect": {
+      "message": "Aygıt yazılımı bilgileri alınamadı: {error}"
+    },
+    "firmware_invalid_response": {
+      "message": "Maestro hizmeti geçersiz aygıt yazılımı bilgileri döndürdü"
+    },
+    "consumption_invalid_auth": {
+      "message": "Tüketim geçmişi alınırken kimlik doğrulama başarısız oldu"
+    },
+    "consumption_cannot_connect": {
+      "message": "Tüketim geçmişi alınamadı: {error}"
+    },
+    "consumption_invalid_response": {
+      "message": "Maestro hizmeti geçersiz tüketim geçmişi döndürdü"
+    }
+  },
+  "entity": {
+    "update": {
+      "board_firmware": {
+        "name": "Kart aygıt yazılımı"
+      },
+      "panel_firmware": {
+        "name": "Panel aygıt yazılımı"
+      }
+    },
+    "water_heater": {
+      "heating_water": {
+        "name": "Isıtma suyu",
+        "state": {
+          "on": "Açık",
+          "off": "Kapalı"
+        }
+      },
+      "domestic_hot_water": {
+        "name": "Kullanım sıcak suyu",
+        "state": {
+          "on": "Açık",
+          "off": "Kapalı"
+        }
+      },
+      "buffer_tank": {
+        "name": "Tampon tank",
+        "state": {
+          "on": "Açık",
+          "off": "Kapalı"
+        }
+      }
+    },
+    "binary_sensor": {
+      "pump_running": {
+        "name": "Pompa çalışıyor"
+      },
+      "alarm": {
+        "name": "Alarm"
+      },
+      "pellet_level_low": {
+        "name": "Pelet seviyesi düşük"
+      },
+      "cloud_connection": {
+        "name": "Entegrasyon - bulut bağlantısı"
+      },
+      "device_connection": {
+        "name": "Soba - bulut bağlantısı"
+      },
+      "ble_connection": {
+        "name": "Entegrasyon - soba BLE bağlantısı"
+      }
+    },
+    "button": {
+      "alarm_reset": {
+        "name": "Alarmı sıfırla"
+      },
+      "system_date_time": {
+        "name": "Sistem tarih ve saatini ayarla"
+      }
+    },
+    "datetime": {
+      "date_time": {
+        "name": "Tarih ve saat"
+      }
+    },
+    "number": {
+      "ignition_delay": {
+        "name": "Başlat / durdur - ateşleme gecikmesi"
+      },
+      "shutdown_delay": {
+        "name": "Başlat / durdur - kapatma gecikmesi"
+      },
+      "start_stop_negative_hysteresis": {
+        "name": "Başlat / durdur - negatif histerezis"
+      },
+      "start_stop_positive_hysteresis": {
+        "name": "Başlat / durdur - pozitif histerezis"
+      },
+      "ambient_negative_hysteresis": {
+        "name": "Ortam - negatif histerezis"
+      },
+      "ambient_positive_hysteresis": {
+        "name": "Ortam - pozitif histerezis"
+      },
+      "heating_water_negative_hysteresis": {
+        "name": "Isıtma suyu - negatif histerezis"
+      },
+      "heating_water_positive_hysteresis": {
+        "name": "Isıtma suyu - pozitif histerezis"
+      },
+      "domestic_hot_water_negative_hysteresis": {
+        "name": "Kullanım sıcak suyu - negatif histerezis"
+      },
+      "domestic_hot_water_positive_hysteresis": {
+        "name": "Kullanım sıcak suyu - pozitif histerezis"
+      },
+      "buffer_negative_hysteresis": {
+        "name": "Tampon tank - negatif histerezis"
+      },
+      "buffer_positive_hysteresis": {
+        "name": "Tampon tank - pozitif histerezis"
+      },
+      "circulation_pump_minimum_temperature": {
+        "name": "Sirkülasyon pompası - açık - minimum sıcaklık"
+      }
+    },
+    "select": {
+      "manual_power": {
+        "name": "Manuel güç"
+      },
+      "tones": {
+        "name": "Ses tonları",
+        "state": {
+          "silent": "Sessiz",
+          "normal": "Normal",
+          "high": "Yüksek"
+        }
+      }
+    },
+    "switch": {
+      "start_stop": {
+        "name": "Başlat / durdur"
+      },
+      "timer": {
+        "name": "Zamanlayıcı"
+      }
+    },
+    "sensor": {
+      "last_alarm": {
+        "name": "Son alarm kodu"
+      },
+      "current_state": {
+        "name": "Mevcut durum",
+        "state": {
+          "check": "Başlangıç kontrolü",
+          "turning-on": "Başlatılıyor",
+          "off": "Kapalı",
+          "cleaning": "Temizleniyor",
+          "loading": "Yükleme aşaması",
+          "start-1": "Başlatma aşaması 1",
+          "start-2": "Başlatma aşaması 2",
+          "stabilization": "Dengeleme",
+          "anti-condensation": "Yoğuşma önleme aşaması",
+          "on": "Açık",
+          "turning-off": "Kapatılıyor",
+          "cooling-down": "Soğuyor",
+          "working": "Çalışıyor",
+          "standby": "Beklemede",
+          "cleaning-hot": "Temizleniyor (sıcak)",
+          "cleaning-cold": "Temizleniyor (soğuk)",
+          "loading-hot": "Yükleme aşaması (sıcak)",
+          "loading-cold": "Yükleme aşaması (soğuk)",
+          "start-1-hot": "Başlatma aşaması 1 (sıcak)",
+          "start-1-cold": "Başlatma aşaması 1 (soğuk)",
+          "start-2-cold": "Başlatma aşaması 2 (soğuk)",
+          "cleaning-high": "Temizleniyor (Yüksek)",
+          "power-1": "Güç 1",
+          "power-2": "Güç 2",
+          "power-3": "Güç 3",
+          "power-4": "Güç 4",
+          "power-5": "Güç 5",
+          "safety-alarm-wait": "Güvenlik alarmı beklemesi",
+          "turning-off-1": "Kapatma aşaması 1",
+          "turning-off-2": "Kapatma aşaması 2",
+          "hypercombustion": "Aşırı yanma kapanması",
+          "alarm": "Alarm",
+          "cold-test": "Soğuk test",
+          "feed-screw-loading": "Besleme helezonu yükleme",
+          "power-on": "Güç açık",
+          "alarm-a01": "A01 - Ateşleme alarmı",
+          "alarm-a02": "A02 - Alev alarmı",
+          "alarm-a03": "A03 - Pelet güvenlik alarmı",
+          "alarm-a04": "A04 - Baca gazı sıcaklığı alarmı",
+          "alarm-a05": "A05 - Tıkanıklık alarmı",
+          "alarm-a07": "A07 - Su sıcaklığı alarmı",
+          "alarm-a08": "A08 - Baca gazı fanı alarmı",
+          "alarm-a09": "A09 - Termokupl alarmı",
+          "alarm-a11": "A11 - Helezon alarmı",
+          "alarm-a12": "A12 - Redüktörlü motor sensör alarmı",
+          "alarm-a13": "A13 - Devre kartı sıcaklığı alarmı",
+          "alarm-a14": "A14 - Aktif sensör alarmı",
+          "alarm-a17": "A17 - Helezon kilidi alarmı",
+          "alarm-a18": "A18 - Su emniyet termostatı alarmı",
+          "alarm-a19": "A19 - Su sensörü alarmı",
+          "alarm-a20": "A20 - Yardımcı sensör alarmı",
+          "alarm-a21": "A21 - Güvenlik alarmı",
+          "alarm-a22": "A22 - Oda sensörü alarmı",
+          "alarm-a23": "A23 - Yanma haznesi kapanma alarmı",
+          "alarm-a24": "A24 - Pompa arızası",
+          "alarm-a99": "A99 - Güç kaynağı alarmı"
+        }
+      },
+      "ambient_temperature": {
+        "name": "Ortam sıcaklığı"
+      },
+      "water_temperature": {
+        "name": "Isıtma suyu sıcaklığı"
+      },
+      "puffer_temperature": {
+        "name": "Tampon tank sıcaklığı"
+      },
+      "domestic_hot_water_temperature": {
+        "name": "Kullanım sıcak suyu sıcaklığı"
+      },
+      "wifi_probe_temperature": {
+        "name": "Wi-Fi prob sıcaklığı"
+      },
+      "current_mode": {
+        "name": "Mevcut mod",
+        "state": {
+          "manual": "Manuel",
+          "auto": "Otomatik",
+          "overnight": "Gece",
+          "comfort": "Konfor",
+          "turbo": "Turbo"
+        }
+      },
+      "exhaust_temperature": {
+        "name": "Baca sıcaklığı"
+      },
+      "board_temperature": {
+        "name": "Kart sıcaklığı"
+      },
+      "exhaust_fan_speed": {
+        "name": "Egzoz fanı hızı"
+      },
+      "transport_screw_speed": {
+        "name": "Helezon vida hızı"
+      },
+      "next_maintenance": {
+        "name": "Sonraki bakım"
+      },
+      "motherboard_firmware": {
+        "name": "Kart aygıt yazılımı"
+      },
+      "active_database": {
+        "name": "Etkin veritabanı"
+      },
+      "panel_firmware": {
+        "name": "Panel aygıt yazılımı"
+      },
+      "ignition_count": {
+        "name": "Ateşleme sayısı"
+      },
+      "total_operating_time": {
+        "name": "Toplam çalışma süresi"
+      },
+      "operating_time_power_1": {
+        "name": "Güç 1 çalışma süresi"
+      },
+      "operating_time_power_2": {
+        "name": "Güç 2 çalışma süresi"
+      },
+      "operating_time_power_3": {
+        "name": "Güç 3 çalışma süresi"
+      },
+      "operating_time_power_4": {
+        "name": "Güç 4 çalışma süresi"
+      },
+      "operating_time_power_5": {
+        "name": "Güç 5 çalışma süresi"
+      },
+      "consumption_yesterday": {
+        "name": "Dünkü tüketim",
+        "state_attributes": {
+          "consumption_date": {
+            "name": "Tüketim tarihi"
+          },
+          "last_successful_update": {
+            "name": "Son başarılı güncelleme"
+          }
+        }
+      }
+    },
+    "climate": {
+      "main_climate": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "manual": "Manuel",
+              "auto": "Otomatik",
+              "overnight": "Gece",
+              "comfort": "Konfor",
+              "turbo": "Turbo"
+            }
+          }
+        }
+      }
+    },
+    "fan": {
+      "main_fan": {
+        "name": "Fan {number}",
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "auto": "Otomatik",
+              "silent": "Sessiz"
+            }
+          }
+        }
+      },
+      "room_fan": {
+        "name": "Oda fanı",
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "auto": "Otomatik",
+              "silent": "Sessiz"
+            }
+          }
+        }
+      }
+    }
+  }
+}
