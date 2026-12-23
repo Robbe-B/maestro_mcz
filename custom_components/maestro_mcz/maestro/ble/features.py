@@ -1,7 +1,8 @@
 """Prepare implemented BLE operations using declared capabilities and retained caches."""
 
-from collections.abc import Awaitable, Callable, Iterable
-from datetime import tzinfo
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
+from datetime import datetime, tzinfo
 
 from ..features.catalogue import (
     ResolvedFeature,
@@ -9,9 +10,18 @@ from ..features.catalogue import (
     feature_instance_key,
     match_feature_entry,
 )
+from ..features.climate import ClimateFeature
+from ..features.fan import Fan
 from ..features.installation import InstallationFacts
+from ..features.types import FeatureValue, Reading
+from ..features.water_heater import WaterHeater
 from . import feature_bindings
-from .binding_types import BleReadingBinding, BleRegisterWrite, BleRegisterWriteMultiple
+from .binding_types import (
+    BleReadingBinding,
+    BleRegisterWrite,
+    BleRegisterWriteMultiple,
+    BleRegisterWriteSequence,
+)
 from .data import (
     HEATING_WATER_LIMIT_BLOCK,
     MEASUREMENT_BLOCKS,
@@ -22,8 +32,8 @@ from .operations.actions import prepare_actions
 from .operations.climate import prepare_climates
 from .operations.clock import prepare_clocks
 from .operations.fan import prepare_fans
+from .operations.readings import BleReading, prepare_readings
 from .operations.readings import installation_facts as read_installation_facts
-from .operations.readings import prepare_readings
 from .operations.settings import (
     prepare_boolean_settings,
     prepare_choice_settings,
@@ -32,6 +42,108 @@ from .operations.settings import (
 from .operations.water_heater import (
     prepare_water_heaters,
 )
+
+
+@dataclass
+class BleOperations:
+    """Own retained BLE implementations independently of shared composition.
+
+    Preparation updates metadata and attaches newly eligible implementations.
+    Supplied complete captures establish first-observation eligibility; publication
+    methods update every retained family together. Neither feature lookup nor
+    composition owns acquisition or caches.
+    """
+
+    _prepared: StoveFeatures = field(default_factory=StoveFeatures)
+
+    def prepare(
+        self,
+        catalogue: StoveFeatures,
+        *,
+        connected: Callable[[], bool],
+        write: BleRegisterWrite,
+        write_sequence: BleRegisterWriteSequence | None = None,
+        write_multiple: BleRegisterWriteMultiple | None = None,
+        timezone: Callable[[], tzinfo] | None = None,
+        data: BleData | None = None,
+        information_data: BleData | None = None,
+    ) -> StoveFeatures:
+        """Return prepared semantic operations while retaining their concrete cache owners."""
+        self._prepared = _prepare_features(
+            catalogue,
+            self._prepared,
+            connected=connected,
+            write=write,
+            write_sequence=write_sequence,
+            write_multiple=write_multiple,
+            timezone=timezone,
+            data=data,
+            information_data=information_data,
+        )
+        return self._prepared
+
+    def iter_readings(self) -> Iterator[BleReading[FeatureValue | datetime]]:
+        """Inspect retained cache owners for publication and cached-only diagnostics."""
+        sources: list[
+            Reading[FeatureValue | datetime] | Fan | ClimateFeature | WaterHeater
+        ] = [
+            *(entry.operation for entry in self._prepared.readings),
+            *(entry.operation for entry in self._prepared.binary_readings),
+            *(entry.operation for entry in self._prepared.system_info),
+            *(entry.operation for entry in self._prepared.switches),
+            *(entry.operation for entry in self._prepared.choices),
+            *(entry.operation for entry in self._prepared.numbers),
+            *(entry.operation for entry in self._prepared.fans),
+            *(entry.operation for entry in self._prepared.climates),
+            *(entry.operation for entry in self._prepared.water_heaters),
+            *(entry.operation for entry in self._prepared.clocks),
+            *(entry.operation for entry in self._prepared.clock_sync),
+        ]
+        for source in sources:
+            if isinstance(source, BleReading):
+                yield source
+
+    def iter_measurements(self) -> Iterator[BleReading[FeatureValue | datetime]]:
+        """Inspect the owners that receive one atomic recurring live publication."""
+        return (source for source in self.iter_readings() if not source.is_information)
+
+    def iter_information(self) -> Iterator[BleReading[FeatureValue | datetime]]:
+        """Inspect independently acquired information without changing its capture time."""
+        return (source for source in self.iter_readings() if source.is_information)
+
+    def invalidate_measurements(self, *, new_session: bool = False) -> None:
+        """Withdraw live availability before acquisition or confirmed session replacement."""
+        for source in self.iter_measurements():
+            source.invalidate(new_session=new_session)
+
+    def invalidate_information(self) -> None:
+        """A new or released session cannot borrow the previous link's information."""
+        for source in self.iter_information():
+            source.invalidate()
+
+    def invalidate(self) -> None:
+        """Revoke both publications without discarding retained operation identities."""
+        self.invalidate_measurements()
+        self.invalidate_information()
+
+    def publish_measurements(self, data: BleData) -> None:
+        """Supply one validated complete batch, never partial controller evidence."""
+        for source in self.iter_measurements():
+            source.data = data
+
+    def publish_information(self, data: BleData) -> None:
+        """Supply one complete information capture with its original acquisition times."""
+        for source in self.iter_information():
+            source.data = data
+
+    @property
+    def software_version(self) -> str | None:
+        """Read physical software metadata from the owned motherboard implementation."""
+        for entry in self._prepared.system_info:
+            if entry.operation.definition.key == "motherboard_firmware":
+                value = entry.operation.value
+                return value if isinstance(value, str) else None
+        return None
 
 
 def installation_facts(data: BleData) -> InstallationFacts:
@@ -67,14 +179,13 @@ def _entry[Operation, T](
     return ResolvedFeature(operation, binding.presentation_key, binding.identity_suffix)
 
 
-def prepare_features(
+def _prepare_features(
     catalogue: StoveFeatures,
     previous: StoveFeatures,
     *,
     connected: Callable[[], bool],
     write: BleRegisterWrite,
-    write_sequence: Callable[[tuple[tuple[int, int], ...]], Awaitable[None]]
-    | None = None,
+    write_sequence: BleRegisterWriteSequence | None = None,
     write_multiple: BleRegisterWriteMultiple | None = None,
     timezone: Callable[[], tzinfo] | None = None,
     data: BleData | None = None,
@@ -87,7 +198,7 @@ def prepare_features(
     """
 
     previous_readings = list(_operations(previous.readings))
-    previous_information = _operations(previous.system_info)
+    previous_information = list(_operations(previous.system_info))
     readings = prepare_readings(
         feature_bindings.SENSOR_READINGS,
         connected,
@@ -118,12 +229,17 @@ def prepare_features(
         )
         is not None
     )
-    information = prepare_readings(
-        feature_bindings.SYSTEM_INFO_READINGS,
-        connected,
-        previous_information,
-        information=True,
-    )
+    information = [
+        item
+        for item in prepare_readings(
+            feature_bindings.SYSTEM_INFO_READINGS,
+            connected,
+            previous_information,
+            information=True,
+            data=information_data,
+        )
+        if item.available or item in previous_information
+    ]
     binary = prepare_readings(
         feature_bindings.BINARY_READINGS,
         connected,
@@ -135,6 +251,7 @@ def prepare_features(
         feature_bindings.BOOLEAN_SETTINGS,
         connected,
         write,
+        catalogue.switches,
         _operations(previous.switches),
     )
     choices = prepare_choice_settings(

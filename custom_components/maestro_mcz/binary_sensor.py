@@ -79,10 +79,6 @@ async def async_setup_entry(
         Platform.BINARY_SENSOR, async_add_entities
     )
     coordinator: MczAccountCoordinator = entry.runtime_data.coordinator
-    entities = []
-    for stove in coordinator.stoves.values():
-        entities.extend(_create_stove_entities(coordinator, stove))
-    async_add_entities(entities)
 
     @callback
     def async_add_features(
@@ -95,6 +91,10 @@ async def async_setup_entry(
         )
 
     async_watch_binary_features(entry, async_add_features)
+    entities = []
+    for stove in coordinator.stoves.values():
+        entities.extend(_create_stove_entities(coordinator, stove))
+    async_add_entities(entities)
 
 
 def _create_stove_entities(

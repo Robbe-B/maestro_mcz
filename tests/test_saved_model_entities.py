@@ -299,18 +299,17 @@ async def test_failover_metadata_rejects_conflicting_confirmed_association(
     # 1. A supplied definition disagrees with the currently linked model identity.
     saved = await ModelCache(hass).async_load_model(saved_request)
     conflicting = replace(saved, request=replace(saved.request, model_id="other-model"))
-    failover = MczAccountCoordinator(
-        hass,
-        entry,
-        "Failover metadata",
-        entry.runtime_data.account,
-        saved_models=[conflicting],
-    )
-    # 2. Accessing physical stoves validates the confirmed associations.
+    # 2. Explicit initial reconciliation validates the association before publishing stoves.
     with pytest.raises(SavedModelError, match="conflicts"):
-        _ = failover.stoves
+        MczAccountCoordinator(
+            hass,
+            entry,
+            "Failover metadata",
+            entry.runtime_data.account,
+            saved_models=[conflicting],
+        )
     # 3. No duplicate entities or mismatched fallback model have been created.
-    await failover.async_shutdown()
+    assert list(coordinator.stoves) == ["SERIAL-001"]
 
 
 async def test_m1_model_does_not_guess_bootloader_dependent_presets(

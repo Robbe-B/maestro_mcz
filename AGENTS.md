@@ -82,6 +82,21 @@ readings. A genuinely changed model or composite capability set must update
 operations and metadata rather than retain stale ranges/options. Keep
 `CloudModelFeatures` as parsing/binding state, not a second feature API.
 
+`coordinator.stoves` is a side-effect-free retained mapping. Reconcile model,
+account and installation changes explicitly before publishing ordinary listeners.
+Cloud decodes changed models and projects normalized requirements; normal polls
+must not decode a model merely to enumerate features.
+`BleOperations` in `ble/features.py` retains BLE implementations and publishes or
+invalidates their complete live/information captures. Never recover that inventory
+from generic composition. During same-session acquisition, keep the previous
+complete capture usable only while it remains fresh; failure and session changes
+revoke it, and command admission still waits for acquisition to finish.
+
+Ordinary platforms use `async_watch_features` and their existing unique-ID guard
+for late discovery. Register the watcher synchronously before initial emission.
+Model recovery must not unload/reload platforms; only independently dated history
+retains specialized discovery and native acquisition subscriptions.
+
 Before implementing, map the feature to its existing operation contract and owner,
 then reuse them. New bindings of an existing operation kind require no shared
 composition or entity changes. Prepare families at the transport owner and use

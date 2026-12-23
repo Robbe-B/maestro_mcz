@@ -133,6 +133,7 @@ async def test_both_advertised_button_bindings_preserve_ids_and_commands(
     # 2. Discover buttons from the one shared definition, then press each one.
     module = importlib.import_module("custom_components.maestro_mcz.button")
     added = Mock()
+    coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, added)
     buttons = [
         entity
@@ -230,6 +231,7 @@ async def test_shared_climate_definition_uses_matched_command_names(
 @pytest.fixture
 async def entities(hass, entry, coordinator):
     """Set up each real HA platform and collect the controls it creates."""
+    coordinator.reconcile_features()
     entities_by_platform = {}
     for platform in PLATFORMS:
         module = importlib.import_module(f"custom_components.maestro_mcz.{platform}")
@@ -272,11 +274,6 @@ async def test_each_platform_keeps_the_first_entity_for_a_unique_id(
         candidates.append(candidate)
     module = importlib.import_module(f"custom_components.maestro_mcz.{platform}")
     monkeypatch.setattr(module, factory, Mock(return_value=candidates))
-    if platform == "sensor":
-        monkeypatch.setattr(
-            module, "_get_new_system_info_entities", Mock(return_value=[])
-        )
-
     # 2. Run the real platform setup, including its shared discovery guard.
     added = Mock()
     await module.async_setup_entry(hass, entry, added)
@@ -359,6 +356,7 @@ async def test_later_sensor_discovery_cannot_duplicate_an_existing_reading(
     with patch.object(
         stove.device_metadata, "get_sensor_value", return_value=None
     ) as read:
+        coordinator.reconcile_features()
         await module.async_setup_entry(hass, entry, added)
         initial_entities = added.call_args.args[0]
         initial_ids = {candidate.unique_id for candidate in initial_entities}
@@ -366,6 +364,7 @@ async def test_later_sensor_discovery_cannot_duplicate_an_existing_reading(
 
         # 2. The diagnostic arrives through the normal deferred-discovery listener.
         read.return_value = "reported later"
+        coordinator.reconcile_features()
         coordinator.async_update_listeners()
         coordinator.async_update_listeners()
 
@@ -380,6 +379,61 @@ async def test_later_sensor_discovery_cannot_duplicate_an_existing_reading(
     assert len(warnings) == 1
     assert "Late diagnostic" in warnings[0]
     assert f"sensor unique ID {stove.UniqueCode}-temp_amb_install" in warnings[0]
+
+
+@pytest.mark.parametrize(
+    ("platform", "family"),
+    [
+        ("binary_sensor", "binary_readings"),
+        ("button", "actions"),
+        ("climate", "climates"),
+        ("datetime", "clocks"),
+        ("fan", "fans"),
+        ("number", "numbers"),
+        ("select", "choices"),
+        ("sensor", "system_info"),
+        ("switch", "switches"),
+    ],
+)
+async def test_late_ordinary_features_use_the_existing_platform_identity_guard(
+    hass, entry, coordinator, stove, caplog, platform, family
+):
+    """Discover late capabilities once while rejecting collisions through the ordinary platform guard."""
+    # 1. This family is not yet declared when its platform subscribes.
+    shared_stove = coordinator.stoves[stove.UniqueCode]
+    declarations = getattr(shared_stove.features, family)
+    assert declarations
+    setattr(shared_stove.features, family, [])
+    module = importlib.import_module(f"custom_components.maestro_mcz.{platform}")
+    added = Mock()
+    await module.async_setup_entry(hass, entry, added)
+    initial_ids = {candidate.unique_id for candidate in added.call_args.args[0]}
+    added.reset_mock()
+
+    # 2. A later publication includes the newly eligible family and a conflicting definition.
+    setattr(shared_stove.features, family, [*declarations, declarations[0]])
+    coordinator.async_update_listeners()
+    coordinator.async_update_listeners()
+
+    # 3. Existing entities survive and only the first definition for each new ID is emitted.
+    added.assert_called_once()
+    discovered = added.call_args.args[0]
+    discovered_ids = [candidate.unique_id for candidate in discovered]
+    assert discovered_ids
+    assert len(discovered_ids) == len(set(discovered_ids))
+    assert initial_ids.isdisjoint(discovered_ids)
+    expected_ids = {
+        candidate.unique_id
+        for candidate in module._create_stove_entities(coordinator, shared_stove)
+    }
+    assert set(discovered_ids) == expected_ids - initial_ids
+    warnings = [
+        record.message
+        for record in caplog.records
+        if record.name == "custom_components.maestro_mcz.entity"
+    ]
+    assert len(warnings) == 1
+    assert f"{platform} unique ID" in warnings[0]
 
 
 def entity(entities, platform, cls=None):
@@ -555,21 +609,29 @@ def test_observation_discovery_requires_evidence_and_removes_unsupported_sources
     metadata.firmware_version = None
     metadata.active_database = None
     metadata.panel_firmware = None
+    coordinator.reconcile_features()
     assert not coordinator.stoves[stove.UniqueCode].features.system_info
     # 2. Genuine source evidence discovers diagnostics even while their connection is unavailable.
     metadata.firmware_version = "01.02"
     metadata.active_database = "SAMPLE-DB"
     metadata.panel_firmware = "03.04"
+    coordinator.reconcile_features()
     initial = coordinator.stoves[stove.UniqueCode].features.system_info
+    initial_sources = list(stove._model_features.extras.system_info)
     assert len(initial) == 3
-    # 3. Actual support loss removes both public entries and retained sources; restored support uses new readers.
+    # 3. Support loss removes sources. Recovery retains consumers over fresh readers.
     with patch.object(stove, "is_feature_supported", return_value=False):
+        coordinator.reconcile_features()
         assert not coordinator.stoves[stove.UniqueCode].features.system_info
         assert not stove._model_features.extras.system_info
+    coordinator.reconcile_features()
     restored = coordinator.stoves[stove.UniqueCode].features.system_info
     assert len(restored) == 3
     for previous, current in zip(initial, restored, strict=True):
         assert current.presentation_key == previous.presentation_key
+        assert current.operation is previous.operation
+    restored_sources = stove._model_features.extras.system_info
+    for previous, current in zip(initial_sources, restored_sources, strict=True):
         assert current.operation is not previous.operation
 
 
@@ -746,6 +808,7 @@ async def hydro_fans(hass, entry, coordinator, hydro_stove):
     """Discover hydro ventilation through the real Home Assistant fan platform."""
     module = importlib.import_module("custom_components.maestro_mcz.fan")
     add_entities = Mock()
+    coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, add_entities)
     return add_entities.call_args.args[0]
 
@@ -898,6 +961,7 @@ async def test_catalogue_support_is_consistent_across_platforms(
 
     # 2. Unsupported definitions stay absent; unrestricted ones still appear.
     stove.State.conf_imp = 255
+    coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, added)
     initially_present = any(
         item.translation_key == expected_translation_key
@@ -905,6 +969,7 @@ async def test_catalogue_support_is_consistent_across_platforms(
     )
     assert initially_present is not has_rule
     stove.State.conf_imp = 1
+    coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, added)
     control = next(
         item
@@ -970,6 +1035,7 @@ async def test_climate_optional_controls_follow_their_own_support(
     added = Mock()
 
     # 2. Climate remains available, but does not advertise an unsupported capability.
+    coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, added)
     control = added.call_args.args[0][0]
     assert control.available
@@ -977,6 +1043,7 @@ async def test_climate_optional_controls_follow_their_own_support(
 
     # 3. A supported installation supplies the capability through normal matching.
     stove.State.conf_imp = 1
+    coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, added)
     supported_control = added.call_args.args[0][0]
     assert supported_control.available
@@ -998,6 +1065,7 @@ async def test_fixed_fan_follows_shared_installation_support(
     stove.State.conf_imp = 1
     module = importlib.import_module("custom_components.maestro_mcz.fan")
     added = Mock()
+    coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, added)
     control = added.call_args.args[0][0]
     assert control.available
@@ -1016,6 +1084,7 @@ async def test_fixed_fan_follows_shared_installation_support(
     with pytest.raises(ServiceValidationError):
         await control.async_turn_on()
     controller.activate_program_with_commands_for_stove.assert_not_awaited()
+    coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, added)
     assert added.call_args.args[0] == []
 
@@ -1208,6 +1277,7 @@ async def test_operating_sensors_are_regular_entities(
     module = importlib.import_module("custom_components.maestro_mcz.sensor")
     # 2. Discover the sensors through the Home Assistant platform.
     add_entities = Mock()
+    coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, add_entities)
     discovered_sensors = add_entities.call_args.args[0]
     operating_sensor = next(
@@ -1241,6 +1311,7 @@ async def test_alarm_reset_is_a_configuration_button(
     module = importlib.import_module("custom_components.maestro_mcz.button")
     # 2. Discover the reset button through the Home Assistant platform.
     add_entities = Mock()
+    coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, add_entities)
     discovered_buttons = add_entities.call_args.args[0]
     reset_button = next(
@@ -1275,6 +1346,7 @@ async def test_empty_model_does_not_invent_controls(
     module = importlib.import_module(f"custom_components.maestro_mcz.{platform}")
     # 2. Set up the selected HA platform for this empty model.
     add_entities = Mock()
+    coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, add_entities)
     discovered_entities = add_entities.call_args.args[0]
     # 3. Connection indicators and already known firmware do not invent new readings.
@@ -2120,6 +2192,7 @@ async def test_original_m1_hydro_boiler_descriptor_routes_room_fan(
     # 2. Discover the fixed fan from its actual sensor and group, not inferred generation.
     module = importlib.import_module("custom_components.maestro_mcz.fan")
     add_entities = Mock()
+    coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, add_entities)
     fans = add_entities.call_args.args[0]
     assert stove.model_generation is binding_types.StoveGeneration.M2_PLUS
@@ -2383,6 +2456,7 @@ async def test_hydro_hysteresis_uses_advertised_number_controls(
     # 2. Use normal number discovery, keeping unavailable sibling controls absent.
     platform = importlib.import_module("custom_components.maestro_mcz.number")
     added = Mock()
+    coordinator.reconcile_features()
     await platform.async_setup_entry(hass, entry, added)
     controls = [
         item
@@ -2451,6 +2525,7 @@ async def test_hydro_hysteresis_uses_advertised_number_controls(
     controller.activate_program_with_commands_for_stove.assert_not_awaited()
     coordinator.update_data_after_set.assert_not_awaited()
     added.reset_mock()
+    coordinator.reconcile_features()
     await platform.async_setup_entry(hass, entry, added)
     assert control.unique_id not in {item.unique_id for item in added.call_args.args[0]}
 
@@ -2529,6 +2604,7 @@ async def test_hydro_hysteresis_discovery_follows_installation_configuration(
     # 2. Discover numbers through the normal platform setup.
     platform = importlib.import_module("custom_components.maestro_mcz.number")
     added = Mock()
+    coordinator.reconcile_features()
     await platform.async_setup_entry(hass, entry, added)
     actual_fields = {
         item._prop
@@ -2592,11 +2668,16 @@ async def test_hydro_hysteresis_is_absent_without_advertised_commands(
     assert controls == []
 
 
-async def test_number_double_command_and_bounds(entities, controller):
+async def test_number_double_command_and_bounds(entities, controller, stove):
     """Preserve fractional settings and show the model's allowed adjustment range."""
     # 1. Describe this number control as accepting fractional values.
     item = entity(entities, "number")
-    item._feature._command.configuration.type = "double"
+    control = next(
+        control
+        for control in stove._model_features.numbers
+        if control.binding.feature == item._feature.definition
+    )
+    control.command.configuration.type = "double"
     assert item.native_min_value == 0
     assert item.native_max_value == 120
     assert item.native_step == 1
@@ -2672,6 +2753,7 @@ async def test_pump_activation_temperature_readback(
     )
     module = importlib.import_module("custom_components.maestro_mcz.number")
     add_entities = Mock()
+    coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, add_entities)
     discovered_numbers = add_entities.call_args.args[0]
     pump_temperature = next(
@@ -2758,7 +2840,12 @@ async def test_alarm_button_commands(
     )
     reset_sensor = Configuration(reset_description)
     reset_configuration = SensorConfiguration(reset_sensor, "reset-config")
-    item._action = CloudAction(stove, item._action._binding, reset_configuration)
+    binding = next(
+        control.binding
+        for control in stove._model_features.actions
+        if control.binding.feature == item._action.definition
+    )
+    item._action = CloudAction(stove, binding, reset_configuration)
     # 2. Press the button and inspect the command sent to the stove.
     await item.async_press()
     command = last_sent_command(controller)
@@ -2801,6 +2888,7 @@ async def test_unknown_action_encodings_are_not_writable(
             }
         )
     ]
+    coordinator.reconcile_features()
     discovered = list(
         action_features(coordinator, coordinator.stoves[stove.UniqueCode])
     )
@@ -3622,6 +3710,7 @@ async def test_hydro_room_fan_requires_enabled_boiler_control(
     # 2. Discover the stove's available fan controls.
     module = importlib.import_module("custom_components.maestro_mcz.fan")
     add_entities = Mock()
+    coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, add_entities)
     # 3. Other hydro groups must not create a guessed fan or lose its presets.
     assert add_entities.call_args.args[0] == []
@@ -3657,6 +3746,7 @@ async def test_hydro_room_fan_shares_one_id_with_mode_based_ventilation(
     # 2. Discover ventilation and send a speed request through the single control.
     module = importlib.import_module("custom_components.maestro_mcz.fan")
     add_entities = Mock()
+    coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, add_entities)
     discovered_fans = add_entities.call_args.args[0]
     assert len(discovered_fans) == 1
@@ -3738,14 +3828,19 @@ async def test_date_time_command_batch_and_time_zone(
     coordinator.update_data_after_set.assert_awaited_once()
 
 
-async def test_time_sync_delegates_current_utc_time(entities, coordinator):
+async def test_time_sync_delegates_current_utc_time(entities, coordinator, stove):
     """Make the sync button use the current time rather than a stored or guessed time."""
     # 1. Fix "now" to an example time so the expected result is predictable.
     item = entity(entities, "button", MczTimeSyncButtonEntity)
+    source = next(
+        control.feature.operation
+        for control in stove._model_features.clock_sync
+        if control.binding.feature == item._clock.definition
+    )
     now = datetime(2026, 10, 30, 15, 0, tzinfo=timezone.utc)
     with (
         patch("custom_components.maestro_mcz.button.dt_util.utcnow", return_value=now),
-        patch.object(item._clock, "set_value", new_callable=AsyncMock) as set_value,
+        patch.object(source, "set_value", new_callable=AsyncMock) as set_value,
     ):
         # 2. Press the clock-sync button.
         await item.async_press()
@@ -3905,7 +4000,12 @@ def test_selector_uses_current_response_and_clears_missing_value(entities, stove
     stove._cloud_provider._status = SimpleNamespace()
     item._handle_coordinator_update_internal()
     assert item.current_option is None
-    item._feature._command.configuration.type = "string"
+    control = next(
+        control
+        for control in stove._model_features.choices
+        if control.binding.feature == item._feature.definition
+    )
+    control.command.configuration.type = "string"
     item._handle_coordinator_update_internal()
     assert item.current_option is None
 
@@ -3983,6 +4083,7 @@ async def setup_binary_sensors(hass, entry):
     """Set up the binary sensor platform and return the controls it creates."""
     module = importlib.import_module("custom_components.maestro_mcz.binary_sensor")
     add_entities = Mock()
+    entry.runtime_data.coordinator.reconcile_features()
     await module.async_setup_entry(hass, entry, add_entities)
     return add_entities.call_args.args[0]
 

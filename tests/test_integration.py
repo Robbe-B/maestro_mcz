@@ -82,6 +82,132 @@ async def test_mocked_and_cloud_share_physical_identity_without_ble_features(sto
     await controller.async_stop()
 
 
+async def test_model_recovery_adds_entities_without_reloading_platforms(
+    hass, entry, controller
+):
+    """Recover ordinary controls and independent history without replacing existing entities or their names."""
+    # 1. The account is reachable, but its optional model has not arrived yet.
+    model = controller.get_stove_model_for_stove.return_value
+    controller.get_stove_model_for_stove.return_value = None
+    controller.get_counters_for_stove.return_value = Counters({"num_acc": 7})
+    controller.get_consumption_for_stove.side_effect = lambda _code, day: (
+        ConsumptionHistory.from_response(
+            {
+                "Data": [{"Date": day.strftime("%Y%m%d"), "Consumption": 4.5}],
+                "Total": 4.5,
+            }
+        )
+    )
+    with (
+        patch(
+            "custom_components.maestro_mcz.MaestroController", return_value=controller
+        ),
+        patch("custom_components.maestro_mcz._has_mocked_folder", return_value=None),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = entry.runtime_data.coordinator
+    physical_stove = coordinator.stoves["SERIAL-001"]
+    registry = er.async_get(hass)
+    connection_id = registry.async_get_entity_id(
+        "binary_sensor", DOMAIN, "SERIAL-001-Cloud_Connection_Status"
+    )
+    registry.async_update_entity(connection_id, name="Sample connection")
+    connection_entity = hass.data["entity_components"]["binary_sensor"].get_entity(
+        connection_id
+    )
+    assert not physical_stove.features.climates
+    assert not coordinator.consumption_coordinators
+    controller.get_consumption_for_stove.assert_not_awaited()
+
+    # 2. A normal complete publication gains model declarations and attaches late native acquisition.
+    controller.get_stove_model_for_stove.return_value = model
+    with (
+        patch.object(
+            hass.config_entries, "async_unload_platforms", new_callable=AsyncMock
+        ) as unload,
+        patch.object(
+            hass.config_entries, "async_forward_entry_setups", new_callable=AsyncMock
+        ) as forward,
+    ):
+        await coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        climate_id = registry.async_get_entity_id("climate", DOMAIN, "SERIAL-001")
+        climate_entity = hass.data["entity_components"]["climate"].get_entity(
+            climate_id
+        )
+        climate_operation = physical_stove.features.climates[0].operation
+        await coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+        unload.assert_not_awaited()
+        forward.assert_not_awaited()
+
+    # 3. Old entities and newly discovered controls retain identity; history starts only once.
+    assert entry.runtime_data.coordinator is coordinator
+    assert coordinator.stoves["SERIAL-001"] is physical_stove
+    assert (
+        hass.data["entity_components"]["binary_sensor"].get_entity(connection_id)
+        is connection_entity
+    )
+    assert registry.async_get(connection_id).name == "Sample connection"
+    assert (
+        hass.data["entity_components"]["climate"].get_entity(climate_id)
+        is climate_entity
+    )
+    assert climate_entity._feature is climate_operation
+    assert hass.states.get(climate_id).state != STATE_UNAVAILABLE
+    for suffix in ("num_acc", "consumption_yesterday"):
+        entity_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, f"SERIAL-001-{suffix}"
+        )
+        assert entity_id is not None
+        assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+    controller.get_consumption_for_stove.assert_awaited_once()
+
+
+@pytest.mark.parametrize("reload_entry", [False, True])
+async def test_cloud_fan_two_accepts_its_first_toggle_after_setup(
+    hass, entry, controller, configuration, reload_entry
+):
+    """A fresh observed second fan must be available to its first service call after setup or reload."""
+    # 1. The model advertises a second fan, with an ordinary current requested level.
+    model = controller.get_stove_model_for_stove.return_value
+    manual = next(
+        group
+        for group in model.model_configurations
+        if group.configuration_name == "Manuale"
+    )
+    manual.configurations.append(Configuration(configuration("set_vent_v2")))
+    controller.get_stove_status_for_stove.return_value.set_vent_v2 = 2
+    with (
+        patch(
+            "custom_components.maestro_mcz.MaestroController", return_value=controller
+        ),
+        patch("custom_components.maestro_mcz._has_mocked_folder", return_value=None),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        if reload_entry:
+            assert await hass.config_entries.async_reload(entry.entry_id)
+
+    # 2. Submit the first explicit toggle without waiting for another live poll.
+    coordinator = entry.runtime_data.coordinator
+    coordinator.update_data_after_set = AsyncMock()
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id("fan", DOMAIN, "SERIAL-001-set_vent_v2")
+    fan_entity = hass.data["entity_components"]["fan"].get_entity(entity_id)
+    assert fan_entity.available
+    assert hass.states.get(entity_id).state == "on"
+    await hass.services.async_call(
+        "fan", "toggle", {"entity_id": entity_id}, blocking=True
+    )
+
+    # 3. HA admits that first request and dispatches exactly one concrete command.
+    controller.activate_program_with_commands_for_stove.assert_awaited_once()
+    command = controller.activate_program_with_commands_for_stove.await_args.args[4][0]
+    assert command.SensorId == "id-set_vent_v2"
+    assert command.Value == 0
+
+
 async def test_saved_bluetooth_link_adds_diagnostic_without_starting_bluetooth(
     hass, entry, controller
 ):

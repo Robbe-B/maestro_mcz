@@ -9,12 +9,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import ClassVar
 
+from .catalogue import ChoiceCapabilities, NumericCapabilities
 from .climate import ClimateCapabilities, ClimateState
 from .definitions import ROOM_CLIMATE
 from .errors import FeatureUnavailable
 from .fan import FanCapabilities, FanState
 from .types import FeatureDefinition, NumericRange
-from .water_heater import WaterHeaterState
+from .water_heater import WaterCapabilities, WaterHeaterState
 
 
 @dataclass(frozen=True)
@@ -45,16 +46,24 @@ class UnavailableSetting[T](UnavailableReading[T]):
 
 @dataclass(frozen=True)
 class UnavailableNumericSetting(UnavailableSetting[float]):
-    """Expose only the confirmed advertised bounds."""
+    """Adapt the declaration's limits without owning a second metadata snapshot."""
 
-    bounds: NumericRange | None
+    capabilities: NumericCapabilities
+
+    @property
+    def bounds(self) -> NumericRange | None:
+        return self.capabilities.bounds
 
 
 @dataclass(frozen=True)
 class UnavailableChoiceSetting(UnavailableSetting[str]):
-    """Expose only the confirmed advertised options."""
+    """Adapt declared choices without treating metadata as an executable source."""
 
-    options: tuple[str, ...]
+    capabilities: ChoiceCapabilities
+
+    @property
+    def options(self) -> tuple[str, ...]:
+        return self.capabilities.options
 
 
 class UnavailableClock(UnavailableSetting[datetime]):
@@ -145,17 +154,21 @@ class UnavailableWaterHeater:
     """Keep a confirmed water-heater description without implying readings or writes."""
 
     definition: FeatureDefinition
-    model_bounds: NumericRange | None
-    reading_precision: float | None
+    capabilities: Callable[[], WaterCapabilities]
     reading_available: ClassVar[bool] = False
     write_available: ClassVar[bool] = False
     power_on: ClassVar[bool | None] = None
 
+    @property
+    def reading_precision(self) -> float | None:
+        return self.capabilities().precision
+
     def bounds(self) -> tuple[float, float] | None:
-        """Expose only the static advertised temperature range."""
-        if self.model_bounds is None:
+        """Adapt the normalized declaration, not a second saved range."""
+        bounds = self.capabilities().bounds
+        if bounds is None:
             return None
-        return self.model_bounds.minimum, self.model_bounds.maximum
+        return bounds.minimum, bounds.maximum
 
     def read_state(self) -> WaterHeaterState:
         """No temperature observation or current command permission is available."""
@@ -164,7 +177,7 @@ class UnavailableWaterHeater:
             None,
             self.bounds(),
             False,
-            self.model_bounds.integer if self.model_bounds is not None else False,
+            (bounds := self.capabilities().bounds) is not None and bounds.integer,
         )
 
     async def set_target(self, temperature: object) -> None:

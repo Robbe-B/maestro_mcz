@@ -5,10 +5,9 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import partial
 from math import isfinite
-from typing import TYPE_CHECKING
 
 from ..features.catalogue import (
     ChoiceCapabilities,
@@ -20,8 +19,6 @@ from ..features.climate import ClimateCapabilities
 from ..features.fan import Fan, FanCapabilities, FanModes, select_fan_capabilities
 from ..features.installation import (
     InstallationFacts,
-    InstallationInput,
-    ModelRequirement,
 )
 from ..features.types import (
     Action,
@@ -57,14 +54,12 @@ from .binding_types import (
     CloudFanBinding,
     CloudFeatureBinding,
     CloudPowerBinding,
-    CloudResponseSource,
     CloudRoomThermostatBinding,
     CloudWaterHeaterBinding,
     ControlValueType,
     StoveGeneration,
 )
 from .model_matching import CloudModelMatcher, get_control_names, get_model_generation
-from .model_value_reader import read_response_value
 from .operations.actions import action_identity, get_action_value
 from .responses.model import (
     Configuration,
@@ -72,9 +67,6 @@ from .responses.model import (
     SensorConfiguration,
     SensorConfigurationMultipleModes,
 )
-
-if TYPE_CHECKING:
-    from .stove import CloudStove
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -215,7 +207,7 @@ def decode_climate(
         bindings: list[B],
     ) -> tuple[B, SensorConfiguration] | None:
         for binding, command in matcher.match_model_controls(bindings) or ():
-            if model_requirement(binding, matcher).evaluate(facts):
+            if matcher.requirement(binding).evaluate(facts):
                 return binding, command
         return None
 
@@ -346,6 +338,130 @@ class CloudModelFeatures:
     reading_declarations: tuple[ResolvedFeature[SensorReading], ...] = ()
     binary_declarations: tuple[ResolvedFeature[Reading[bool]], ...] = ()
 
+    def project_installation(
+        self,
+        facts: InstallationFacts,
+        *,
+        matcher: CloudModelMatcher | None = None,
+        confirmed_facts: bool = True,
+    ) -> bool:
+        """Resolve current eligibility without decoding every model control again.
+
+        Control declarations and their prepared sources survive changing facts.
+        Only the room-climate composite needs its selected alternatives resolved
+        again. Return whether that composite's binding or capabilities changed.
+        A saved model uses its validated snapshot. Live preparation supplies the
+        current matcher so command references never point into a copied model.
+        """
+        if matcher is None:
+            if self.model is None:
+                raise ValueError("Installation projection requires a model")
+            matcher = CloudModelMatcher(
+                self.model,
+                None,
+                get_model_generation(self.model, self.model.sensor_set_type_id or ""),
+            )
+        self.facts = facts
+        features = self.features
+
+        def eligible[D: Reading[object] | Action | Fan | WaterHeater](
+            entry: ResolvedFeature[D],
+        ) -> bool:
+            support = entry.requirement.evaluate(facts)
+            reason = "HYDRO installation configuration or probe facts are not confirmed"
+            key = entry.operation.definition.key
+            if support is None:
+                features.deferred[key] = reason
+            elif features.deferred.get(key) == reason:
+                features.deferred.pop(key)
+            return support is True
+
+        features.numbers = [
+            item.feature for item in self.numbers if eligible(item.feature)
+        ]
+        features.switches = [
+            item.feature for item in self.switches if eligible(item.feature)
+        ]
+        features.choices = [
+            item.feature for item in self.choices if eligible(item.feature)
+        ]
+        features.actions = [
+            item.feature for item in self.actions if eligible(item.feature)
+        ]
+        features.clocks = [
+            item.feature for item in self.clocks if eligible(item.feature)
+        ]
+        features.clock_sync = [
+            item.feature for item in self.clock_sync if eligible(item.feature)
+        ]
+        fans = [item for item in self.fans if eligible(item[0])]
+        fixed_by_sensor = {
+            binding.sensor_get_name: entry
+            for entry, binding, _, fixed in fans
+            if fixed is not None
+        }
+        features.fans = [
+            entry
+            for entry, binding, _, _ in fans
+            if binding.sensor_get_name not in fixed_by_sensor
+        ] + list(fixed_by_sensor.values())
+        for entry in features.fans:
+            features.deferred[entry.operation.definition.key] = (
+                "Fan values, active speeds and presets require confirmed operating mode"
+            )
+        features.water_heaters = [
+            item.feature
+            for item in self.water_heaters
+            if eligible(item.feature) and get_numeric_bounds(item.command) is not None
+        ]
+        features.readings = (
+            [
+                entry
+                for entry in self.reading_declarations
+                if entry.requirement.evaluate(facts) is True
+            ]
+            if confirmed_facts
+            else []
+        )
+        features.binary_readings = (
+            [
+                entry
+                for entry in self.binary_declarations
+                if entry.requirement.evaluate(facts) is True
+            ]
+            if confirmed_facts
+            else []
+        )
+        result = decode_climate(matcher, self.legacy, facts)
+        if result is None:
+            changed = self.climate is not None
+            self.climate = None
+            features.climates = []
+            return changed
+        capabilities, binding = result
+        if (
+            self.climate == binding
+            and features.climates
+            and features.climates[0].climate == capabilities
+        ):
+            return False
+        self.climate = binding
+        features.climates = [
+            ResolvedFeature(
+                UnavailableClimate(capabilities),
+                "main_climate",
+                "climate",
+                climate=capabilities,
+            )
+        ]
+        if matcher.generation is StoveGeneration.M1 and self.legacy is None:
+            features.deferred["climate_presets"] = (
+                "M1 preset alternatives depend on an unrecorded bootloader version"
+            )
+        else:
+            features.deferred.pop("climate_presets", None)
+        return True
+
 
 def decode_model_features(
     model: Model,
@@ -364,14 +480,6 @@ def decode_model_features(
     deferred: dict[str, str] = {}
     features = StoveFeatures(deferred=deferred)
 
-    def eligible(binding: CloudFeatureBinding) -> bool:
-        support = model_requirement(binding, matcher).evaluate(facts)
-        if support is None:
-            deferred[binding.feature.key] = (
-                "HYDRO installation configuration or probe facts are not confirmed"
-            )
-        return support is True
-
     def fan_capabilities_for_mode(
         modes: Callable[[], FanModes],
     ) -> FanCapabilities:
@@ -387,16 +495,17 @@ def decode_model_features(
                 "Numeric bounds or control type are not declared"
             )
         else:
+            numeric = NumericCapabilities(
+                partial(get_numeric_bounds, command),
+                partial(is_control_enabled, command),
+            )
             numbers.append(
                 CloudControl[NumericSetting, CloudFeatureBinding](
                     ResolvedFeature(
-                        UnavailableNumericSetting(binding.feature, bounds),
+                        UnavailableNumericSetting(binding.feature, numeric),
                         binding.binding_id,
-                        numeric=NumericCapabilities(
-                            partial(get_numeric_bounds, command),
-                            partial(is_control_enabled, command),
-                        ),
-                        requirement=model_requirement(binding, matcher),
+                        numeric=numeric,
+                        requirement=matcher.requirement(binding),
                     ),
                     binding,
                     command,
@@ -405,7 +514,10 @@ def decode_model_features(
     switches = tuple(
         CloudControl[Setting[bool], CloudBooleanSettingBinding](
             ResolvedFeature(
-                UnavailableSetting[bool](binding.feature), binding.binding_id
+                UnavailableSetting[bool](binding.feature),
+                binding.binding_id,
+                requirement=matcher.requirement(binding),
+                setting_enabled=partial(is_control_enabled, command),
             ),
             binding,
             command,
@@ -425,14 +537,19 @@ def decode_model_features(
             if not options:
                 deferred[choice_binding.feature.key] = "No usable options are declared"
             else:
+                choice_options = ChoiceCapabilities(
+                    partial(get_choice_options, choice_binding, command)
+                )
                 choices.append(
                     CloudControl[ChoiceSetting, CloudChoiceSettingBinding](
                         ResolvedFeature(
-                            UnavailableChoiceSetting(choice_binding.feature, options),
-                            choice_binding.binding_id,
-                            choices=ChoiceCapabilities(
-                                partial(get_choice_options, choice_binding, command)
+                            UnavailableChoiceSetting(
+                                choice_binding.feature, choice_options
                             ),
+                            choice_binding.binding_id,
+                            choices=choice_options,
+                            requirement=matcher.requirement(choice_binding),
+                            setting_enabled=partial(is_control_enabled, command),
                         ),
                         choice_binding,
                         command,
@@ -451,6 +568,7 @@ def decode_model_features(
                         UnavailableAction(action_binding.feature),
                         action_binding.binding_id,
                         action_identity(action_binding, command),
+                        requirement=matcher.requirement(action_binding),
                         action_enabled=partial(is_action_enabled, command),
                     ),
                     action_binding,
@@ -464,6 +582,7 @@ def decode_model_features(
                 binding.binding_id,
                 binding.sensor_set_name,
                 clock=get_clock_capabilities(matcher, binding),
+                requirement=matcher.requirement(binding),
             ),
             binding,
             command,
@@ -480,6 +599,7 @@ def decode_model_features(
                 binding.binding_id,
                 binding.sensor_set_name,
                 clock=get_clock_capabilities(matcher, binding),
+                requirement=matcher.requirement(binding),
             ),
             binding,
             command,
@@ -489,26 +609,6 @@ def decode_model_features(
         )
         or ()
     )
-    climate_result = decode_climate(
-        matcher,
-        legacy_climate if generation is StoveGeneration.M1 else False,
-        facts,
-    )
-    climate = None
-    if climate_result is not None:
-        capabilities, climate = climate_result
-        features.climates.append(
-            ResolvedFeature(
-                UnavailableClimate(capabilities),
-                "main_climate",
-                "climate",
-                climate=capabilities,
-            )
-        )
-        if generation is StoveGeneration.M1 and legacy_climate is None:
-            deferred["climate_presets"] = (
-                "M1 preset alternatives depend on an unrecorded bootloader version"
-            )
     fixed_fans = [
         (binding, command)
         for binding, command in matcher.match_model_controls(
@@ -539,6 +639,7 @@ def decode_model_features(
             ),
             fan_binding.binding_id,
             fan_modes=fan_modes,
+            requirement=matcher.requirement(fan_binding),
         )
         fans.append((fan_entry, fan_binding, modes, None))
     for fan_binding, fixed in fixed_fans:
@@ -550,6 +651,7 @@ def decode_model_features(
             ),
             fan_binding.binding_id,
             fan_modes=fan_modes,
+            requirement=matcher.requirement(fan_binding),
         )
         fans.append((fixed_entry, fan_binding, {}, fixed))
     water_heaters = []
@@ -570,42 +672,16 @@ def decode_model_features(
                 ResolvedFeature(
                     UnavailableWaterHeater(
                         water_binding.feature,
-                        water_capabilities.bounds,
-                        water_capabilities.precision,
+                        read_water_capabilities,
                     ),
                     water_binding.binding_id,
                     water_heater=read_water_capabilities,
+                    requirement=water_capabilities.installation,
                 ),
                 water_binding,
                 command,
             )
         )
-    features.numbers = [item.feature for item in numbers if eligible(item.binding)]
-    features.switches = [item.feature for item in switches if eligible(item.binding)]
-    features.choices = [item.feature for item in choices if eligible(item.binding)]
-    features.actions = [item.feature for item in actions if eligible(item.binding)]
-    features.clocks = [item.feature for item in clocks if eligible(item.binding)]
-    features.clock_sync = [item.feature for item in sync if eligible(item.binding)]
-    eligible_fans = [item for item in fans if eligible(item[1])]
-    fixed_by_sensor = {
-        binding.sensor_get_name: entry
-        for entry, binding, _, fixed in eligible_fans
-        if fixed is not None
-    }
-    features.fans = [
-        entry
-        for entry, binding, _, _ in eligible_fans
-        if binding.sensor_get_name not in fixed_by_sensor
-    ] + list(fixed_by_sensor.values())
-    for entry in features.fans:
-        deferred[entry.operation.definition.key] = (
-            "Fan values, active speeds and presets require confirmed operating mode"
-        )
-    features.water_heaters = [
-        item.feature
-        for item in water_heaters
-        if eligible(item.binding) and get_numeric_bounds(item.command) is not None
-    ]
     deferred.update(
         sensor_readings="Model metadata does not confirm live reading fields or probes",
         binary_readings="Reading fields and enable conditions require live observations",
@@ -618,37 +694,26 @@ def decode_model_features(
         ResolvedFeature[SensorReading](
             UnavailableReading(binding.feature),
             binding.binding_id,
-            requirement=model_requirement(binding, matcher),
+            requirement=matcher.requirement(binding),
         )
         for binding in feature_bindings.SENSOR_READINGS
         if binding.installation_rule is not None
-        and model_requirement(binding, matcher).model_support is True
+        and matcher.requirement(binding).model_support is True
     )
     binary_declarations: tuple[ResolvedFeature[Reading[bool]], ...] = tuple(
         ResolvedFeature[Reading[bool]](
             UnavailableReading(binding.feature),
             binding.binding_id,
-            requirement=model_requirement(binding, matcher),
+            requirement=matcher.requirement(binding),
         )
         for binding in feature_bindings.BINARY_READINGS
         if (
             binding.installation_rule is not None
             or matcher.match_model_controls([binding])
         )
-        and model_requirement(binding, matcher).model_support is True
+        and matcher.requirement(binding).model_support is True
     )
-    if confirmed_facts:
-        features.readings = [
-            replace(entry)
-            for entry in reading_declarations
-            if entry.requirement.evaluate(facts) is True
-        ]
-        features.binary_readings = [
-            replace(entry)
-            for entry in binary_declarations
-            if entry.requirement.evaluate(facts) is True
-        ]
-    return CloudModelFeatures(
+    result = CloudModelFeatures(
         features,
         tuple(numbers),
         switches,
@@ -656,15 +721,17 @@ def decode_model_features(
         tuple(actions),
         clocks,
         sync,
-        climate,
+        None,
         tuple(fans),
         tuple(water_heaters),
         deepcopy(model),
         facts,
-        legacy_climate,
+        legacy_climate if generation is StoveGeneration.M1 else False,
         reading_declarations=reading_declarations,
         binary_declarations=binary_declarations,
     )
+    result.project_installation(facts, matcher=matcher, confirmed_facts=confirmed_facts)
+    return result
 
 
 def fan_capabilities(command: SensorConfiguration) -> FanCapabilities:
@@ -692,42 +759,6 @@ def decode_fan_capabilities(
     if fixed is not None:
         return ((None, fan_capabilities(fixed)),)
     return tuple((mode, fan_capabilities(command)) for mode, command in modes.items())
-
-
-def model_requirement(
-    binding: CloudFeatureBinding,
-    matcher: CloudModelMatcher,
-) -> ModelRequirement:
-    """Normalize wire installation selectors before applying the shared policy."""
-    rule = binding.installation_rule
-    if rule is None:
-        return ModelRequirement()
-    if isinstance(rule, dict):
-        rule = rule.get(matcher.generation)
-        if rule is None:
-            return ModelRequirement(False)
-    if rule.generation is not matcher.generation:
-        return ModelRequirement(False)
-    model_name = matcher.model.model_name if matcher.model is not None else None
-    support = (
-        None
-        if model_name is None
-        else rule.generation is matcher.generation
-        and rule.eligibility.supports_model(model_name)
-    )
-    accepted = (
-        rule.eligibility.measured_temperature_installations
-        if binding.requires_temperature_probe
-        else rule.eligibility.supported_installations
-    )
-    inputs: dict[str, InstallationInput] = {
-        "conf_imp": "heating_water",
-        "ingr_ntc3": "domestic_water",
-        "ingr_ntc2": "buffer",
-    }
-    return ModelRequirement(
-        support, inputs.get(rule.installation_sensor_get_name or ""), accepted
-    )
 
 
 def get_supported_fan_configurations(
@@ -769,23 +800,6 @@ def decode_water_capabilities(
         get_numeric_bounds(command),
         0.1 if binding.stove_model_generation is StoveGeneration.M2_PLUS else None,
         is_control_enabled(command),
-        model_requirement(binding, matcher),
-        model_requirement(replace(binding, requires_temperature_probe=True), matcher),
-    )
-
-
-def installation_facts(stove: CloudStove) -> InstallationFacts:
-    """Translate cached Cloud fields into confirmed installation facts."""
-    state = stove.State
-    if state is None:
-        return InstallationFacts()
-    if stove.model_generation is StoveGeneration.M2_PLUS:
-        value = read_response_value(CloudResponseSource.STATE, state, None, "conf_imp")
-        code = value if type(value) is int else None
-        return InstallationFacts(code, code, code)
-    domestic = read_response_value(CloudResponseSource.STATE, state, None, "ingr_ntc3")
-    buffer = read_response_value(CloudResponseSource.STATE, state, None, "ingr_ntc2")
-    return InstallationFacts(
-        domestic_water=domestic if type(domestic) is int else None,
-        buffer=buffer if type(buffer) is int else None,
+        matcher.requirement(binding),
+        matcher.requirement(binding, measured_temperature=True),
     )

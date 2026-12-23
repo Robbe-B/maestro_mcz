@@ -8,7 +8,7 @@ not duplicated legacy paths in new exports.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -28,6 +28,8 @@ from .coordinator import (
     MczConfigEntry,
     StoveTransportState,
 )
+from .maestro.ble import feature_bindings as ble_bindings
+from .maestro.ble.binding_types import BleReadingBinding
 from .maestro.ble.data import SERIAL_REGISTER, SERIAL_WORD_COUNT, BleData
 from .maestro.ble.operations.readings import BleReading
 from .maestro.cloud.operations.updates import supports_firmware_updates
@@ -111,12 +113,20 @@ def _decoded_readings[Operation: Reading[FeatureValue]](
     readings: Sequence[ConfiguredFeature[Operation]], data: BleData
 ) -> dict[str, Any]:
     """Decode retained evidence through the same typed bindings as live readings."""
+    bindings = (
+        reading.binding
+        for configured in readings
+        if isinstance(reading := configured.sources.get("ble"), BleReading)
+    )
+    return _decoded_bindings(bindings, data)
+
+
+def _decoded_bindings[T](
+    bindings: Iterable[BleReadingBinding[T]], data: BleData
+) -> dict[str, Any]:
+    """Keep unknown captured values explicit without discovering an HA entity."""
     decoded = {}
-    for configured in readings:
-        reading = configured.sources.get("ble")
-        if not isinstance(reading, BleReading):
-            continue
-        binding = reading.binding
+    for binding in bindings:
         address = data.address_for(binding)
         block = (
             data.block_for(address, binding.word_count) if address is not None else None
@@ -146,7 +156,7 @@ def _ble_diagnostics(
             decoded = {
                 **_decoded_readings(state.features.readings, BleData(registers)),
                 **_decoded_readings(state.features.binary_readings, data),
-                **_decoded_readings(state.features.system_info, information),
+                **_decoded_bindings(ble_bindings.SYSTEM_INFO_READINGS, information),
             }
             snapshot = {
                 "captured_at": data.captured_at.isoformat(),
@@ -154,7 +164,7 @@ def _ble_diagnostics(
                 "available": any(
                     (configured.data is data or configured.data is information)
                     and configured.available
-                    for configured in state.iter_readings()
+                    for configured in state.ble_operations.iter_readings()
                 ),
                 "registers": [
                     {

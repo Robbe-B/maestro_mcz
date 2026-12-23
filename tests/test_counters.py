@@ -37,6 +37,7 @@ from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
 from custom_components.maestro_mcz.maestro.cloud.controller.mocked_controller import (
     MockedController,
 )
+from custom_components.maestro_mcz.maestro.cloud.features import prepared_sources
 from custom_components.maestro_mcz.maestro.cloud.model_value_reader import (
     get_response_value,
 )
@@ -148,7 +149,7 @@ def test_invalid_counters_fail_explicitly(payload):
         Counters(payload)
 
 
-async def test_counters_use_the_normal_cloud_reader_with_independent_availability(
+async def test_counters_keep_the_owner_cache_contract_with_independent_availability(
     hass, controller, stove, coordinator, counters_payload
 ):
     """Lifetime sensors share the normal reader, but fresh live replies cannot revive failed counters."""
@@ -159,9 +160,16 @@ async def test_counters_use_the_normal_cloud_reader_with_independent_availabilit
         item.operation.definition.key: item.operation
         for item in coordinator.stoves[stove.UniqueCode].features.readings
     }
+    sources = {
+        item.operation.definition.key: item.operation
+        for item in prepared_sources(stove).readings
+    }
     for binding in _counter_bindings():
         assert binding.value_response_source is CloudResponseSource.COUNTERS
-        assert type(operations[binding.feature.key]) is CloudReading
+        operation = operations[binding.feature.key]
+        source = sources[binding.feature.key]
+        assert operation.value == source.value
+        assert operation.available == source.available
     ignition = operations["ignition_count"]
     assert ignition.value == 123
     assert ignition.raw_text is None

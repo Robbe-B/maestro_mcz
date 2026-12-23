@@ -72,12 +72,17 @@ def fan_state(
 
 def validate_fan_speed(speed: int, capabilities: FanCapabilities) -> None:
     """Keep the declared numbered levels and the existing zero-stop request."""
-    validate_numeric_value(
-        speed,
-        NumericRange(0, capabilities.speed_count, True)
-        if capabilities.supports_speed and capabilities.speed_count >= 1
-        else None,
-    )
+    bounds = None
+    if capabilities.supports_speed and capabilities.speed_count >= 1:
+        declared = capabilities.bounds
+        bounds = NumericRange(
+            max(1, declared.minimum) if declared is not None and speed != 0 else 0,
+            min(declared.maximum, capabilities.speed_count)
+            if declared is not None
+            else capabilities.speed_count,
+            True,
+        )
+    validate_numeric_value(speed, bounds)
 
 
 class Fan(Protocol):

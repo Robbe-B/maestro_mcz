@@ -109,6 +109,7 @@ def water_stove(stove, configuration, request):
 async def discover_water_heaters(hass, entry):
     """Run the real platform factory and name the resulting circuits clearly."""
     added = Mock()
+    entry.runtime_data.coordinator.reconcile_features()
     await async_setup_entry(hass, entry, added)
     return {entity.translation_key: entity for entity in added.call_args.args[0]}
 
@@ -162,6 +163,7 @@ async def test_heating_water_requires_its_recognized_command_group(
 
     # 2. Only recognized command groups may create heaters.
     added = Mock()
+    coordinator.reconcile_features()
     await async_setup_entry(hass, entry, added)
     heaters = added.call_args.args[0]
     expected_heaters = {"domestic_hot_water"}
@@ -220,6 +222,7 @@ async def test_duplicate_heater_definitions_keep_the_first_control(
 
     # 2. Run normal discovery, including the shared unique-ID guard.
     added = Mock()
+    coordinator.reconcile_features()
     await async_setup_entry(hass, entry, added)
     heaters = added.call_args.args[0]
     heating_controls = [
@@ -285,6 +288,7 @@ async def test_temperature_sensors_follow_installed_probe_rules(
 
     # 2. Discover real sensor entities and publish their states.
     added = Mock()
+    coordinator.reconcile_features()
     await setup_sensors(hass, entry, added)
     sensors = {
         entity.translation_key: entity
@@ -338,6 +342,7 @@ async def test_domestic_temperature_sensor_requires_a_storage_probe(
 
     # 2. Discover the new sensor through the existing sensor platform.
     added = Mock()
+    coordinator.reconcile_features()
     await setup_sensors(hass, entry, added)
     sensors = [
         entity

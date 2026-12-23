@@ -27,7 +27,7 @@ class BleRegisterWrite(Protocol):
     async def __call__(
         self,
         address: int,
-        value: int,
+        value: int | Callable[[], int],
         *,
         validate: Callable[[], None] | None = None,
     ) -> None: ...
@@ -39,7 +39,19 @@ class BleRegisterWriteMultiple(Protocol):
     async def __call__(
         self,
         address: int,
-        values: tuple[int, ...],
+        values: tuple[int, ...] | Callable[[], tuple[int, ...]],
+        *,
+        validate: Callable[[], None] | None = None,
+    ) -> None: ...
+
+
+class BleRegisterWriteSequence(Protocol):
+    """Prepare a state-dependent word sequence only after lifecycle admission."""
+
+    async def __call__(
+        self,
+        commands: tuple[tuple[int, int], ...]
+        | Callable[[], tuple[tuple[int, int], ...]],
         *,
         validate: Callable[[], None] | None = None,
     ) -> None: ...

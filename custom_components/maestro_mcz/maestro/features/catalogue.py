@@ -1,8 +1,8 @@
 """Resolved semantic operations, preserving distinct alternatives and instances."""
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
-from typing import NamedTuple
+from dataclasses import dataclass, field, replace
+from typing import NamedTuple, Self
 
 from .climate import ClimateCapabilities, ClimateFeature
 from .fan import Fan, FanModes
@@ -66,6 +66,7 @@ class ResolvedFeature[T]:
     water_heater: Callable[[], WaterCapabilities] | None = None
     requirement: ModelRequirement = field(default_factory=ModelRequirement)
     action_enabled: Callable[[], bool] | None = None
+    setting_enabled: Callable[[], bool] | None = None
 
 
 class FeatureInstanceKey(NamedTuple):
@@ -83,6 +84,24 @@ def feature_instance_key(
     return FeatureInstanceKey(definition.key, presentation_key, identity_suffix)
 
 
+def matches_feature_instance(
+    candidate: FeatureInstanceKey, requested: FeatureInstanceKey
+) -> bool:
+    """Match semantic instances without treating presentation as transport identity."""
+    return candidate.semantic_key == requested.semantic_key and (
+        requested.identity_suffix is None
+        or candidate.identity_suffix == requested.identity_suffix
+    )
+
+
+def take_retained[T](retained: list[T], matches: Callable[[T], bool]) -> T | None:
+    """Consume one cache owner, leaving binding equality with the concrete caller."""
+    for index, operation in enumerate(retained):
+        if matches(operation):
+            return retained.pop(index)
+    return None
+
+
 def match_feature_entry[
     Operation: Reading[object] | Action | Fan | ClimateFeature | WaterHeater
 ](
@@ -97,13 +116,13 @@ def match_feature_entry[
     Consume list positions so repeated identical instances remain distinct.
     """
     for index, entry in enumerate(entries):
-        if (
-            index not in consumed
-            and entry.operation.definition.key == key.semantic_key
-            and (
-                key.identity_suffix is None
-                or entry.identity_suffix == key.identity_suffix
-            )
+        if index not in consumed and matches_feature_instance(
+            feature_instance_key(
+                entry.operation.definition,
+                entry.presentation_key,
+                entry.identity_suffix,
+            ),
+            key,
         ):
             consumed.add(index)
             return entry
@@ -128,3 +147,27 @@ class StoveFeatures:
     water_heaters: list[ResolvedFeature[WaterHeater]] = field(default_factory=list)
     updates: list[ResolvedFeature[Reading[FirmwareInfo]]] = field(default_factory=list)
     deferred: dict[str, str] = field(default_factory=dict)
+
+    def copy(self) -> Self:
+        """Create a publication's containers while retaining declarations and sources.
+
+        Assembly may replace entries and filter observed families. It must not
+        edit the transport owner's normalized declarations or executable sources.
+        """
+        return replace(
+            self,
+            numbers=list(self.numbers),
+            switches=list(self.switches),
+            choices=list(self.choices),
+            actions=list(self.actions),
+            clocks=list(self.clocks),
+            clock_sync=list(self.clock_sync),
+            readings=list(self.readings),
+            binary_readings=list(self.binary_readings),
+            system_info=list(self.system_info),
+            climates=list(self.climates),
+            fans=list(self.fans),
+            water_heaters=list(self.water_heaters),
+            updates=list(self.updates),
+            deferred=dict(self.deferred),
+        )

@@ -6,6 +6,7 @@ from ...features.catalogue import (
     ResolvedFeature,
     feature_instance_key,
     match_feature_entry,
+    take_retained,
 )
 from ...features.errors import FeatureUnavailable
 from ...features.types import Action
@@ -60,7 +61,7 @@ def prepare_actions(
     prepared: list[ResolvedFeature[Action]] = []
     consumed: set[int] = set()
     for binding in bindings:
-        operation = next((item for item in retained if item.binding == binding), None)
+        operation = take_retained(retained, lambda item: item.binding == binding)
         declaration = match_feature_entry(
             declarations,
             feature_instance_key(
@@ -70,8 +71,6 @@ def prepare_actions(
         )
         if operation is None:
             operation = BleAction(binding, connected, write)
-        else:
-            retained.remove(operation)
         operation.enabled = (
             declaration.action_enabled
             if declaration is not None and declaration.action_enabled is not None
@@ -82,4 +81,6 @@ def prepare_actions(
                 operation, binding.presentation_key, binding.identity_suffix
             )
         )
+    for operation in retained:
+        operation.enabled = lambda: False
     return prepared

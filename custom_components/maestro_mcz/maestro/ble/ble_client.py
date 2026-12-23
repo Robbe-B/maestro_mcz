@@ -529,6 +529,16 @@ class MczBleClient:
             await asyncio.shield(self._cleanup_task)
 
     @property
+    def owns_connection(self) -> bool:
+        """Retain admission while a client is opening, live or awaiting cleanup."""
+        return (
+            self._client is not None
+            or self._closing_client is not None
+            or self._connect_task is not None
+            or self._cleanup_task is not None
+        )
+
+    @property
     def is_connected(self) -> bool:
         """Require a complete notification subscription for an exchange-ready session."""
         return self._ready and self._client is not None and self._client.is_connected

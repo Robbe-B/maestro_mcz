@@ -13,9 +13,9 @@ circulation or shared stove power.
 
 ## Using the control
 
-Select one of the available speed levels, turn the fan off or choose a preset such as
-**Auto** or **Silent** when offered. Percentages select levels. They are not measured
-airflow.
+Choose a speed within your model's supported range, turn the fan off or choose a
+preset such as **Auto** or **Silent** when offered. Percentages select levels.
+They are not measured airflow.
 
 ## Availability
 
@@ -28,6 +28,8 @@ airflow.
 
 Available when the model offers an enabled room-fan setting. Unlike the
 [AIR fan controls](../fans/README.md), it does not depend on matching a climate preset.
+After a restart, wait for current stove readings before using it. The same
+[reading availability](../fans/README.md#availability) rules apply.
 On Cloud, Silent can still make readings unavailable. For Bluetooth's shared
 Silent setting and how changing one fan affects the others, see
 [Silent and BLE](../fans/README.md#silent-and-ble).

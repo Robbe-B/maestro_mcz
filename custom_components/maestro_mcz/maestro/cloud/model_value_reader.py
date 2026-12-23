@@ -8,10 +8,10 @@ coverage diagnostics and logging policy belong to callers outside this reader.
 import re
 from typing import assert_never, cast
 
+from ..features.installation import InstallationFacts
 from .binding_types import (
     CloudCounterBinding,
     CloudFeatureBinding,
-    CloudInstallationRule,
     CloudResponseSource,
     CloudSensorReadingBinding,
     StoveGeneration,
@@ -94,56 +94,25 @@ def get_response_value(
     return read_response_value(source, state, status, name, counters=counters)
 
 
-def is_installation_supported(
-    rule: CloudInstallationRule,
-    model_name: str | None,
-    generation: StoveGeneration,
-    state: State | None,
-    *,
-    measured_temperature: bool = False,
-) -> bool:
-    """Extract the cached installation code and apply its transport-neutral rule."""
-    if state is None or generation is not rule.generation:
-        return False
-    installation: int | None = None
-    if rule.installation_sensor_get_name is not None:
-        value = read_response_value(
-            CloudResponseSource.STATE, state, None, rule.installation_sensor_get_name
-        )
-        if type(value) is int:
-            installation = value
-    return rule.eligibility.supports(
-        model_name, installation, measured_temperature=measured_temperature
-    )
+def installation_facts(
+    state: State | None, generation: StoveGeneration
+) -> InstallationFacts:
+    """Translate cached Cloud selectors without deciding support or freshness.
 
-
-def is_feature_supported(
-    config: CloudFeatureBinding,
-    model_name: str | None,
-    generation: StoveGeneration,
-    state: State | None,
-    *,
-    measured_temperature: bool | None = None,
-) -> bool:
-    """Apply optional catalogue support without changing unrestricted features."""
-    rule = config.installation_rule
-    if rule is None:
-        return True
-    if isinstance(rule, dict):
-        selected_rule = rule.get(generation)
-        if selected_rule is None:
-            return False
-        rule = selected_rule
-    return is_installation_supported(
-        rule,
-        model_name,
-        generation,
-        state,
-        measured_temperature=(
-            config.requires_temperature_probe
-            if measured_temperature is None
-            else measured_temperature
-        ),
+    An absent, boolean or malformed selector is unknown. M2 uses one installation
+    selector for all circuits. M1's two optional inputs remain independent.
+    """
+    if state is None:
+        return InstallationFacts()
+    if generation is StoveGeneration.M2_PLUS:
+        value = read_response_value(CloudResponseSource.STATE, state, None, "conf_imp")
+        code = value if type(value) is int else None
+        return InstallationFacts(code, code, code)
+    domestic = read_response_value(CloudResponseSource.STATE, state, None, "ingr_ntc3")
+    buffer = read_response_value(CloudResponseSource.STATE, state, None, "ingr_ntc2")
+    return InstallationFacts(
+        domestic_water=domestic if type(domestic) is int else None,
+        buffer=buffer if type(buffer) is int else None,
     )
 
 

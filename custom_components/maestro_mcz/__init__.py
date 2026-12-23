@@ -331,43 +331,14 @@ async def async_setup_entry(
 
     # 7. Prepare independently dated consumption without fetching it yet.
     _prepare_consumption(hass, entry, controller)
-    missing_models = {
-        code for code, stove in account.stoves.items() if stove.Model is None
-    }
-    refreshing_platforms = False
-
-    async def refresh_platforms() -> None:
-        # Rebuild HA presentation only; keep the physical stove and BLE session owned.
-        nonlocal refreshing_platforms
-        try:
-            if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-                _LOGGER.error(
-                    "Could not rediscover recovered model controls; reload the integration"
-                )
-                return
-            _prepare_consumption(hass, entry, controller)
-            await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-        finally:
-            refreshing_platforms = False
-            models_updated()
 
     @callback
     def models_updated() -> None:
-        nonlocal refreshing_platforms
-        if refreshing_platforms or entry.state is not ConfigEntryState.LOADED:
-            return
-        recovered = {
-            code for code in missing_models if account.stoves[code].Model is not None
-        }
-        if recovered:
-            missing_models.difference_update(recovered)
-            refreshing_platforms = True
-            entry.async_create_background_task(
-                hass, refresh_platforms(), name="Discover recovered stove controls"
-            )
+        """Attach late native history acquisition; ordinary entity watchers own discovery."""
+        if entry.state is ConfigEntryState.LOADED:
+            _prepare_consumption(hass, entry, controller)
 
-    if missing_models:
-        entry.async_on_unload(coordinator.async_add_listener(models_updated))
+    entry.async_on_unload(coordinator.async_add_listener(models_updated))
 
     # 8. Set up the entity platforms.
     #    Sensor setup starts the dated consumption refreshes in the background.
@@ -385,6 +356,8 @@ def _prepare_consumption(
     """Prepare independently scheduled statistics once a stove's model is known."""
     coordinator = entry.runtime_data.coordinator
     for stove in coordinator.stoves.values():
+        if not coordinator.has_cloud_stove(stove.UniqueCode):
+            continue
         cloud_stove = coordinator.cloud_stove(stove.UniqueCode)
         if cloud_stove.Model is None:
             continue

@@ -47,14 +47,14 @@ async def async_read_serial_number(client: MczBleClient) -> str:
     return serial
 
 
-async def async_identify_stove(device: BLEDevice) -> str:
+async def async_identify_stove(device: BLEDevice, *, client: MczBleClient) -> str:
     """Read only physical identity, then release BLE so Cloud can resume.
 
     Read eight serial words at 0x0ADC. Unlike numeric Modbus
     fields, each serial word stores its first ASCII character in the low byte.
-    No stove-feature bindings or long-lived controller are enabled here.
+    No stove-feature bindings or long-lived controller are enabled here. The
+    caller retains the supplied client until disconnect succeeds.
     """
-    client = MczBleClient()
     try:
         await client.connect(device)
         return await async_read_serial_number(client)

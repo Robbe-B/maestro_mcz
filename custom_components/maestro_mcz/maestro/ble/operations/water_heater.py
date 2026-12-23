@@ -6,6 +6,7 @@ from ...features.catalogue import (
     ResolvedFeature,
     feature_instance_key,
     match_feature_entry,
+    take_retained,
 )
 from ...features.types import NumericRange
 from ...features.water_heater import (
@@ -159,15 +160,12 @@ def prepare_water_heaters(
         )
         if declaration is None or declaration.water_heater is None:
             continue
-        water_heater = next(
-            (item for item in retained if item.binding == binding), None
-        )
+        water_heater = take_retained(retained, lambda item: item.binding == binding)
         if water_heater is None:
             water_heater = BleWaterHeater(
                 binding, connected, write, declaration.water_heater
             )
         else:
-            retained.remove(water_heater)
             water_heater.capabilities = declaration.water_heater
         prepared.append(
             ResolvedFeature(

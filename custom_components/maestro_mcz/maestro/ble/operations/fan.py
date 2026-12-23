@@ -1,8 +1,8 @@
 """Prepare existing fan operations over cached BLE observations and word commands."""
 
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 
-from ...features.catalogue import ResolvedFeature
+from ...features.catalogue import ResolvedFeature, take_retained
 from ...features.errors import FeatureUnavailable
 from ...features.fan import (
     Fan,
@@ -14,7 +14,7 @@ from ...features.fan import (
     validate_fan_speed,
 )
 from ...features.types import validate_choice_value
-from ..binding_types import BleFanBinding
+from ..binding_types import BleFanBinding, BleRegisterWriteSequence
 from .readings import BleReading
 
 
@@ -30,7 +30,7 @@ class BleFan(BleReading[str | int]):
         self,
         binding: BleFanBinding,
         connected: Callable[[], bool],
-        write: Callable[[tuple[tuple[int, int], ...]], Awaitable[None]],
+        write: BleRegisterWriteSequence,
         modes: Callable[[], FanModes],
     ) -> None:
         super().__init__(binding, connected)
@@ -50,16 +50,21 @@ class BleFan(BleReading[str | int]):
         modes = self._modes()
         capabilities = self._capabilities()
         value = self.data.read(self.binding)
-        bounds = capabilities.bounds
-        known_value = (
-            value in (capabilities.presets or ())
-            if isinstance(value, str)
-            else value is not None
+        # A mode change can leave a recognized old request outside the new mode's range.
+        # Keep observation validity separate from validation of the next command.
+        known_value = any(
+            candidate.supports_speed
             and (
-                value == 0
-                or bounds is not None
-                and bounds.minimum <= value <= bounds.maximum
+                value in (candidate.presets or ())
+                if isinstance(value, str)
+                else type(value) is int
+                and (
+                    value == 0
+                    or candidate.bounds is not None
+                    and candidate.bounds.minimum <= value <= candidate.bounds.maximum
+                )
             )
+            for _, candidate in modes
         )
         return (
             self.available
@@ -83,7 +88,11 @@ class BleFan(BleReading[str | int]):
         if self.reading_available:
             value = self.value
             self._state = fan_state(
-                value, capabilities, value if isinstance(value, str) else None
+                value,
+                capabilities,
+                value
+                if isinstance(value, str) and value in (capabilities.presets or ())
+                else None,
             )
         return FanState(
             capabilities.supports_speed,
@@ -99,27 +108,32 @@ class BleFan(BleReading[str | int]):
         if not self.write_available:
             raise FeatureUnavailable("BLE fan has no current supported observation")
 
-    async def _command(self, value: str | int) -> bool:
-        self.require_write_support()
-        await self._write(self._fan_binding.encode(value))
+    async def set_speed(self, speed: int) -> bool:
+        def prepare() -> tuple[tuple[int, int], ...]:
+            self.require_write_support()
+            validate_fan_speed(speed, self._capabilities())
+            return self._fan_binding.encode(speed)
+
+        await self._write(prepare)
         return True
 
-    async def set_speed(self, speed: int) -> bool:
-        validate_fan_speed(speed, self._capabilities())
-        return await self._command(speed)
-
     async def set_preset(self, preset: str) -> bool:
-        validate_choice_value(preset, self._capabilities().presets or ())
-        return await self._command(preset)
+        def prepare() -> tuple[tuple[int, int], ...]:
+            self.require_write_support()
+            validate_choice_value(preset, self._capabilities().presets or ())
+            return self._fan_binding.encode(preset)
+
+        await self._write(prepare)
+        return True
 
     async def turn_off(self) -> bool:
-        return await self._command(0)
+        return await self.set_speed(0)
 
 
 def prepare_fans(
     bindings: Sequence[BleFanBinding],
     connected: Callable[[], bool],
-    write: Callable[[tuple[tuple[int, int], ...]], Awaitable[None]],
+    write: BleRegisterWriteSequence,
     declarations: Sequence[ResolvedFeature[Fan]],
     previous: Iterable[Fan],
 ) -> list[ResolvedFeature[Fan]]:
@@ -139,15 +153,16 @@ def prepare_fans(
         )
         if binding is None:
             continue
-        fan = next((item for item in retained if item.binding == binding), None)
+        fan = take_retained(retained, lambda item: item.binding == binding)
         if fan is None:
             fan = BleFan(binding, connected, write, declaration.fan_modes)
         else:
-            retained.remove(fan)
             fan._modes = declaration.fan_modes
         prepared.append(
             ResolvedFeature(
                 fan, declaration.presentation_key, declaration.identity_suffix
             )
         )
+    for fan in retained:
+        fan.invalidate()
     return prepared
