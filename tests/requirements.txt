@@ -1,4 +1,7 @@
+# pytest-homeassistant 2026.11.0 still patches habluetooth.util.recover_adapter.
+# Upgrade this pair together and validate with the normal regression suite.
 pytest-homeassistant==2026.11.0
+habluetooth==9.0.0
 pytest-cov==7.1.0
 mypy==1.19.1
 # Home Assistant Bluetooth flow imports include USB and Supervisor clients.
