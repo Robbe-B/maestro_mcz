@@ -1,4 +1,7 @@
+# pytest-homeassistant 2026.11.0 still patches habluetooth.util.recover_adapter.
+# Allow 9.x updates; 10.x removes that helper.
 pytest-homeassistant==2026.11.0
+habluetooth>=9,<10
 pytest-cov==7.1.0
 mypy==1.19.1
 # Home Assistant Bluetooth flow imports include USB and Supervisor clients.
