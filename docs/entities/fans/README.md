@@ -2,16 +2,16 @@
 
 [All entities](../../entities.md#air-controls)
 
-**Fan controls · AIR room-air fans; HYDRO models may offer Room fan**
+**Fan controls · AIR room-air fans**
 
 **Fan 1**, **Fan 2** and **Fan 3** control the room-air fans fitted to your stove. Each
-available fan has its own entity; three names do not mean every stove has three fans.
+available fan has its own entity. Three names do not mean every stove has three fans.
 
 ![Home Assistant dark-theme Fan 1, Fan 2 and Fan 3 entity with sample data](overview.png)
 
 *Home Assistant dark-theme example with sample data.*
 
-Fan 1 is the representative example; Fan 2 and Fan 3 use the same controls when fitted.
+Fan 1 is the representative example. Fan 2 and Fan 3 use the same controls when fitted.
 
 ## Using the control
 
@@ -31,8 +31,6 @@ levels, not measured airflow.
 
 ## Availability
 
-**Stoves:** AIR room-air fans; HYDRO models may offer Room fan.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
@@ -42,11 +40,15 @@ levels, not measured airflow.
 
 Your model and current stove preset determine which fans, speed levels and presets are
 available. A missing or disabled fan setting for that mode makes the fan unavailable.
-The stove's Silent setting can make the fans unavailable in Home Assistant until
-Silent is left using the stove's controls. With BLE, Silent applies to all room
-fans. A command for Auto, a numbered speed or Off for one fan clears Silent
-globally before changing that fan. A failed command is not
-retried automatically; refresh the reading before deciding what to do next.
+On Cloud, the stove's Silent setting can make the fans unavailable until Silent
+is left using the stove's controls.
 
-BLE uses the same model-supported fans, speed levels and presets; it does not add
+### Silent and BLE
+
+Silent applies to all room fans. Choosing Auto, a numbered speed or Off for one
+fan clears Silent globally before changing that fan. If a command fails,
+refresh the reading and check the stove before deciding what to do next.
+Failed commands are not retried automatically.
+
+BLE uses the same model-supported fans, speed levels and presets. It does not add
 fans or allow changing the stove's operating mode.

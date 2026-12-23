@@ -15,8 +15,6 @@ For update status, see the separate [firmware update entities](../firmware-updat
 
 ## Availability
 
-**Stoves:** AIR and HYDRO.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
@@ -25,7 +23,7 @@ For update status, see the separate [firmware update entities](../firmware-updat
 ✅ Subject to the conditions below. ❌ M1 has no BLE support.
 
 Appears after usable firmware details are received, including on a later update without
-reloading. Enabled by default for history; live connection loss makes it unavailable.
+reloading. Enabled by default for history. Live connection loss makes it unavailable.
 
-M2 BLE refreshes this information when connecting and hourly while
-connected, even if automatic live polling is disabled. Panel firmware is a separate reading.
+BLE follows the separate [information refresh schedule](../../configuration.md#polling-interval).
+Panel firmware is a separate reading.

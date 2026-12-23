@@ -13,8 +13,6 @@ stove's settings information, not Home Assistant's database.
 
 ## Availability
 
-**Stoves:** AIR and HYDRO.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
@@ -24,10 +22,9 @@ stove's settings information, not Home Assistant's database.
 
 Appears after a usable name is received or identified, including on a later update
 without reloading. Not every identifier can be translated into a name. Enabled by
-default for history; live connection loss makes it unavailable.
+default for history. Live connection loss makes it unavailable.
 
-M2 BLE refreshes the reported name when connecting and hourly while
-connected, even if automatic live polling is disabled. Blank names and
-untranslated numeric identifiers stay unavailable.
+Blank names and untranslated numeric identifiers stay unavailable.
+BLE follows the separate [information refresh schedule](../../configuration.md#polling-interval).
 
 This entity cannot select, edit or download settings databases.

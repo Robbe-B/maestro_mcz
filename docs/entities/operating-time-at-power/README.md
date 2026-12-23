@@ -12,11 +12,9 @@ lifetime working-time totals, one for each power level.
 
 *Home Assistant dark-theme example with sample data.*
 
-Power 1 is the representative example; the other levels use the same presentation.
+Power 1 is the representative example. The other levels use the same presentation.
 
 ## Availability
-
-**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
@@ -25,12 +23,10 @@ Power 1 is the representative example; the other levels use the same presentatio
 
 ✅ Subject to the conditions below. M1 remains Cloud-only.
 
-With Cloud, each sensor appears individually once supplied; not all five must
-appear together. Whole hours are displayed, with finer detail retained when supplied.
-Refreshes at startup and hourly. Saved totals can remain visible with the stove offline,
-but not during a cloud or statistics-request failure.
-[More about statistics](../../troubleshooting.md#statistics-and-saved-readings).
+Each sensor appears individually once supplied, including zero. Not all five
+must appear together. Whole hours are displayed, with finer detail retained when
+Cloud supplies it. BLE reports whole hours. See
+[shared lifetime-total availability](../../entities.md#statistics-refresh-behavior)
+for saved Cloud values and fresh BLE readings.
 
-With the [M2 BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs),
-these same five sensors report whole hours, including zero, from Bluetooth updates.
-Stale or disconnected readings become unavailable. These are lifetime totals, not resettable service or session timers.
+These are not resettable service or session timers.

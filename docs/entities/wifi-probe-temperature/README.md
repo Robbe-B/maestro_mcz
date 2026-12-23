@@ -18,7 +18,7 @@ cloud. It does not pair a probe or select which temperature controls the stove.
 ## Availability
 
 Requires a configured Wi-Fi probe and an actual reading supplied by the cloud.
-The Wi-Fi accessory is documented for M1; an equivalent M2 reading is unverified.
+The Wi-Fi accessory is documented for M1. An equivalent M2 reading is unverified.
 A Bluetooth remote with a thermostat does not establish support for this separate
 reading.
 
@@ -31,5 +31,5 @@ reading.
 
 Appears after the cloud supplies a supported reading, including on a later update.
 Live connection loss makes the sensor unavailable. This sensor is distinct from
-[Ambient temperature](../ambient-temperature/README.md); one reading is not used
+[Ambient temperature](../ambient-temperature/README.md). One reading is not used
 as a substitute for the other.

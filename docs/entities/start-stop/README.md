@@ -21,8 +21,6 @@ Turn the switch on to enable the function, or off to disable it.
 
 ## Availability
 
-**Stoves:** AIR and HYDRO.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
@@ -33,10 +31,9 @@ Turn the switch on to enable the function, or off to disable it.
 Available when your model provides the eco start / stop setting. Separate delay and
 hysteresis settings appear only if the model also supplies those controls.
 
-BLE control requires an enabled, verified M2 pairing and
-a [BLE connection mode](../../configuration.md#bluetooth-discovery-and-pairing-labs).
-The switch reports the next stove reading, not an immediate confirmation that
-standby or restarting has occurred. Delay and hysteresis controls remain Cloud-only.
+The switch follows the stove's reported setting. Switching it does not confirm
+that standby or restarting has occurred. See
+[updates and response time](../../configuration.md#updates-and-response-time).
 
 Related settings: [ignition delay](../ignition-delay/README.md),
 [shutdown delay](../start-stop-shutdown-delay/README.md),

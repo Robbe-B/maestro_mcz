@@ -13,12 +13,10 @@ is not a direct local-network or Bluetooth test.
 
 > [!NOTE]
 > **Unavailable** does not prove the stove is offline. Compare with
-> [Integration to cloud connection](../cloud-connection-status/README.md); both reflect the
+> [Integration to cloud connection](../cloud-connection-status/README.md). Both reflect the
 > latest reported assessment and can lag actual changes.
 
 ## Availability
-
-**Stoves:** AIR and HYDRO.
 
 | Generation | Cloud | BLE |
 |---|---|---|
@@ -30,7 +28,7 @@ is not a direct local-network or Bluetooth test.
 Created for every discovered stove. While the integration can reach the cloud,
 Disconnected means the stove is reported offline. If the cloud connection or account
 update fails, this indicator becomes unavailable.
-While the BLE pilot is active, Cloud uploads and requests for this stove pause.
+While BLE is active, Cloud requests for this stove pause.
 Do not treat an older Cloud assessment as a current direct connection check.
 
 For the direct Home Assistant-to-stove link, see

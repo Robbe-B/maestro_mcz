@@ -11,8 +11,8 @@
   },
   "preview_features": {
     "bluetooth_pairing": {
-      "name": "Découverte et association Bluetooth",
-      "description": "Appairage Bluetooth M2 et basculement expérimentaux avec des fonctions limitées. L'activation applique les modes BLE enregistrés. La désactivation arrête le BLE et la configuration, mais conserve les appairages ; le Cloud peut revenir après une déconnexion sûre, sauf en BLE uniquement."
+      "name": "Connexion Bluetooth locale",
+      "description": "Essayez une connexion Bluetooth directe à votre poêle M2 (expérimentale). L'activation permet l'association et respecte votre préférence de connexion. La désactivation arrête le Bluetooth mais conserve les associations. Le Cloud peut prendre le relais, sauf si vous avez choisi BLE uniquement."
     }
   },
   "config": {

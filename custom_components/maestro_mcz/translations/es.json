@@ -11,8 +11,8 @@
   },
   "preview_features": {
     "bluetooth_pairing": {
-      "name": "Descubrimiento y vinculación Bluetooth",
-      "description": "Emparejamiento Bluetooth M2 y conmutación experimentales con funciones limitadas. Activar aplica los modos BLE guardados. Desactivar detiene BLE y la configuración, pero conserva los emparejamientos; Cloud puede volver tras una desconexión segura, salvo en Solo BLE."
+      "name": "Conexión Bluetooth local",
+      "description": "Prueba una conexión Bluetooth directa con tu estufa M2 (experimental). Al activarla, puedes emparejarla y se respeta tu preferencia de conexión. Al desactivarla, Bluetooth se detiene, pero se conservan los emparejamientos. Cloud puede tomar el relevo, salvo si elegiste Solo BLE."
     }
   },
   "config": {

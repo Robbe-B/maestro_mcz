@@ -8,7 +8,7 @@
 </p>
 
 Monitor your stove and control its supported settings from Home Assistant. The
-Maestro cloud is the default connection; optional experimental M2 Bluetooth
+Maestro cloud is the default connection. Optional experimental M2 Bluetooth
 (BLE) modes provide supported local readings and controls.
 
 [![Latest stable release](https://img.shields.io/github/v/release/Robbe-B/maestro_mcz?label=stable)](https://github.com/Robbe-B/maestro_mcz/releases/latest)
@@ -20,7 +20,7 @@ Maestro cloud is the default connection; optional experimental M2 Bluetooth
 
 [![Open the Maestro MCZ repository in Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Robbe-B&repository=maestro_mcz&category=integration)
 
-**Open the repository with the button above, then confirm the download in Home Assistant.** Depending on your Home Assistant version, the button opens the repository in HACS or Marketplace; it does not install or configure the integration automatically.
+**Open the repository with the button above, then confirm the download in Home Assistant.** The button opens HACS or Marketplace. It does not install or configure the integration automatically.
 
 You need **Home Assistant 2026.11.0 or newer**, a Maestro account, and a stove already linked to that account and working in the official app.
 
@@ -38,31 +38,30 @@ You need **Home Assistant 2026.11.0 or newer**, a Maestro account, and a stove a
 | Adjust available fans and manual power | Cloud and device connectivity |
 | Manage exposed Start / Stop, timer, and configuration settings | Additional temperatures, fan speeds, and maintenance information |
 
-Features are discovered from the stove's cloud model. **Not every stove exposes every entity or setting.** See the [entity reference](docs/entities.md) for details.
+**Features depend on your stove model and equipment.** Find your controls and
+their support conditions in [Entities and controls](docs/entities.md).
 
 > [!IMPORTANT]
 > This is a community-maintained custom integration, not an official MCZ integration.
 > Initial account, model and stove-identity setup requires the Maestro cloud.
-> Optional M2 BLE requires Labs opt-in and verified pairing; it does not support
-> every feature or fully offline setup. See [BLE support and limits](docs/configuration.md#ble-support-and-limits)
-> and the [supported-feature inventory](docs/entities.md#reading-the-support-tables).
+> For optional Bluetooth setup and its experimental limits, see
+> [connection modes](docs/configuration.md#bluetooth-discovery-and-pairing-labs).
 
 ## Find your way
 
-| Guide | What it covers |
-| --- | --- |
-| [Installation](docs/installation.md) | Marketplace, HACS, manual installation, updates, and removal |
-| [Configuration](docs/configuration.md) | Account setup, polling intervals, and Cloud/BLE connection modes |
-| [Entities and controls](docs/entities.md) | Available platforms, model-dependent features, and disabled entities |
-| [Troubleshooting](docs/troubleshooting.md) | Connection problems, missing entities, logs, and diagnostics |
-
-The documentation lives alongside the code so it can be reviewed and updated in the same pull requests. Start at the [documentation home](docs/README.md); the wiki is no longer needed to follow these guides.
+Start with [installation](docs/installation.md), then
+[find your everyday controls](docs/entities.md). Use
+[Configuration](docs/configuration.md) for connection modes and update schedules,
+or [Troubleshooting](docs/troubleshooting.md) when something is wrong.
+The [documentation home](docs/README.md) links to the current guides. You do not
+need the wiki.
 
 ## Help and contribute
 
-For a problem, start with [troubleshooting](docs/troubleshooting.md), then [open a bug report](https://github.com/Robbe-B/maestro_mcz/issues/new?template=bug_report.md). Include your Home Assistant and integration versions, stove model, and a description of what happens in the official app.
+For a problem, follow [the reporting checklist](docs/troubleshooting.md#report-a-problem),
+then [open a bug report](https://github.com/Robbe-B/maestro_mcz/issues/new?template=bug_report.md).
 
-[Suggest a feature](https://github.com/Robbe-B/maestro_mcz/issues/new?template=feature_request.md) or browse the [milestones](https://github.com/Robbe-B/maestro_mcz/milestones). Documentation corrections are welcome too; see [maintaining the documentation](docs/maintaining-docs.md).
+[Suggest a feature](https://github.com/Robbe-B/maestro_mcz/issues/new?template=feature_request.md) or browse the [milestones](https://github.com/Robbe-B/maestro_mcz/milestones). Documentation corrections are welcome too. See [maintaining the documentation](docs/maintaining-docs.md).
 
 The interface is available in English, Dutch, Italian, Spanish, French, German, and Turkish. To request another language or report a translation mistake, [open an issue](https://github.com/Robbe-B/maestro_mcz/issues).
 

@@ -11,8 +11,8 @@
   },
   "preview_features": {
     "bluetooth_pairing": {
-      "name": "Rilevamento e associazione Bluetooth",
-      "description": "Associazione Bluetooth M2 e failover sperimentali con funzioni limitate. L'attivazione applica le modalità BLE salvate. La disattivazione arresta BLE e configurazione ma conserva le associazioni; Cloud può tornare dopo una disconnessione sicura, tranne in Solo BLE."
+      "name": "Connessione Bluetooth locale",
+      "description": "Prova una connessione Bluetooth diretta alla tua stufa M2 (sperimentale). L'attivazione consente l'associazione e rispetta la preferenza di connessione scelta. La disattivazione interrompe Bluetooth ma conserva le associazioni. Cloud può subentrare, a meno che tu non abbia scelto Solo BLE."
     }
   },
   "config": {

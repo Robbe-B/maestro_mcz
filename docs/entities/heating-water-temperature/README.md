@@ -17,8 +17,6 @@ not a domestic or buffer tank. It is a measurement, not a target setting.
 
 ## Availability
 
-**Stoves:** HYDRO.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
@@ -27,10 +25,6 @@ not a domestic or buffer tank. It is a measurement, not a target setting.
 ✅ Subject to the conditions below. ❌ Not implemented.
 
 M1 has no additional numbered-installation restriction. M2 needs
-[HYDRO installation configuration](../../troubleshooting.md#hydro-water-controls-and-probes)
-1–6. The sensor appears after a valid reading, including during a later update
-without reloading. Lost probe eligibility or connectivity makes it unavailable.
-
-BLE combines the saved model with the stove's current installation and measured
-temperature. It does not need an earlier Cloud temperature reading. A saved model
-alone cannot establish the installation or probe; missing values remain unavailable.
+[HYDRO installation configuration](../../configuration.md#hydro-installation-configuration)
+1–6 and a valid temperature reading. Lost probe eligibility, connectivity or
+fresh BLE readings make it unavailable.

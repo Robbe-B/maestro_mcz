@@ -17,8 +17,6 @@ room target through [Stove climate control](../climate/README.md), when offered.
 
 ## Availability
 
-**Stoves:** AIR and HYDRO.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
@@ -26,13 +24,8 @@ room target through [Stove climate control](../climate/README.md), when offered.
 
 ✅ Subject to the conditions below. M1 BLE is not supported.
 
-Appears when the stove supplies this reading during setup. If it first becomes available
-later, reload the integration. Live connection loss makes the sensor unavailable.
+Appears after a valid reading, including on a later update. Connection loss or a
+stale BLE reading makes it unavailable. See [shared reading availability](../../entities.md#why-entities-differ-between-stoves).
 
-The [BLE pilot](../../configuration.md#bluetooth-discovery-and-pairing-labs)
-can update this standalone sensor on a verified M2 stove. It does not establish a thermostat source or enable the climate control.
-[Current mode](../current-mode/README.md), limited [Current state](../current-state/README.md)
-and [Alarm](../alarm/README.md) are
-also read-only BLE observations.
-Other stove readings and all commands are unavailable while BLE is active.
-The screenshot remains an example of this same sensor, not proof of a BLE connection.
+On BLE this is the installation's ambient reading, not a way to select a
+thermostat probe or enable climate controls.

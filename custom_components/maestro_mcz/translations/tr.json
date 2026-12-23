@@ -11,8 +11,8 @@
   },
   "preview_features": {
     "bluetooth_pairing": {
-      "name": "Bluetooth keşfi ve eşleştirme",
-      "description": "Sınırlı özellik desteğiyle deneysel M2 Bluetooth eşleştirme ve yedekleme. Etkinleştirmek kayıtlı BLE modlarını devreye alır. Devre dışı bırakmak BLE'yi ve kurulumu durdurur ancak eşleştirmeleri korur; Yalnızca BLE hariç güvenli bağlantı kesilmesinin ardından Bulut geri dönebilir."
+      "name": "Yerel Bluetooth bağlantısı",
+      "description": "M2 sobanıza doğrudan Bluetooth bağlantısını deneyin (deneysel). Etkinleştirmek eşleştirmeye izin verir ve seçtiğiniz bağlantı tercihine uyar. Kapatmak Bluetooth'u durdurur ancak eşleştirmeleri korur. Yalnızca BLE seçmediyseniz Bulut devralabilir."
     }
   },
   "config": {

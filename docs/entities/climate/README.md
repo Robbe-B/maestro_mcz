@@ -5,7 +5,7 @@
 **Climate control · AIR and HYDRO**
 
 Control shared stove power, adjust the room-temperature target and choose an operating
-preset. This entity uses your stove's name; the example is named **Stove**.
+preset. This entity uses your stove's name. The example is named **Stove**.
 
 ![Home Assistant dark-theme Stove climate control entity with sample data](overview.png)
 
@@ -18,7 +18,7 @@ with the dial or buttons, within your model's displayed limits.
 
 Open **Preset** to choose from the options your model supplies, such as **Manual**,
 **Auto**, **Overnight**, **Comfort** or **Turbo**. On some older models, advertised
-presets may not work; use Manual or Auto if that happens.
+presets may not work. Use Manual or Auto if that happens.
 
 > [!NOTE]
 > **Heat** means the stove is enabled, not necessarily burning. Check
@@ -37,8 +37,6 @@ presets may not work; use Manual or Auto if that happens.
 
 ## Availability
 
-**Stoves:** AIR and HYDRO.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
@@ -52,14 +50,14 @@ has finished: the display waits for the stove's next reported state. Unknown or
 stale observations make the control unavailable rather than guessing its power.
 Other temperature probes are not substituted for the installation's room temperature.
 Heat waits until the stove is fully off. After a power request, another power change
-waits for a fresh report confirming the first request; an acknowledgement alone is
+waits for a fresh report confirming the first request. An acknowledgement alone is
 not enough. Alarm and service states do not establish a safe heating-power state.
 
 Available when your model provides a power control. A room target and presets appear
 only with valid limits or choices. Older M1 stoves also need a recognized firmware
-version before presets can be offered. One room target is used; additional room settings do
+version before presets can be offered. One room target is used. Additional room settings do
 not create extra climate entities.
 
 On HYDRO models, this is still a room-temperature target. The separate
-[water-temperature controls](../../entities.md#water-temperatures) share this stove
-power control but remain unavailable over BLE. Schedule editing is not provided.
+[water-temperature controls](../../entities.md#water-temperatures) share this
+stove power control.

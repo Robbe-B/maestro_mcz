@@ -14,6 +14,8 @@ Installing the integration files and connecting your Maestro account are separat
 | Connectivity | Both Home Assistant and the stove can reach the Maestro cloud service |
 | Installation access | Administrator access to Marketplace or the configuration directory for manual installation |
 
+Complete a new stove's initial Wi-Fi setup and account linking before starting here.
+
 There is no verified, exhaustive stove-model compatibility list in this project. A cloud-linked stove is a prerequisite, not a guarantee that every feature is supported. See [model-dependent features](entities.md#why-entities-differ-between-stoves).
 
 ## Choose an installation method
@@ -23,7 +25,7 @@ There is no verified, exhaustive stove-model compatibility list in this project.
 | 2026.11 or newer | [Built-in Marketplace](#install-with-marketplace) |
 | Any supported version, without a download manager | [Manual installation](#install-manually) |
 
-Starting with Home Assistant 2026.11, Marketplace replaces the separate HACS integration. Existing HACS downloads and custom repositories carry over. Do not install HACS separately on those versions; see [HACS and Marketplace](https://www.hacs.xyz/docs/marketplace/).
+Starting with Home Assistant 2026.11, Marketplace replaces the separate HACS integration. Existing HACS downloads and custom repositories carry over. Do not install HACS separately on those versions. See [HACS and Marketplace](https://www.hacs.xyz/docs/marketplace/).
 
 ## Install with Marketplace
 
@@ -37,7 +39,7 @@ For **Home Assistant 2026.11 or newer**:
 4. Open the added repository, select **Install**, and confirm the version.
 5. Follow any restart prompt, then continue with [Add your account](#add-your-account). If the setup dialog opens automatically, use that dialog.
 
-The button above opens the repository in Home Assistant's marketplace flow; it does not install or configure the integration automatically. If it does not work, follow the Marketplace steps above or use the repo URL directly.
+The button above opens the repository in Home Assistant. It does not install or configure the integration automatically. If it does not work, follow the Marketplace steps above or use the repository URL directly.
 
 See the [Marketplace custom repository guide](https://www.home-assistant.io/integrations/marketplace/#custom-repositories) if the repository cannot be added.
 
@@ -68,7 +70,7 @@ The installed layout should look like this:
 > [!IMPORTANT]
 > Copy the integration folder, not the whole repository. Avoid an extra nested `maestro_mcz` directory, and do not install the tests or documentation into Home Assistant.
 
-For older releases without **maestro_mcz.zip**, download the source archive and use the `custom_components/maestro_mcz` folder inside it. GitHub's **Source code** downloads and direct branch downloads keep the version stored in the repository; only **maestro_mcz.zip** receives the published release version.
+For older releases without **maestro_mcz.zip**, download the source archive and use the `custom_components/maestro_mcz` folder inside it. GitHub's **Source code** downloads and direct branch downloads keep the version stored in the repository. Only **maestro_mcz.zip** receives the published release version.
 
 ## Add your account
 
@@ -76,6 +78,9 @@ For older releases without **maestro_mcz.zip**, download the source archive and 
 2. Select **Add integration**, search for **Maestro MCZ**, and select it.
 3. Enter your **Maestro account** username and password, not your Home Assistant credentials or Wi-Fi password.
 4. Complete the dialog and open the integration to inspect the discovered stove devices and entities.
+
+Add each Maestro account only once. All stoves linked to it share that account
+entry in Home Assistant.
 
 ![Home Assistant's Add integration dialog showing Maestro MCZ](add_integration.png)
 

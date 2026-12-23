@@ -24,8 +24,6 @@ the stove uses it to resume heating.
 
 ## Availability
 
-**Stoves:** AIR and HYDRO.
-
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
@@ -34,7 +32,4 @@ the stove uses it to resume heating.
 ✅ Subject to the conditions below. ❌ Not supported.
 
 Available when your model provides this setting and valid adjustment limits.
-The displayed limits come from your stove. BLE uses the same
-control and requires a current connected reading. BLE accepts whole degrees or
-tenths, not finer fractions. See the
-[Bluetooth pilot limits](../../configuration.md#bluetooth-discovery-and-pairing-labs).
+BLE requires a fresh reading and accepts whole degrees or tenths, not finer fractions.

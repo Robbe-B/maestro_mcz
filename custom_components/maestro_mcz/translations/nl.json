@@ -11,8 +11,8 @@
   },
   "preview_features": {
     "bluetooth_pairing": {
-      "name": "Bluetooth-detectie en koppeling",
-      "description": "Experimenteel M2 Bluetooth-koppelen en failover met beperkte functies. Inschakelen activeert opgeslagen BLE-modi. Uitschakelen stopt BLE en de installatie maar bewaart koppelingen; Cloud kan na veilig verbreken terugkeren, behalve bij Alleen BLE."
+      "name": "Lokale Bluetooth-verbinding",
+      "description": "Probeer een directe Bluetooth-verbinding met je M2-kachel (experimenteel). Inschakelen maakt koppelen mogelijk en volgt je gekozen verbindingsvoorkeur. Uitschakelen stopt Bluetooth maar bewaart koppelingen. Cloud kan het overnemen, tenzij je Alleen BLE hebt gekozen."
     }
   },
   "config": {

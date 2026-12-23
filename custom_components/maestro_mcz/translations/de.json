@@ -11,8 +11,8 @@
   },
   "preview_features": {
     "bluetooth_pairing": {
-      "name": "Bluetooth-Erkennung und Kopplung",
-      "description": "Experimentelle M2-Bluetooth-Kopplung und Failover mit begrenzten Funktionen. Aktivieren schaltet gespeicherte BLE-Modi ein. Deaktivieren stoppt BLE und die Einrichtung, behält aber Kopplungen; Cloud kann nach sicherer Trennung zurückkehren, außer bei Nur BLE."
+      "name": "Lokale Bluetooth-Verbindung",
+      "description": "Teste eine direkte Bluetooth-Verbindung zu deinem M2-Ofen (experimentell). Das Aktivieren ermöglicht die Kopplung und berücksichtigt deine gewählte Verbindungseinstellung. Das Deaktivieren beendet Bluetooth, behält aber Kopplungen. Cloud kann übernehmen, sofern du nicht „Nur BLE“ gewählt hast."
     }
   },
   "config": {
