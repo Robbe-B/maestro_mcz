@@ -50,8 +50,9 @@ Cooling down. Unrecognized status or alarm codes make only this sensor unavailab
 
 ### Current BLE limitations
 
-BLE is available only for eligible M2 stoves. Shutdown uses the same Shutting down
-state as Cloud. Full state-value parity remains unverified; other state values may
-still differ after failover, which can affect automations relying on an exact state.
+The established M2 state categories and phase mappings are implemented. Shutdown
+uses the same Shutting down state as Cloud. Exact Cloud/BLE state-value equality
+across every model and firmware transition remains unverified, which can affect
+automations relying on an exact state after failover.
 
 These observations enable no controls.

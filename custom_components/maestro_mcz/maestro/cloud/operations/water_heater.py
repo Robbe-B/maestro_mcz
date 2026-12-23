@@ -6,12 +6,16 @@ import math
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from ...features.types import FeatureDefinition
+from ...features.types import FeatureDefinition, NumericRange
 from ...features.water_heater import (
     WaterCapabilities,
     WaterHeaterState,
     WaterHeaterTargetError,
     WaterHeaterTargetErrorKind,
+    validate_water_heater_target,
+)
+from ...features.water_heater import (
+    water_temperature as _temperature,
 )
 from .. import feature_bindings
 from ..binding_types import (
@@ -24,16 +28,6 @@ from ..responses.model import SensorConfiguration
 
 if TYPE_CHECKING:
     from ..stove import CloudStove
-
-
-def _temperature(value: object) -> float | None:
-    """Keep numeric temperatures, excluding flags and disconnected probes."""
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
-        return None
-    temperature = float(value)
-    if not math.isfinite(temperature) or temperature == 255:
-        return None
-    return temperature
 
 
 class CloudWaterHeater:
@@ -169,19 +163,14 @@ class CloudWaterHeater:
         """Validate before sending, preserving integer and decimal command types."""
         if not self.write_available:
             raise WaterHeaterTargetError(WaterHeaterTargetErrorKind.UNAVAILABLE)
-        value = _temperature(temperature)
         bounds = self.bounds()
         assert bounds is not None
-        if value is None or not bounds[0] <= value <= bounds[1]:
-            raise WaterHeaterTargetError(
-                WaterHeaterTargetErrorKind.INVALID_TEMPERATURE, bounds
-            )
+        integer = self._configuration.configuration.type == ControlValueType.INT.value
+        value = validate_water_heater_target(
+            temperature, NumericRange(*bounds, integer)
+        )
         command_value: int | float = value
-        if self._configuration.configuration.type == ControlValueType.INT.value:
-            if not value.is_integer():
-                raise WaterHeaterTargetError(
-                    WaterHeaterTargetErrorKind.WHOLE_TEMPERATURE
-                )
+        if integer:
             command_value = int(value)
         await self._stove.activateProgram(
             self._configuration.configuration.sensor_id,

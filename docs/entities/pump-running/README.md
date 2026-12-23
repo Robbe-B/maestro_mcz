@@ -22,13 +22,17 @@ displays **Running** or **Not running**.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ Not implemented.
 
 Available across all HYDRO installation configurations, without a tank-temperature
 probe. Missing, negative or invalid readings remain unknown; a disconnected stove makes
 the sensor unavailable.
+
+BLE needs a HYDRO model and a current, known off/on output state, not an earlier
+Cloud pump reading. A valid reading can appear during a later update without
+reloading. A saved model alone does not establish a pump reading.
 
 The separate [minimum-temperature setting](../pump-minimum-temperature/README.md)
 changes a threshold, not the immediate running state.

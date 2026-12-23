@@ -1,5 +1,7 @@
 """Show water-heater temperatures and targets without independent power controls."""
 
+from collections.abc import Sequence
+
 from homeassistant.components.water_heater import (
     WaterHeaterEntity,
     WaterHeaterEntityFeature,
@@ -22,7 +24,7 @@ from .coordinator import MczAccountCoordinator, MczConfigEntry
 from .device import get_device_info
 from .entity import prevent_duplicate_unique_ids
 from .entity_description import StoveEntityDescription
-from .entity_setup import water_heater_features
+from .entity_setup import async_watch_features, water_heater_features
 from .maestro.features.water_heater import (
     WaterHeater,
     WaterHeaterTargetError,
@@ -135,17 +137,28 @@ async def async_setup_entry(
         Platform.WATER_HEATER, async_add_entities
     )
     coordinator = entry.runtime_data.coordinator
-    entities = []
+    initial_entities = []
     for stove in coordinator.stoves.values():
-        entities.extend(_create_stove_entities(coordinator, stove))
-    async_add_entities(entities)
+        initial_entities.extend(_create_stove_entities(coordinator, stove))
+    async_add_entities(initial_entities)
+
+    @callback
+    def add_eligible_features(
+        features: Sequence[tuple[str, WaterHeater, StoveEntityDescription]],
+    ) -> None:
+        async_add_entities(
+            MczWaterHeaterEntity(coordinator, code, feature, description)
+            for code, feature, description in features
+        )
+
+    async_watch_features(entry, water_heater_features, add_eligible_features)
 
 
 def _create_stove_entities(
     coordinator: MczAccountCoordinator, stove: MaestroStove
 ) -> list[MczWaterHeaterEntity]:
-    """Create entities from water-heater operations and entity descriptions."""
+    """Create the ordinary water-heater entities already eligible during setup."""
     return [
-        MczWaterHeaterEntity(coordinator, stove.UniqueCode, water_heater, description)
-        for water_heater, description in water_heater_features(coordinator, stove)
+        MczWaterHeaterEntity(coordinator, stove.UniqueCode, feature, description)
+        for feature, description in water_heater_features(coordinator, stove)
     ]

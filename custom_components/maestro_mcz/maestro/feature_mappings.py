@@ -14,6 +14,7 @@ from .features.climate import ClimateCapabilities, ClimateFeature, ClimateState
 from .features.errors import FeatureUnavailable
 from .features.fan import Fan, FanState
 from .features.types import (
+    Action,
     CachedChoiceSetting,
     CachedClock,
     CachedNumericSetting,
@@ -29,6 +30,33 @@ from .features.types import (
     Setting,
 )
 from .features.updates import FirmwareInfo
+from .features.water_heater import WaterCapabilities, WaterHeater, WaterHeaterState
+
+
+class ComposedAction:
+    """Select one prepared action without replaying or inferring its outcome."""
+
+    def __init__(
+        self, definition: FeatureDefinition, selected: Callable[[], Action | None]
+    ) -> None:
+        self.definition = definition
+        self._selected = selected
+
+    @property
+    def supported(self) -> bool:
+        source = self._selected()
+        return source is not None and source.supported
+
+    @property
+    def available(self) -> bool:
+        source = self._selected()
+        return source is not None and source.supported and source.available
+
+    async def invoke(self) -> None:
+        source = self._selected()
+        if source is None or not source.supported or not source.available:
+            raise FeatureUnavailable("The selected action is unavailable")
+        await source.invoke()
 
 
 def compose_reading[T](
@@ -226,7 +254,68 @@ class ComposedClimate:
         return await self._command_source().set_preset(preset)
 
 
-class ConfiguredFeature[Operation: Reading[object] | Fan | ClimateFeature]:
+class ComposedWaterHeater:
+    """Keep independent water readings and one selected target-command source."""
+
+    def __init__(
+        self, definition: FeatureDefinition, selected: Callable[[], WaterHeater | None]
+    ) -> None:
+        self.definition = definition
+        self._selected = selected
+        self.capabilities: Callable[[], WaterCapabilities] = lambda: WaterCapabilities(
+            None, None
+        )
+
+    @property
+    def reading_precision(self) -> float | None:
+        return self.capabilities().precision
+
+    @property
+    def reading_available(self) -> bool:
+        source = self._selected()
+        return source is not None and source.reading_available
+
+    @property
+    def write_available(self) -> bool:
+        source = self._selected()
+        return source is not None and source.write_available
+
+    @property
+    def power_on(self) -> bool | None:
+        source = self._selected()
+        return source.power_on if source is not None else None
+
+    def bounds(self) -> tuple[float, float] | None:
+        source = self._selected()
+        if source is not None:
+            return source.bounds()
+        bounds = self.capabilities().bounds
+        return (bounds.minimum, bounds.maximum) if bounds is not None else None
+
+    def read_state(self) -> WaterHeaterState:
+        source = self._selected()
+        return (
+            source.read_state()
+            if source is not None
+            else WaterHeaterState(
+                None,
+                None,
+                self.bounds(),
+                False,
+                (bounds := self.capabilities().bounds) is not None and bounds.integer,
+            )
+        )
+
+    async def set_target(self, temperature: object) -> None:
+        source = self._selected()
+        if source is None:
+            raise FeatureUnavailable("The selected water heater is unavailable")
+        await source.set_target(temperature)
+
+
+class ConfiguredFeature[
+    Operation: Reading[object] | Action | Fan | ClimateFeature | WaterHeater
+]:
     """Retain one consumer operation over caller-named, already-prepared sources.
 
     The caller owns selection and catalogue eligibility. Source names have no
@@ -272,10 +361,17 @@ class ConfiguredFeature[Operation: Reading[object] | Fan | ClimateFeature]:
                 and entry.climate is not None
             ):
                 self.operation.capabilities = entry.climate
+            if (
+                isinstance(self.operation, ComposedWaterHeater)
+                and entry.water_heater is not None
+            ):
+                self.operation.capabilities = entry.water_heater
             entry.operation = self.operation
 
 
-def join_features[Operation: Reading[object] | Fan | ClimateFeature](
+def join_features[
+    Operation: Reading[object] | Action | Fan | ClimateFeature | WaterHeater
+](
     entries: list[ResolvedFeature[Operation]],
     prepared: Sequence[ResolvedFeature[Operation]],
     resources: list[ConfiguredFeature[Operation]],
@@ -352,10 +448,12 @@ class ConfiguredFeatures:
     )
     system_info: list[ConfiguredFeature[SensorReading]] = field(default_factory=list)
     settings: list[ConfiguredFeature[Setting[bool]]] = field(default_factory=list)
+    actions: list[ConfiguredFeature[Action]] = field(default_factory=list)
     choices: list[ConfiguredFeature[ChoiceSetting]] = field(default_factory=list)
     numbers: list[ConfiguredFeature[NumericSetting]] = field(default_factory=list)
     fans: list[ConfiguredFeature[Fan]] = field(default_factory=list)
     climates: list[ConfiguredFeature[ClimateFeature]] = field(default_factory=list)
+    water_heaters: list[ConfiguredFeature[WaterHeater]] = field(default_factory=list)
     clocks: list[ConfiguredFeature[Clock]] = field(default_factory=list)
     clock_sync: list[ConfiguredFeature[Clock]] = field(default_factory=list)
     updates: list[ConfiguredFeature[Reading[FirmwareInfo]]] = field(
@@ -365,7 +463,9 @@ class ConfiguredFeatures:
     def prepared_source(self, source: str) -> StoveFeatures:
         """Expose retained source operations to their owner without sharing composition state."""
 
-        def entries[Operation: Reading[object] | Fan | ClimateFeature](
+        def entries[
+            Operation: Reading[object] | Action | Fan | ClimateFeature | WaterHeater
+        ](
             resources: list[ConfiguredFeature[Operation]],
         ) -> list[ResolvedFeature[Operation]]:
             return [
@@ -383,10 +483,12 @@ class ConfiguredFeatures:
             binary_readings=entries(self.binary_readings),
             system_info=entries(self.system_info),
             switches=entries(self.settings),
+            actions=entries(self.actions),
             choices=entries(self.choices),
             numbers=entries(self.numbers),
             fans=entries(self.fans),
             climates=entries(self.climates),
+            water_heaters=entries(self.water_heaters),
             clocks=entries(self.clocks),
             clock_sync=entries(self.clock_sync),
             updates=entries(self.updates),
@@ -409,7 +511,7 @@ def join_prepared_features(
     themselves. Adding bindings or another source does not change this dispatch.
     """
 
-    def join[Operation: Reading[object] | Fan | ClimateFeature](
+    def join[Operation: Reading[object] | Action | Fan | ClimateFeature | WaterHeater](
         entries: list[ResolvedFeature[Operation]],
         candidates: list[ResolvedFeature[Operation]],
         retained: list[ConfiguredFeature[Operation]],
@@ -460,6 +562,13 @@ def join_prepared_features(
         declared=True,
     )
     join(
+        catalogue.actions,
+        prepared.actions,
+        resources.actions,
+        ComposedAction,
+        declared=True,
+    )
+    join(
         catalogue.choices,
         prepared.choices,
         resources.choices,
@@ -474,6 +583,13 @@ def join_prepared_features(
         declared=True,
     )
     join(catalogue.fans, prepared.fans, resources.fans, ComposedFan, declared=True)
+    join(
+        catalogue.water_heaters,
+        prepared.water_heaters,
+        resources.water_heaters,
+        ComposedWaterHeater,
+        declared=True,
+    )
     join(
         catalogue.climates,
         prepared.climates,

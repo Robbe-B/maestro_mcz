@@ -31,20 +31,35 @@ for Cloud, that generation is excluded; for BLE, support is **not implemented**,
 not a statement about the stove's Bluetooth hardware.
 BLE is opt-in; read the shared [BLE support and limits](configuration.md#ble-support-and-limits).
 The supported M2 BLE features are listed below. BLE
-only supports the standalone [Ambient temperature](entities/ambient-temperature/README.md),
+supports the standalone [Ambient temperature](entities/ambient-temperature/README.md),
 [Exhaust temperature](entities/exhaust-temperature/README.md) and
 [Current mode](entities/current-mode/README.md) sensors, plus diagnostic
 [Board temperature](entities/board-temperature/README.md),
 [Auger screw speed](entities/auger-screw-speed/README.md) and
 [Exhaust fan speed](entities/exhaust-fan-speed/README.md).
-It also supports a limited
+Eligible HYDRO [water temperatures](#water-temperatures) and
+[Pump running](entities/pump-running/README.md) use the saved model and current
+BLE observations, without needing earlier Cloud readings. Installation-dependent
+features still need fresh equipment evidence; saved models alone are insufficient.
+HYDRO BLE readings and target controls have not been verified on physical HYDRO
+hardware.
+It also supports the established M2
 [Current state](entities/current-state/README.md) reading, plus the
-[Alarm](entities/alarm/README.md) warning. Current state includes Standby and startup phases,
-but not Cloud's hot/cold variants or power levels. Normal shutdown uses
-**Shutting down** on both connections. Current mode is an
+[Alarm](entities/alarm/README.md) and optional
+[Pellet level low](entities/pellet-level-low/README.md) warnings. The pellet warning
+needs a model-supported, currently enabled hopper probe and fresh observations;
+its BLE behavior remains physically unverified.
+Current state covers the established M2 categories and operating phases,
+including Standby and startup detail. Normal shutdown uses **Shutting down** on
+both connections. Exact Cloud/BLE state-value equality across every model and
+firmware transition remains unverified. Current mode is an
 observation; use the climate entity for model-supported presets. The same pilot also reads the
 [lifetime totals](#lifetime-statistics) and
 [Next maintenance](entities/next-maintenance/README.md) countdown.
+The [Last alarm code](entities/last-alarm-code/README.md) sensor shows the newest
+recognized stored BLE alarm, refreshed on connection and hourly. Its exact
+equivalence to Cloud's last-alarm text and physical compatibility remain
+unverified.
 It reads [Board firmware](entities/motherboard-firmware/README.md) and
 [Active database](entities/active-database/README.md), plus
 [Panel firmware](entities/panel-firmware/README.md), when connecting and hourly.
@@ -65,8 +80,13 @@ The [ignition](entities/ignition-delay/README.md) and
 retain their whole-second settings and model limits over BLE.
 Eligible [HYDRO temperature margins](#water-temperature-margins) and
 [pump-on minimum temperature](entities/pump-minimum-temperature/README.md) also
-work. The existing [clock controls](#stove-clock) also work with complete
-model-supported clock settings. Water targets and schedule editing remain Cloud-only.
+work. The [water targets](#water-temperatures) support adjustment with current
+installation evidence and valid model limits; heating water also requires the
+stove's current maximum. The existing [clock controls](#stove-clock) also work with
+complete model-supported clock settings. Schedule editing remains Cloud-only.
+The [Alarm reset](entities/alarm-reset/README.md) button sends an explicit
+model-supported reset request over BLE; acknowledgment does not confirm fault
+clearance. Physical reset outcomes and timing remain unverified.
 Other stove readings, controls and consumption history are unavailable
 while BLE is active; Cloud requests for that stove pause.
 
@@ -127,6 +147,9 @@ presets can change with the stove's operating mode.
 ### HYDRO installation configuration
 
 A tank thermostat can support a target without supplying a measured temperature.
+BLE water-target controls can appear after a BLE-only restart using a saved model
+and the stove's freshly reported installation configuration. Saved metadata alone
+does not confirm installed equipment.
 For the configuration table and missing-entity help, see
 [HYDRO controls and probes](troubleshooting.md#hydro-water-controls-and-probes).
 Leave physical installation changes to your installer.
@@ -211,7 +234,7 @@ M2 Cloud stoves. Checks run daily, and Home Assistant offers no installation act
 | [Stove to cloud connection](entities/device-connection-status/README.md) | Stove-to-cloud connection reported by Maestro |
 | [Integration to stove BLE connection](entities/bluetooth-connection/README.md) | Actual direct Bluetooth link for the verified M2 pilot |
 | [Alarm](entities/alarm/README.md) | Current error indication |
-| [Last alarm code](entities/last-alarm-code/README.md) | Last reported alarm code |
+| [Last alarm code](entities/last-alarm-code/README.md) | Historical alarm code; source-specific behavior |
 | [Pellet level low](entities/pellet-level-low/README.md) | Hopper-probe warning |
 | [Alarm reset](entities/alarm-reset/README.md) | Remote reset request, where permitted |
 

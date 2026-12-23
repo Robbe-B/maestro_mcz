@@ -263,11 +263,11 @@ BLE is experimental: implemented observations and settings are declared in
 No reading grants control writes, thermostat probe selection or another family.
 Eco Start / stop, existing-schedule Timer enable, Manual power levels and
 model-supported room fans, the existing room climate, Tones, room/eco and eligible
-HYDRO hysteresis, pump-on minimum temperature, standby-entry/exit delays and
-the existing Date & time / explicit time-sync controls
+HYDRO hysteresis and water targets, pump-on minimum temperature, standby-entry/exit
+delays, Alarm reset and the existing Date & time / explicit time-sync controls
 have implemented writes.
-Their ordinary entity identities remain unchanged; water targets and schedule
-editing are not implied. `BleSettingBinding[T]`
+Their ordinary entity identities remain unchanged; schedule editing is not
+implemented. `BleSettingBinding[T]`
 declares independent read/write addresses and typed codecs.
 `ble/operations/settings.py` reuses one cached setting/acknowledged word-command
 implementation. Boolean
@@ -286,6 +286,12 @@ direction, not an instruction to negate values. Keep M2 hysteresis presentation
 alternatives and their 0.1-degree steps; pump presentation retains its existing
 one-degree step. Reuse declared installation eligibility: saved models alone
 cannot establish HYDRO installation facts, and the pump gains no extra rule.
+Alarm reset uses the shared `Action` contract and existing button identity. An
+explicit request writes unsigned word 907=1 once with function 06, using current
+model permission and owned BLE connection admission. No current-alarm allowlist,
+extra read, 1-to-0 pulse or optimistic alarm/history clearing is implied.
+Acknowledgment confirms the command, not fault clearance; hardware-specific
+reset outcomes and timing remain unverified. Keep physical-intervention cautions.
 Ignition/standby-exit and shutdown/standby-entry delays use unsigned whole seconds
 at 1789 and 1790 respectively, with one function-06 write to the selected word.
 Preserve model limits and the existing one-second step, not a five-minute UI step.
@@ -305,6 +311,59 @@ command path. Never retry or fall back after an uncertain write. Mode/unload
 changes join the bounded command via the existing transport lifecycle lock.
 Hardware, firmware source/sentinel validity and larger-read support remain
 provisional; do not invent numeric cutoffs or claim verified compatibility.
+
+Pellet level low reuses the ordinary cached binary reading. Digital input word
+717 bit 7 means enough pellets, so the warning inverts it. Word 1023 must be
+exactly 1 for the enabled probe (0 disabled; other codes unknown), and the model
+must advertise its probe setting. Both words require fresh live captures from
+the existing Live values and Operational settings batches. A binding's optional
+`enabled_by` observation stays BLE-owned; missing equipment evidence never
+becomes a healthy state or an inferred consumption estimate. No new acquisition
+or probe-setting write is implied. Physical probe behavior remains unverified.
+
+## BLE completeness boundaries
+
+Use the [central BLE limits](docs/configuration.md#ble-support-and-limits) and
+[entity support inventory](docs/entities.md#reading-the-support-tables) when
+assessing parity. Keep intentional exclusions separate from unconfirmed
+capabilities and remaining implementation work:
+
+- M1 lacks BLE hardware and is intentionally Cloud-only, not unfinished BLE work.
+- Dated consumption history, including yesterday's consumption, is intentionally
+  Cloud-only. Lifetime counters are different. Do not invent local consumption
+  estimates or include history in required BLE parity.
+- `wifi_probe_temperature` reads Cloud `STATUS.sondaWifi`. Its M2 applicability
+  and a distinct BLE equivalent are unconfirmed, not proven impossible. The M1
+  Wi-Fi accessory and newer Bluetooth thermostat remote are not interchangeable
+  evidence. Word 806 is ambient temperature (`temp_amb_install`); never alias it
+  to this separate feature. Reconsider with a real M2 `sondaWifi` observation and
+  known probe/input configuration, or authoritative equivalent field/dataflow.
+- Installed firmware-version readings exist over BLE. Available-update discovery
+  is intentionally Cloud-only, with no BLE equivalent; do not track it as a
+  missing BLE implementation. Firmware installation and
+  schedule editing are not implemented Cloud features and are not BLE parity
+  obligations.
+- Last alarm code uses the newest stored BLE ring insertion, not the greatest
+  timestamp, current alarm at 803 or saved operational context at 2769.
+  Independent information acquisition reads header 2026, the selected four-word
+  record from 2028 onward, then confirms the header without retrying a changed
+  ring. It runs on connection and hourly, not in live measurement batches.
+  Empty, inconsistent or unsupported records remain unavailable; recognized
+  full-width codes use A-code formatting without truncation or inferred meanings.
+  Stored code 100 is displayed as A100 without an inferred meaning; it does not
+  extend Current state's translated active-alarm vocabulary.
+  A reset acknowledgment never changes the cached history. Correspondence to
+  raw Cloud `State.last_alarm`, including empty/reset behavior, and physical
+  compatibility remain unverified; this is source-specific behavior, not proven
+  literal parity.
+- Established M2 Current state enum and phase mappings are implemented.
+  Exhaustive literal Cloud/BLE state-value equality across model/firmware
+  transitions remains unverified. Hot/cold/power distinctions are not confirmed
+  missing M2 states, nor are they proven M1-only. Keep unknown-value handling and
+  canonical shutdown behavior; do not invent state refinements.
+- HYDRO readings and target controls are implemented but await physical HYDRO
+  validation. Initial Cloud account/model/identity setup remains required;
+  completeness does not promise fully local onboarding.
 
 ## Client and controller lifecycle
 

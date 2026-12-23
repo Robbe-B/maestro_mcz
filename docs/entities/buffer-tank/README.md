@@ -33,9 +33,9 @@ limits are missing.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ BLE is not implemented for M1.
 
 Your model must supply this target setting; a separate temperature sensor or hysteresis
 setting does not guarantee it is available. M1 needs the buffer input configured for a
@@ -43,6 +43,8 @@ thermostat or probe. M2 needs
 [HYDRO installation configuration](../../troubleshooting.md#hydro-water-controls-and-probes)
 5 (thermostat) or 6 (probe). Lost installation support or connectivity makes the entity
 unavailable.
+BLE adjustment needs a valid target reading. A probe installation also needs a
+valid measured buffer temperature; a thermostat installation does not.
 
 See the separate [buffer tank temperature sensor](../buffer-tank-temperature/README.md).
 Missing readings remain unknown.

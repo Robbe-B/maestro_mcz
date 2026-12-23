@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from math import isfinite
 from typing import TYPE_CHECKING
@@ -31,6 +31,8 @@ from ..features.types import (
     ClockField,
     NumericRange,
     NumericSetting,
+    Reading,
+    SensorReading,
     Setting,
 )
 from ..features.unavailable import (
@@ -40,6 +42,7 @@ from ..features.unavailable import (
     UnavailableClock,
     UnavailableFan,
     UnavailableNumericSetting,
+    UnavailableReading,
     UnavailableSetting,
     UnavailableWaterHeater,
 )
@@ -140,6 +143,18 @@ def get_choice_options(
         aliases.get(str(value), str(value))
         for value in range(int(bounds.minimum), int(bounds.maximum) + 1)
     )
+
+
+def is_control_enabled(command: SensorConfiguration) -> bool:
+    """Keep model permissions distinct from advertised bounds."""
+    return (
+        command.configuration.enabled is True and command.configuration.visible is True
+    )
+
+
+def is_action_enabled(command: SensorConfiguration) -> bool:
+    """Keep advertised action permission and usable encoding on the declaration."""
+    return is_control_enabled(command) and get_action_value(command) is not None
 
 
 def get_preset_name_mapping(
@@ -328,6 +343,8 @@ class CloudModelFeatures:
     facts: InstallationFacts = field(default_factory=InstallationFacts)
     legacy: bool | None = None
     extras: StoveFeatures = field(default_factory=StoveFeatures)
+    reading_declarations: tuple[ResolvedFeature[SensorReading], ...] = ()
+    binary_declarations: tuple[ResolvedFeature[Reading[bool]], ...] = ()
 
 
 def decode_model_features(
@@ -340,6 +357,7 @@ def decode_model_features(
 ) -> CloudModelFeatures:
     """Build the same configured controls from a freshly fetched or saved model."""
     generation = get_model_generation(model, sensor_set_type_id)
+    confirmed_facts = facts is not None
     if facts is None:
         facts = InstallationFacts()
     matcher = CloudModelMatcher(model, None, generation)
@@ -375,8 +393,10 @@ def decode_model_features(
                         UnavailableNumericSetting(binding.feature, bounds),
                         binding.binding_id,
                         numeric=NumericCapabilities(
-                            partial(get_numeric_bounds, command)
+                            partial(get_numeric_bounds, command),
+                            partial(is_control_enabled, command),
                         ),
+                        requirement=model_requirement(binding, matcher),
                     ),
                     binding,
                     command,
@@ -431,6 +451,7 @@ def decode_model_features(
                         UnavailableAction(action_binding.feature),
                         action_binding.binding_id,
                         action_identity(action_binding, command),
+                        action_enabled=partial(is_action_enabled, command),
                     ),
                     action_binding,
                     command,
@@ -540,7 +561,10 @@ def decode_model_features(
             deferred[water_binding.feature.key] = (
                 "No numeric water-target range is declared"
             )
-        water_capabilities = decode_water_capabilities(water_binding, command)
+        read_water_capabilities = partial(
+            decode_water_capabilities, water_binding, command, matcher
+        )
+        water_capabilities = read_water_capabilities()
         water_heaters.append(
             CloudControl[WaterHeater, CloudWaterHeaterBinding](
                 ResolvedFeature(
@@ -550,6 +574,7 @@ def decode_model_features(
                         water_capabilities.precision,
                     ),
                     water_binding.binding_id,
+                    water_heater=read_water_capabilities,
                 ),
                 water_binding,
                 command,
@@ -587,6 +612,42 @@ def decode_model_features(
         device_info_readings="Firmware and board diagnostics are not stored in the model",
         counters_and_consumption="History support and observations are not stored in the model",
     )
+    # These are model declarations, not evidence that either source observed a
+    # reading. Runtime preparation must still require its own actual observation.
+    reading_declarations: tuple[ResolvedFeature[SensorReading], ...] = tuple(
+        ResolvedFeature[SensorReading](
+            UnavailableReading(binding.feature),
+            binding.binding_id,
+            requirement=model_requirement(binding, matcher),
+        )
+        for binding in feature_bindings.SENSOR_READINGS
+        if binding.installation_rule is not None
+        and model_requirement(binding, matcher).model_support is True
+    )
+    binary_declarations: tuple[ResolvedFeature[Reading[bool]], ...] = tuple(
+        ResolvedFeature[Reading[bool]](
+            UnavailableReading(binding.feature),
+            binding.binding_id,
+            requirement=model_requirement(binding, matcher),
+        )
+        for binding in feature_bindings.BINARY_READINGS
+        if (
+            binding.installation_rule is not None
+            or matcher.match_model_controls([binding])
+        )
+        and model_requirement(binding, matcher).model_support is True
+    )
+    if confirmed_facts:
+        features.readings = [
+            replace(entry)
+            for entry in reading_declarations
+            if entry.requirement.evaluate(facts) is True
+        ]
+        features.binary_readings = [
+            replace(entry)
+            for entry in binary_declarations
+            if entry.requirement.evaluate(facts) is True
+        ]
     return CloudModelFeatures(
         features,
         tuple(numbers),
@@ -601,6 +662,8 @@ def decode_model_features(
         deepcopy(model),
         facts,
         legacy_climate,
+        reading_declarations=reading_declarations,
+        binary_declarations=binary_declarations,
     )
 
 
@@ -697,12 +760,17 @@ def get_supported_fan_configurations(
 
 
 def decode_water_capabilities(
-    binding: CloudWaterHeaterBinding, command: SensorConfiguration
+    binding: CloudWaterHeaterBinding,
+    command: SensorConfiguration,
+    matcher: CloudModelMatcher,
 ) -> WaterCapabilities:
     """Keep initial declarations and subsequently updated model limits consistent."""
     return WaterCapabilities(
         get_numeric_bounds(command),
         0.1 if binding.stove_model_generation is StoveGeneration.M2_PLUS else None,
+        is_control_enabled(command),
+        model_requirement(binding, matcher),
+        model_requirement(replace(binding, requires_temperature_probe=True), matcher),
     )
 
 

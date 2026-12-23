@@ -9,13 +9,22 @@ from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 
 from ...features.identity import StoveIdentity
+from ..binding_types import decode_alarm_history_offset
 from ..ble_client import (
     MczBleClient,
     MczBleConnectionError,
     MczBleIdentityError,
     MczBleProtocolError,
 )
-from ..data import INFORMATION_BLOCKS, SERIAL_REGISTER, SERIAL_WORD_COUNT, BleData
+from ..data import (
+    ALARM_HISTORY_HEADER,
+    ALARM_HISTORY_RECORD_WORD_COUNT,
+    ALARM_HISTORY_START,
+    INFORMATION_BLOCKS,
+    SERIAL_REGISTER,
+    SERIAL_WORD_COUNT,
+    BleData,
+)
 from .controller_interface import BleRegisterValues, MaestroBleControllerInterface
 
 _LOGGER = logging.getLogger(__name__)
@@ -135,8 +144,12 @@ class MaestroBleController(MaestroBleControllerInterface):
         return BleRegisterValues(address, tuple(words), datetime.now(UTC), "live")
 
     async def async_refresh_information(self) -> None:
-        """Capture both whole information blocks without replacing the live measurement cache."""
-        blocks = {block.address: block for block in self.information.registers}
+        """Capture session information and one coherent newest stored alarm, separately from live values."""
+        blocks = {
+            block.address: block
+            for block in self.information.registers
+            if any(block.address == item.address for item in INFORMATION_BLOCKS)
+        }
         for definition in INFORMATION_BLOCKS:
             registers = await self._read_register_values(
                 definition.address, definition.word_count
@@ -144,6 +157,26 @@ class MaestroBleController(MaestroBleControllerInterface):
             blocks[registers.address] = registers
             # Retain successful captures for diagnostics even if the following exchange fails.
             self.information = BleData(tuple(blocks.values()))
+        header = await self._read_register_values(
+            ALARM_HISTORY_HEADER.address, ALARM_HISTORY_HEADER.word_count
+        )
+        captures = BleData((header,))
+        offset = decode_alarm_history_offset(header.values)
+        if offset is not None:
+            record = await self._read_register_values(
+                ALARM_HISTORY_START + offset, ALARM_HISTORY_RECORD_WORD_COUNT
+            )
+            confirmed = await self._read_register_values(
+                ALARM_HISTORY_HEADER.address, ALARM_HISTORY_HEADER.word_count
+            )
+            if confirmed.values == header.values:
+                captures = BleData((header, record))
+            else:
+                _LOGGER.warning(
+                    "BLE alarm history changed during acquisition; last alarm is unavailable"
+                )
+                captures = BleData((confirmed,))
+        self.information = BleData(tuple(blocks.values()) + captures.registers)
 
     async def write_register(self, address: int, value: int) -> None:
         if not self.is_connected:

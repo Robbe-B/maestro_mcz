@@ -132,10 +132,10 @@ If you report an unsupported feature, include the stove model, the app screen sh
 
 To find a disabled entity, open **Settings > Devices & services > Entities**,
 filter by **Maestro MCZ**, and include disabled entities. Enable only what you
-need. Most live temperature and status sensors need a reading during setup:
-if the reading first appears later, reload the integration. System information,
-lifetime totals and yesterday's consumption can appear after a later
-successful update without reloading.
+need. Live sensors need an actual supported reading. Newly eligible readings,
+HYDRO numbers and water targets can appear after a later successful update
+without reloading, as can system information, lifetime totals and yesterday's
+consumption.
 
 ### HYDRO water controls and probes
 
@@ -156,10 +156,17 @@ number alone does not guarantee every entity.
 
 The existing HYDRO hysteresis numbers support M2 BLE with their
 normal 0.1-degree steps. Pump-on minimum temperature retains its one-degree step
-and model requirements. Water targets remain Cloud-only.
-If BLE starts with only saved model metadata, installation-dependent controls
-stay deferred: the saved model does not contain confirmed equipment information.
-Use **Cloud only** to obtain a live update before switching back to BLE.
+and model requirements.
+BLE water temperatures, water targets and hysteresis numbers combine the saved
+model with the stove's current installation configuration, including after a
+BLE-only restart. An earlier Cloud reading is not required. Newly eligible
+features appear after a complete live update without reloading. Standalone
+temperature sensors also need valid probe measurements; a thermostat does not
+supply them. Target adjustment in a probe installation needs a valid measured
+temperature, while a thermostat installation does not. Heating-water adjustment
+additionally needs the stove's fresh maximum. Pump running needs a current known
+output state, not a particular installation number. Missing or stale observations
+remain unavailable; saved model metadata alone cannot confirm equipment.
 
 For **M1**, heating water does not use this numbered table. Domestic and buffer
 tanks need their respective input configured for a thermostat or probe;
@@ -272,6 +279,12 @@ For example, during BLE failover the connection section can show **BLE** active
 while the Cloud section still contains an older reply saying the stove was online.
 That older reply is retained evidence, not the current connection indicator.
 Missing information is shown as `null`, not a zero reading.
+
+The connection section also retains the latest BLE failure's category, operation
+stage and UTC time, even after recovery. This is one in-memory record per stove,
+not a history; reloading the integration or restarting Home Assistant clears it.
+It contains no exception text or packet data. Current connection and retry fields
+still describe the present state, not the retained failure.
 
 Each Bluetooth update collects **Live values**, **Status** (Bluetooth state
 registers, not the Cloud Status response), **Operational settings**,

@@ -8,6 +8,7 @@ from bleak import BleakError
 from bleak.backends.device import BLEDevice
 
 from custom_components.maestro_mcz.maestro.ble import ble_client as client_module
+from custom_components.maestro_mcz.maestro.ble import feature_bindings as ble_bindings
 from custom_components.maestro_mcz.maestro.ble.ble_client import (
     MczBleClient,
     MczBleConfigurationError,
@@ -17,10 +18,113 @@ from custom_components.maestro_mcz.maestro.ble.ble_client import (
 from custom_components.maestro_mcz.maestro.ble.controller import (
     controller as identity_controller,
 )
+from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
 
 READ_REQUEST = bytes.fromhex("010300000001")
 READ_REPLY = bytes.fromhex("010302abcd")
 WRITE_REQUEST = bytes.fromhex("010600001234")
+
+
+@pytest.fixture
+async def history_controller(ble_device):
+    """Keep verified controller ownership real while supplying synthetic register replies."""
+    client = Mock(spec=MczBleClient)
+    client.is_connected = True
+    client.connect = AsyncMock()
+    client.disconnect = AsyncMock()
+
+    async def read(address, count):
+        if address == 2780:
+            raw = b"SERIAL-001".ljust(16, b"\0")
+            return [int.from_bytes(raw[i : i + 2], "little") for i in range(0, 16, 2)]
+        return [0] * count
+
+    client.read_registers = AsyncMock(side_effect=read)
+    with patch.object(identity_controller, "MczBleClient", return_value=client):
+        controller = identity_controller.MaestroBleController(
+            StoveIdentity("SERIAL-001", "Sample stove", "Sample M2"), lambda: ble_device
+        )
+    await controller.async_start()
+    client.read_registers.reset_mock()
+    yield controller, client
+    await controller.async_stop()
+
+
+@pytest.mark.parametrize(
+    "header,address",
+    [(0, None), (0x0101, 2028), (0x6363, 2420), (100, 2424), (0x0164, 2028)],
+)
+async def test_alarm_history_reads_only_newest_insertion_with_header_confirmation(
+    history_controller, header, address
+):
+    """Newest means ring insertion order, even when its timestamp is older than another slot."""
+    # 1. Other entries would have newer timestamps, but only the selected entry is requested.
+    controller, client = history_controller
+
+    async def read(start, count):
+        if start == 2026:
+            return [header]
+        if start == address:
+            return [10, 0, 2, 0]
+        assert start in (108, 1991)
+        return [0] * count
+
+    client.read_registers.side_effect = read
+    # 2. Acquire through the existing information path, not through feature enumeration.
+    await controller.async_refresh_information()
+    # 3. Empty history is unknown; full/wrapped rings use the preceding slot without a dump.
+    requests = [(108, 92), (1991, 8), (2026, 1)]
+    if address is not None:
+        requests.extend(((address, 4), (2026, 1)))
+    assert [item.args for item in client.read_registers.await_args_list] == requests
+    assert controller.information.read(ble_bindings.LAST_ALARM) == (
+        "A02" if address is not None else None
+    )
+    assert controller.data.registers == ()
+
+
+@pytest.mark.parametrize("header", [0x0100, 0x0201, 101, 0x6464, 0xFFFF])
+async def test_invalid_alarm_history_header_never_requests_a_guessed_record(
+    history_controller, header, caplog
+):
+    """Malformed or unsupported ring metadata must not become an address or fabricated empty alarm."""
+    # 1. Information remains readable while the optional ring header is unusable.
+    controller, client = history_controller
+
+    async def read(address, count):
+        return [header] if address == 2026 else [0] * count
+
+    client.read_registers.side_effect = read
+    # 2. Acquire once, retaining the actual header for diagnostics.
+    await controller.async_refresh_information()
+    # 3. Only this reading is unknown; no extra ring read or physical reconnect is attempted.
+    assert controller.information.read(ble_bindings.LAST_ALARM) is None
+    assert client.read_registers.await_count == 3
+    assert controller.is_connected
+
+
+async def test_advancing_alarm_header_drops_record_without_retrying_or_reconnecting(
+    history_controller, caplog
+):
+    """A concurrent insertion must not publish a torn latest event or destabilize healthy live controls."""
+    # 1. A record is followed by a different, otherwise valid insertion header.
+    controller, client = history_controller
+    headers = iter((0x0101, 0x0202))
+
+    async def read(address, count):
+        if address == 2026:
+            return [next(headers)]
+        return [10, 0, 1, 0] if address == 2028 else [0] * count
+
+    client.read_registers.side_effect = read
+    # 2. The bounded acquisition checks consistency exactly once.
+    await controller.async_refresh_information()
+    # 3. Preserve actual header evidence, but do not replay reads or expose the mismatched record.
+    assert controller.information.read(ble_bindings.LAST_ALARM) is None
+    assert controller.information.block_for(2028, 4) is None
+    assert client.read_registers.await_count == 5
+    assert controller.is_connected
+    assert "changed during acquisition" in caplog.text
 
 
 @pytest.mark.parametrize(

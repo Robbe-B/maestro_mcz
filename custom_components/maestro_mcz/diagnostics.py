@@ -82,6 +82,13 @@ def _connection_diagnostics(
         else None,
         "retry_in_seconds": max(0, state.retry_at - now) if state is not None else None,
         "ble_retry_blocked": state.blocked if state is not None else None,
+        "last_ble_failure": {
+            "category": state.last_failure.category,
+            "stage": state.last_failure.stage,
+            "captured_at": state.last_failure.captured_at.isoformat(),
+        }
+        if state is not None and state.last_failure is not None
+        else None,
         "cloud_retry_in_seconds": max(0, coordinator.cloud_retry_at - now),
         "cloud_reauthentication_pending": coordinator.cloud_auth_failed,
         "recovery_observation": {
@@ -110,7 +117,10 @@ def _decoded_readings[Operation: Reading[FeatureValue]](
         if not isinstance(reading, BleReading):
             continue
         binding = reading.binding
-        block = data.block_for(binding.address, binding.word_count)
+        address = data.address_for(binding)
+        block = (
+            data.block_for(address, binding.word_count) if address is not None else None
+        )
         decoded[binding.feature.key] = (
             {
                 "value": data.read(binding),
@@ -134,7 +144,7 @@ def _ble_diagnostics(
         registers = data.registers + information.registers
         if data.captured_at is not None:
             decoded = {
-                **_decoded_readings(state.features.readings, data),
+                **_decoded_readings(state.features.readings, BleData(registers)),
                 **_decoded_readings(state.features.binary_readings, data),
                 **_decoded_readings(state.features.system_info, information),
             }

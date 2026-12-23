@@ -16,6 +16,9 @@ _WARNED_STATE_CODES: set[tuple[int, int, int]] = set()
 _WARNED_INFORMATION: set[str] = set()
 _OPERATING_MODES = {0: "manual", 1: "auto", 2: "overnight", 3: "comfort", 4: "turbo"}
 _TONES = {0: "silent", 1: "normal", 2: "high"}
+_ALARM_CODES = frozenset(
+    (1, 2, 3, 4, 5, 7, 8, 9, 11, 12, 13, 14, 17, 18, 19, 20, 21, 22, 23, 24, 99)
+)
 
 
 class BleRegisterWrite(Protocol):
@@ -43,6 +46,17 @@ class BleRegisterWriteMultiple(Protocol):
 
 
 @dataclass(frozen=True, kw_only=True)
+class BleActionBinding:
+    """Map an explicit action to one confirmed word command, without a reading."""
+
+    feature: FeatureDefinition
+    write_address: int
+    value: int
+    presentation_key: str
+    identity_suffix: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
 class BleReadingBinding[T]:
     """Map a semantic feature to an exact word span and decoder, without polling.
 
@@ -51,6 +65,10 @@ class BleReadingBinding[T]:
     readings because each decoder owns the complete register interpretation.
     ``feature`` is the shared meaning; ``presentation_key`` selects consumer metadata
     and ``identity_suffix`` preserves instance identity, not register selection.
+    ``enabled_by`` requires an independently fresh, true cached observation; it
+    never schedules another read or grants a write.
+    ``offset_by`` selects a record's word offset using another captured binding;
+    both captures are required, without manufacturing a contiguous register span.
     """
 
     feature: FeatureDefinition
@@ -59,6 +77,9 @@ class BleReadingBinding[T]:
     decode: Callable[[tuple[int, ...]], T | None]
     presentation_key: str
     identity_suffix: str | None = None
+    requires_supported_declaration: bool = False
+    enabled_by: "BleReadingBinding[bool] | None" = None
+    offset_by: "BleReadingBinding[int] | None" = None
 
     def __post_init__(self) -> None:
         if self.word_count < 1:
@@ -71,6 +92,16 @@ class BleSettingBinding[T](BleReadingBinding[T]):
 
     write_address: int
     encode: Callable[[T], int]
+
+
+@dataclass(frozen=True, kw_only=True)
+class BleWaterHeaterBinding(BleSettingBinding[float]):
+    """Pair a water target with its independent probe, installation and shared power."""
+
+    temperature: BleReadingBinding[FeatureValue]
+    power: BleReadingBinding[tuple[bool, HeatingActivity]]
+    installation_address: int
+    maximum_temperature: BleReadingBinding[float] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -268,6 +299,21 @@ def decode_signed_tenths(words: tuple[int, ...]) -> float:
     return (word - 0x10000 if word & 0x8000 else word) / 10
 
 
+def decode_water_temperature(words: tuple[int, ...]) -> float | None:
+    """Do not turn an absent water probe's all-ones word into minus 0.1 degrees."""
+    return None if words[0] == 0xFFFF else decode_signed_tenths(words)
+
+
+def decode_binary_word(words: tuple[int, ...]) -> bool | None:
+    """Accept only an explicitly encoded off/on state, not arbitrary nonzero words."""
+    return bool(words[0]) if words[0] in (0, 1) else None
+
+
+def decode_pellet_level_low(words: tuple[int, ...]) -> bool:
+    """The hopper input is active-high for enough pellets, not for the warning."""
+    return not bool(words[0] & (1 << 7))
+
+
 def decode_unsigned_word(words: tuple[int, ...]) -> int:
     """Decode an unscaled unsigned register word."""
     return words[0]
@@ -357,6 +403,36 @@ def decode_alarm(words: tuple[int, ...]) -> bool:
     return words[0] & 0xFF == 4
 
 
+def decode_alarm_history_offset(words: tuple[int, ...]) -> int | None:
+    """Select the newest insertion in the 100-slot ring, not the greatest timestamp."""
+    count, next_slot = words[0] & 0xFF, words[0] >> 8
+    if count > 100 or next_slot >= 100 or (count < 100 and next_slot != count):
+        key = f"alarm-history-header-{words[0]}"
+        if key not in _WARNED_INFORMATION:
+            _WARNED_INFORMATION.add(key)
+            _LOGGER.warning(
+                "Unsupported BLE alarm-history header; last alarm is unavailable"
+            )
+        return None
+    return 4 * ((next_slot - 1) % 100) if count else None
+
+
+def decode_stored_alarm(words: tuple[int, ...]) -> str | None:
+    """Keep historical code 100 without extending Current state's translated vocabulary."""
+    code = words[2]
+    if decode_unsigned_dword(words[:2]) == 0:
+        return None
+    if code not in _ALARM_CODES and code != 100:
+        key = f"stored-alarm-{code}"
+        if key not in _WARNED_INFORMATION:
+            _WARNED_INFORMATION.add(key)
+            _LOGGER.warning(
+                "Unsupported BLE stored alarm code %s; last alarm is unavailable", code
+            )
+        return None
+    return f"A{code:02d}"
+
+
 def decode_current_state(words: tuple[int, ...]) -> str | None:
     """Decode state without promoting separate shutdown display detail into its value."""
     phase_word = words[0]
@@ -368,30 +444,7 @@ def decode_current_state(words: tuple[int, ...]) -> str | None:
     if phase == 4:
         state = "cooling-down"
     elif stove_state == 4:
-        known_alarm_codes = {
-            1,
-            2,
-            3,
-            4,
-            5,
-            7,
-            8,
-            9,
-            11,
-            12,
-            13,
-            14,
-            17,
-            18,
-            19,
-            20,
-            21,
-            22,
-            23,
-            24,
-            99,
-        }
-        state = f"alarm-a{alarm_code:02d}" if alarm_code in known_alarm_codes else None
+        state = f"alarm-a{alarm_code:02d}" if alarm_code in _ALARM_CODES else None
     elif stove_state in (0, 3) and phase == 1:
         state = {
             0: "check",

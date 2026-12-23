@@ -1,5 +1,7 @@
 """Present resolved numeric stove settings in Home Assistant."""
 
+from collections.abc import Sequence
+
 from homeassistant.components.number import DEFAULT_STEP, NumberEntity
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
@@ -12,7 +14,7 @@ from .coordinator import MczAccountCoordinator, MczConfigEntry
 from .device import get_device_info
 from .entity import prevent_duplicate_unique_ids
 from .entity_description import StoveEntityDescription
-from .entity_setup import number_features
+from .entity_setup import async_watch_features, number_features
 from .maestro.features.types import NumericSetting
 from .maestro.stove import MaestroStove
 
@@ -99,6 +101,17 @@ async def async_setup_entry(
         for stove in coordinator.stoves.values()
         for entity in _create_stove_entities(coordinator, stove)
     )
+
+    @callback
+    def async_add_features(
+        features: Sequence[tuple[str, NumericSetting, StoveEntityDescription]],
+    ) -> None:
+        async_add_entities(
+            MczNumberEntity(coordinator, code, feature, description)
+            for code, feature, description in features
+        )
+
+    async_watch_features(entry, number_features, async_add_features)
 
 
 def _create_stove_entities(

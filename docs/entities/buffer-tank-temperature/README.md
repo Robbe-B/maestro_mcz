@@ -23,12 +23,16 @@ not the domestic hot-water tank. It is a measurement, not a target setting.
 | Generation | Cloud | BLE |
 |---|---|---|
 | M1 | ✅ | ❌ |
-| M2 | ✅ | ❌ |
+| M2 | ✅ | ✅ |
 
-✅ Subject to the conditions below. ❌ BLE is not implemented.
+✅ Subject to the conditions below. ❌ Not implemented.
 
 M1 needs the buffer input configured as a probe. M2 needs
 [HYDRO installation configuration](../../troubleshooting.md#hydro-water-controls-and-probes)
-6; thermostat-only configuration 5 does not supply this measurement. A valid reading is
-needed during setup. If it appears later, reload the integration. Lost probe eligibility
-or connectivity makes the sensor unavailable.
+6; thermostat-only configuration 5 does not supply this measurement. The sensor
+appears after a valid reading, including during a later update without reloading.
+Lost probe eligibility or connectivity makes it unavailable.
+
+BLE combines the saved model with the stove's current installation and measured
+temperature. It does not need an earlier Cloud temperature reading. A saved model
+alone cannot establish the installation or probe; missing values remain unavailable.

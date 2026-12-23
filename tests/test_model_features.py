@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from importlib.util import resolve_name
 from pathlib import Path
-from unittest.mock import AsyncMock, PropertyMock, call, patch
+from unittest.mock import AsyncMock, Mock, PropertyMock, call, patch
 
 import pytest
 
@@ -81,6 +81,7 @@ from custom_components.maestro_mcz.maestro.features.types import (
     validate_numeric_value,
 )
 from custom_components.maestro_mcz.maestro.features.unavailable import (
+    UnavailableAction,
     UnavailableChoiceSetting,
     UnavailableClimate,
     UnavailableFan,
@@ -2284,6 +2285,199 @@ async def test_prepared_fans_capture_one_source_and_keep_repeated_instances():
     assert operation.read_state().is_on is None
 
 
+@pytest.mark.parametrize(
+    "code,timestamp,expected",
+    [
+        (1, 10, "A01"),
+        (2, 10, "A02"),
+        (24, 10, "A24"),
+        (99, 10, "A99"),
+        (0, 10, None),
+        (6, 10, None),
+        (100, 10, "A100"),
+        (101, 10, None),
+        (0x0101, 10, None),
+        (0xFFFF, 10, None),
+        (1, 0, None),
+    ],
+)
+def test_stored_alarm_uses_complete_record_and_full_width_code(
+    code, timestamp, expected
+):
+    """Stored history is independent of the current alarm and must never truncate unknown codes."""
+    # 1. The newest insertion is slot 99; the current alarm deliberately reports a different code.
+    captured = datetime.now(UTC)
+    data = BleData(
+        (
+            BleRegisterValues(800, (0, 0, 4, 3), captured, "live"),
+            BleRegisterValues(2026, (100,), captured, "live"),
+            BleRegisterValues(2028, (20, 0, 3, 0), captured, "live"),
+            BleRegisterValues(2424, (timestamp, 0, code, 0), captured, "live"),
+        )
+    )
+    # 2. Decode with the same indirect binding used by the retained sensor.
+    reading = BleReading(ble_bindings.LAST_ALARM, lambda: True, max_age=None)
+    reading.data = data
+    # 3. No live fault, guessed A00, high-byte truncation or arbitrary code meaning is substituted.
+    assert data.read(ble_bindings.LAST_ALARM) == expected
+    assert reading.value == expected
+    assert reading.available is (expected is not None)
+
+
+@pytest.mark.parametrize(
+    "missing", ["header", "record", "partial", "recorded_header", "recorded_record"]
+)
+def test_stored_alarm_requires_both_actual_live_captures(missing):
+    """A record without its selector or a complete live span must remain unavailable."""
+    # 1. Only one required piece of the independently captured observation is invalid.
+    captured = datetime.now(UTC)
+    header = BleRegisterValues(
+        2026,
+        (0x0101,),
+        captured,
+        "mocked_diagnostics" if missing == "recorded_header" else "live",
+    )
+    record = BleRegisterValues(
+        2028,
+        (10, 0, 2) if missing == "partial" else (10, 0, 2, 0),
+        captured,
+        "mocked_diagnostics" if missing == "recorded_record" else "live",
+    )
+    captures = (header, record)
+    if missing == "header":
+        captures = (record,)
+    elif missing == "record":
+        captures = (header,)
+    # 2. Read without acquisition or manufactured words.
+    reading = BleReading(ble_bindings.LAST_ALARM, lambda: True, max_age=None)
+    reading.data = BleData(captures)
+    # 3. Recorded, missing or partial observations do not acquire live availability.
+    assert not reading.available
+    assert reading.value is None
+
+
+@pytest.mark.parametrize(
+    "flags,expected",
+    [(0, True), (1 << 7, False), (0xFF7F, True), (0xFFFF, False)],
+)
+def test_ble_pellet_warning_inverts_only_the_hopper_input(flags, expected):
+    """The reserve warning must invert the dedicated input, not other digital inputs or estimated fuel."""
+    # 1. Synthetic captures contain the independent enabled setting and hopper input.
+    captured = datetime.now(UTC)
+    reading = BleReading(ble_bindings.PELLET_LEVEL_LOW, lambda: True)
+    reading.data = BleData(
+        (
+            BleRegisterValues(717, (flags,), captured, "live"),
+            BleRegisterValues(1023, (1,), captured, "live"),
+        )
+    )
+
+    # 2. Read the cached ordinary Boolean feature without any acquisition.
+    result = reading.value
+
+    # 3. Other bits, including an all-set input bitmap, do not change this input's meaning.
+    assert reading.available
+    assert result is expected
+
+
+@pytest.mark.parametrize("enabled", [0, 2, 255, 0xFFFF])
+def test_ble_pellet_warning_requires_confirmed_enabled_probe(enabled):
+    """Disabled or unknown equipment configuration must not turn a raw input into an OK or low warning."""
+    # 1. The input alone would indicate the reserve has been reached.
+    captured = datetime.now(UTC)
+    reading = BleReading(ble_bindings.PELLET_LEVEL_LOW, lambda: True)
+    reading.data = BleData(
+        (
+            BleRegisterValues(717, (0,), captured, "live"),
+            BleRegisterValues(1023, (enabled,), captured, "live"),
+        )
+    )
+
+    # 2. Inspect availability and value through the same cached operation.
+    available, value = reading.available, reading.value
+
+    # 3. Neither arbitrary nonzero values nor the all-ones configuration authorize the probe.
+    assert not available
+    assert value is None
+
+
+@pytest.mark.parametrize(
+    "missing,stale,origin",
+    [
+        (717, None, "live"),
+        (1023, None, "live"),
+        (None, 717, "live"),
+        (None, 1023, "live"),
+        (None, None, "mocked_diagnostics"),
+    ],
+)
+def test_ble_pellet_warning_needs_both_current_live_captures(missing, stale, origin):
+    """Fresh input cannot lend freshness to missing, old or recorded probe configuration, or vice versa."""
+    # 1. Independently dated captures describe the input and its required enabled setting.
+    captured = datetime.now(UTC)
+    reading = BleReading(ble_bindings.PELLET_LEVEL_LOW, lambda: True)
+    reading.data = BleData(
+        tuple(
+            BleRegisterValues(
+                address,
+                (value,),
+                captured - timedelta(seconds=31) if address == stale else captured,
+                origin,
+            )
+            for address, value in ((717, 0), (1023, 1))
+            if address != missing
+        )
+    )
+
+    # 2. Evaluate the same retained reading, without deriving equipment from model metadata.
+    result = reading.value
+
+    # 3. Incomplete evidence never means an affirmative low or enough-pellets result.
+    assert not reading.available
+    assert result is None
+
+
+def test_saved_hydro_model_and_plausible_words_do_not_establish_equipment(stove):
+    """Saved metadata and valid-looking registers cannot prove installed HYDRO probes."""
+    # 1. A HYDRO model is available without any confirmed installation or observations.
+    model = deepcopy(stove.Model)
+    model.model_name = "Synthetic Hydro Stove"
+    catalogue = decode_model_features(model, stove.SensorSetTypeId).features
+    prepared = prepare_features(
+        catalogue,
+        StoveFeatures(),
+        connected=lambda: True,
+        write=AsyncMock(),
+    )
+
+    # 2. A complete live block contains plausible water values and an enabled pump.
+    data = BleData(
+        (
+            BleRegisterValues(
+                address=700,
+                values=tuple([600] * 28 + [1, 0]),
+                captured_at=datetime.now(UTC),
+                origin="live",
+            ),
+        )
+    )
+    for entry in (*prepared.readings, *prepared.binary_readings):
+        assert isinstance(entry.operation, BleReading)
+        entry.operation.data = data
+
+    # 3. No HYDRO source exists until ordinary discovery confirms its equipment.
+    prepared_keys = {
+        entry.operation.definition.key
+        for entry in (*prepared.readings, *prepared.binary_readings)
+    }
+    assert not prepared_keys & {
+        "water_temperature",
+        "domestic_hot_water_temperature",
+        "puffer_temperature",
+        "pump_running",
+    }
+
+
 def test_incomplete_water_target_does_not_create_an_unimplemented_control(
     stove, monkeypatch
 ):
@@ -2368,6 +2562,135 @@ def test_incomplete_action_mapping_is_deferred_on_both_paths(stove, mapping):
     assert all(item.presentation_key != binding.binding_id for item in saved_actions)
     assert binding.feature.key in cloud_features.deferred
     assert binding.feature.key in saved.deferred
+
+
+@pytest.mark.parametrize("kind", ["boolean", "int"])
+async def test_ble_action_uses_saved_model_permission_not_cloud_command_value(
+    stove, kind
+):
+    """A saved reset declaration must enable a Boolean BLE request without copying a Cloud numeric encoding."""
+    # 1. Only saved model metadata advertises the action; no source has an observation.
+    _, command = stove.match_supported(feature_bindings.supported_actions)[0]
+    control = command.configuration
+    control.type = kind
+    control.variants = ["reset"]
+    control.mappings = {"reset": 7}
+    catalogue = decode_model_features(stove.Model, stove.SensorSetTypeId).features
+    writer = AsyncMock()
+    prepared = prepare_features(
+        catalogue, StoveFeatures(), connected=lambda: True, write=writer
+    )
+    operation = prepared.actions[0].operation
+
+    # 2. A user request uses the BLE action, not the model's Cloud encoding.
+    assert operation.available
+    await operation.invoke()
+    writer.assert_awaited_once()
+    assert writer.await_args.args == (907, 1)
+    writer.await_args.kwargs["validate"]()
+
+    # 3. Changed model permission is checked again by the admission validator.
+    control.enabled = False
+    assert not operation.available
+    with pytest.raises(FeatureUnavailable):
+        writer.await_args.kwargs["validate"]()
+
+
+@pytest.mark.parametrize("reason", ["missing", "unusable", "disabled", "hidden"])
+async def test_ble_reset_cannot_gain_support_from_an_unusable_model(stove, reason):
+    """A command address alone must not grant an absent, unusable or disabled reset capability."""
+    # 1. The model either omits the action or cannot currently authorize it.
+    _, command = stove.match_supported(feature_bindings.supported_actions)[0]
+    if reason == "missing":
+        stove.Model.model_configurations = [
+            group
+            for group in stove.Model.model_configurations
+            if group.configuration_name != "Reset Allarme"
+        ]
+    elif reason == "unusable":
+        command.configuration.type = "int"
+        command.configuration.mappings = {}
+    elif reason == "disabled":
+        command.configuration.enabled = False
+    else:
+        command.configuration.visible = False
+    catalogue = decode_model_features(stove.Model, stove.SensorSetTypeId).features
+    writer = AsyncMock()
+
+    # 2. Ordinary source preparation and composition must preserve that restriction.
+    prepared = prepare_features(
+        catalogue, StoveFeatures(), connected=lambda: True, write=writer
+    )
+    join_prepared_features(
+        catalogue,
+        prepared,
+        ConfiguredFeatures(),
+        source="ble",
+        active_source=lambda: "ble",
+    )
+
+    # 3. No command is fabricated, including when a declaration remains unavailable.
+    if reason in ("missing", "unusable"):
+        assert not catalogue.actions
+    assert not prepared.actions[0].operation.available
+    with pytest.raises(FeatureUnavailable):
+        await prepared.actions[0].operation.invoke()
+    writer.assert_not_awaited()
+
+
+async def test_prepared_actions_retain_identity_and_never_reroute_failure():
+    """The typed action boundary must preserve one consumer and never replay an uncertain selected request."""
+    # 1. Two caller-named sources implement the same declared action.
+    definition = FEATURES["alarm_reset"]
+    declaration = ResolvedFeature(
+        UnavailableAction(definition), "alarm_reset", "existing-reset-id"
+    )
+    catalogue = StoveFeatures(actions=[declaration])
+    resources = ConfiguredFeatures()
+    active = "first"
+    sources = {}
+    for name in ("first", "second"):
+        source = Mock(definition=definition, supported=True, available=True)
+        source.invoke = AsyncMock()
+        sources[name] = source
+        join_prepared_features(
+            catalogue,
+            StoveFeatures(actions=[ResolvedFeature(source, "reset-source")]),
+            resources,
+            source=name,
+            active_source=lambda: active,
+        )
+    operation = catalogue.actions[0].operation
+    assert catalogue.actions[0].identity_suffix == "existing-reset-id"
+    assert resources.prepared_source("first").actions[0].operation is sources["first"]
+    assert resources.prepared_source("second").actions[0].operation is sources["second"]
+    await operation.invoke()
+    sources["first"].invoke.assert_awaited_once()
+
+    # 2. The selected source becomes uncertain while selection changes.
+    async def uncertain():
+        nonlocal active
+        active = "second"
+        raise TimeoutError("Uncertain action acknowledgment")
+
+    sources["first"].invoke.side_effect = uncertain
+    with pytest.raises(TimeoutError):
+        await operation.invoke()
+    sources["second"].invoke.assert_not_awaited()
+    assert catalogue.actions[0].operation is operation
+
+    # 3. Losing the declaration revokes the retained consumer instead of inventing support.
+    catalogue.actions.clear()
+    join_prepared_features(
+        catalogue,
+        StoveFeatures(actions=[ResolvedFeature(sources["second"], "reset-source")]),
+        resources,
+        source="second",
+        active_source=lambda: active,
+    )
+    assert not operation.available
+    with pytest.raises(FeatureUnavailable):
+        await operation.invoke()
 
 
 async def test_bound_settings_reject_lost_metadata_without_a_wire_command(
