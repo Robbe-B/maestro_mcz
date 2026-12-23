@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from homeassistant.components.climate import (
@@ -20,7 +21,7 @@ from .coordinator import MczAccountCoordinator, MczConfigEntry
 from .device import get_device_info
 from .entity import prevent_duplicate_unique_ids
 from .entity_description import StoveEntityDescription
-from .entity_setup import climate_features
+from .entity_setup import async_watch_features, climate_features
 from .maestro.features.climate import ClimateFeature, HeatingActivity
 from .maestro.stove import MaestroStove
 
@@ -156,6 +157,17 @@ async def async_setup_entry(
         Platform.CLIMATE, async_add_entities
     )
     coordinator = entry.runtime_data.coordinator
+
+    @callback
+    def add_eligible_features(
+        features: Sequence[tuple[str, ClimateFeature, StoveEntityDescription]],
+    ) -> None:
+        async_add_entities(
+            MczClimateEntity(coordinator, code, feature, description)
+            for code, feature, description in features
+        )
+
+    async_watch_features(entry, climate_features, add_eligible_features)
     entities = []
     for stove in coordinator.stoves.values():
         entities.extend(_create_stove_entities(coordinator, stove))

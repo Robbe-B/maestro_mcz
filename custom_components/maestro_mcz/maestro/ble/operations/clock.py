@@ -7,6 +7,7 @@ from ...features.catalogue import (
     ResolvedFeature,
     feature_instance_key,
     match_feature_entry,
+    take_retained,
 )
 from ...features.errors import FeatureUnavailable
 from ...features.types import Clock, ClockCapabilities
@@ -75,14 +76,14 @@ class BleClock(BleReading[datetime]):
             raise FeatureUnavailable("BLE clock has no complete current observation")
 
     async def set_value(self, value: datetime) -> None:
-        self._require_writable()
-        afternoon = self.afternoon
-        assert afternoon is not None
-        local = value.astimezone(self._timezone())
-        words = self._clock_binding.encode(local, afternoon)
-        await self._write(
-            self._clock_binding.write_address, words, validate=self._require_writable
-        )
+        def prepare() -> tuple[int, ...]:
+            self._require_writable()
+            afternoon = self.afternoon
+            assert afternoon is not None
+            local = value.astimezone(self._timezone())
+            return self._clock_binding.encode(local, afternoon)
+
+        await self._write(self._clock_binding.write_address, prepare)
 
 
 def prepare_clocks(
@@ -107,11 +108,10 @@ def prepare_clocks(
         )
         if declaration is None or declaration.clock is None:
             continue
-        clock = next((item for item in retained if item.binding == binding), None)
+        clock = take_retained(retained, lambda item: item.binding == binding)
         if clock is None:
             clock = BleClock(binding, connected, write, timezone, declaration.clock)
         else:
-            retained.remove(clock)
             clock._capabilities = declaration.clock
         prepared.append(
             ResolvedFeature(
@@ -121,4 +121,6 @@ def prepare_clocks(
                 clock=declaration.clock,
             )
         )
+    for clock in retained:
+        clock.invalidate()
     return prepared

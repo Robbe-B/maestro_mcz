@@ -4,8 +4,13 @@ from collections.abc import Sequence
 from enum import Enum, auto
 
 from ...const import M1_BOARD_TYPES
+from ..features.installation import (
+    InstallationFacts,
+    InstallationInput,
+    ModelRequirement,
+)
 from .binding_types import CloudFeatureBinding, StoveGeneration
-from .model_value_reader import is_feature_supported
+from .model_value_reader import installation_facts
 from .responses.model import (
     Model,
     ModelConfiguration,
@@ -86,7 +91,8 @@ class CloudModelMatcher:
 
     def find_group(self, group_name: str) -> ModelConfiguration | None:
         """Find a command group, ignoring case and surrounding whitespace."""
-        assert self.model is not None
+        if self.model is None:
+            return None
         assert self.model.model_configurations is not None
         return next(
             (
@@ -129,13 +135,57 @@ class CloudModelMatcher:
     def is_feature_supported(
         self, binding: CloudFeatureBinding, *, measured_temperature: bool | None = None
     ) -> bool:
-        """Check declared support through the cached Cloud response boundary."""
-        return is_feature_supported(
-            binding,
-            self.model.model_name if self.model is not None else None,
-            self.generation,
-            self.state,
-            measured_temperature=measured_temperature,
+        """Admit live operations only on confirmed normalized eligibility.
+
+        Restricted Cloud operations historically require a State snapshot even
+        for a model-only rule. Metadata decoding does not grant that live evidence.
+        """
+        if binding.installation_rule is not None and self.state is None:
+            return False
+        return (
+            self.requirement(
+                binding, measured_temperature=measured_temperature
+            ).evaluate(installation_facts(self.state, self.generation))
+            is True
+        )
+
+    def requirement(
+        self,
+        binding: CloudFeatureBinding,
+        *,
+        measured_temperature: bool | None = None,
+    ) -> ModelRequirement:
+        """Normalize Cloud model and selector declarations once for shared evaluation."""
+        rule = binding.installation_rule
+        if rule is None:
+            return ModelRequirement()
+        if isinstance(rule, dict):
+            rule = rule.get(self.generation)
+            if rule is None:
+                return ModelRequirement(False)
+        if rule.generation is not self.generation:
+            return ModelRequirement(False)
+        model_name = self.model.model_name if self.model is not None else None
+        support = (
+            None if model_name is None else rule.eligibility.supports_model(model_name)
+        )
+        measured = (
+            binding.requires_temperature_probe
+            if measured_temperature is None
+            else measured_temperature
+        )
+        accepted = (
+            rule.eligibility.measured_temperature_installations
+            if measured
+            else rule.eligibility.supported_installations
+        )
+        inputs: dict[str, InstallationInput] = {
+            "conf_imp": "heating_water",
+            "ingr_ntc3": "domestic_water",
+            "ingr_ntc2": "buffer",
+        }
+        return ModelRequirement(
+            support, inputs.get(rule.installation_sensor_get_name or ""), accepted
         )
 
     def model_support(self, binding: CloudFeatureBinding) -> bool | None:
@@ -144,28 +194,7 @@ class CloudModelMatcher:
         A true result establishes only the model description, never an implemented
         reading, command or current permission.
         """
-        rule = binding.installation_rule
-        if rule is None:
-            return True
-        if isinstance(rule, dict):
-            rule = rule.get(self.generation)
-            if rule is None:
-                return False
-        if rule.generation is not self.generation:
-            return False
-        model_name = self.model.model_name if self.model is not None else None
-        if model_name is None:
-            return None
-        if not rule.eligibility.supports_model(model_name):
-            return False
-        installations = (
-            rule.eligibility.measured_temperature_installations
-            if binding.requires_temperature_probe
-            else rule.eligibility.supported_installations
-        )
-        if installations is None:
-            return True
-        return None if installations else False
+        return self.requirement(binding).evaluate(InstallationFacts())
 
     def match_first[T: CloudFeatureBinding](
         self, bindings: Sequence[T]

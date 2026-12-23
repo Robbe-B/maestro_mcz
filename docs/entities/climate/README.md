@@ -51,7 +51,9 @@ stale observations make the control unavailable rather than guessing its power.
 Other temperature probes are not substituted for the installation's room temperature.
 Heat waits until the stove is fully off. After a power request, another power change
 waits for a fresh report confirming the first request. An acknowledgement alone is
-not enough. Alarm and service states do not establish a safe heating-power state.
+not enough. Reconnecting Bluetooth also ends that wait, but a new power request
+still needs a fresh report from the stove. Nothing is retried automatically.
+Alarm and service states do not establish a safe heating-power state.
 
 Available when your model provides a power control. A room target and presets appear
 only with valid limits or choices. Older M1 stoves also need a recognized firmware

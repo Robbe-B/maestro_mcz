@@ -58,22 +58,3 @@ class InstallationSupport:
             isinstance(model_name, str)
             and self.model_keyword.casefold() in model_name.casefold()
         )
-
-    def supports(
-        self,
-        model_name: str | None,
-        installation: int | None,
-        *,
-        measured_temperature: bool = False,
-    ) -> bool:
-        """Check model and installation details; missing facts do not grant support."""
-        if not self.supports_model(model_name):
-            return False
-        allowed = (
-            self.measured_temperature_installations
-            if measured_temperature
-            else self.supported_installations
-        )
-        return allowed is None or (
-            type(installation) is int and installation in allowed
-        )

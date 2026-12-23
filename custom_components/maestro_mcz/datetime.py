@@ -1,5 +1,6 @@
 """Adapt semantic stove clock readings and actions to Home Assistant."""
 
+from collections.abc import Sequence
 from datetime import datetime
 
 from homeassistant.components.datetime import DateTimeEntity
@@ -12,7 +13,7 @@ from .coordinator import MczAccountCoordinator, MczConfigEntry
 from .device import get_device_info
 from .entity import prevent_duplicate_unique_ids
 from .entity_description import StoveEntityDescription
-from .entity_setup import clock_features
+from .entity_setup import async_watch_features, clock_features
 from .maestro.features.types import Clock
 from .maestro.stove import MaestroStove
 
@@ -82,6 +83,17 @@ async def async_setup_entry(
         Platform.DATETIME, async_add_entities
     )
     coordinator = entry.runtime_data.coordinator
+
+    @callback
+    def add_eligible_features(
+        features: Sequence[tuple[str, Clock, StoveEntityDescription]],
+    ) -> None:
+        async_add_entities(
+            MczDateTimeEntity(coordinator, code, feature, description)
+            for code, feature, description in features
+        )
+
+    async_watch_features(entry, clock_features, add_eligible_features)
     async_add_entities(
         entity
         for stove in coordinator.stoves.values()

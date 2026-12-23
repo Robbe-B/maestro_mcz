@@ -1,5 +1,6 @@
 """Present resolved boolean stove settings in Home Assistant."""
 
+from collections.abc import Sequence
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
@@ -12,7 +13,7 @@ from .coordinator import MczAccountCoordinator, MczConfigEntry
 from .device import get_device_info
 from .entity import prevent_duplicate_unique_ids
 from .entity_description import StoveEntityDescription
-from .entity_setup import switch_features
+from .entity_setup import async_watch_features, switch_features
 from .maestro.features.types import Setting
 from .maestro.stove import MaestroStove
 
@@ -79,6 +80,17 @@ async def async_setup_entry(
         Platform.SWITCH, async_add_entities
     )
     coordinator = entry.runtime_data.coordinator
+
+    @callback
+    def add_eligible_features(
+        features: Sequence[tuple[str, Setting[bool], StoveEntityDescription]],
+    ) -> None:
+        async_add_entities(
+            MczSwitchEntity(coordinator, code, feature, description)
+            for code, feature, description in features
+        )
+
+    async_watch_features(entry, switch_features, add_eligible_features)
     async_add_entities(
         entity
         for stove in coordinator.stoves.values()

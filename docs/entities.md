@@ -58,8 +58,9 @@ room-temperature target and supported presets in one entity.
 ## AIR controls
 
 [Fan 1, Fan 2 and Fan 3](entities/fans/README.md) control the room-air fans your model
-provides. Each installed fan is a separate fan entity. Supported speeds and
-presets can change with the stove's operating mode.
+provides. Each installed fan is a separate fan entity. The allowed speed range and
+presets can change with the stove's operating mode. See the fan guide's
+[availability notes](entities/fans/README.md#availability) for startup and connection behavior.
 
 ## HYDRO controls
 

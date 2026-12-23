@@ -145,8 +145,7 @@ async def test_identity_read_uses_verified_low_byte_first_serial_words(
     client.read_registers = AsyncMock(return_value=words)
     client.disconnect = AsyncMock()
     # 2. Run the normal temporary connection owner, including its dedicated serial reader.
-    with patch.object(identity_controller, "MczBleClient", return_value=client):
-        result = await identity_controller.async_identify_stove(ble_device)
+    result = await identity_controller.async_identify_stove(ble_device, client=client)
     # 3. Only the identity register block was read and the physical connection was released.
     assert result == serial
     client.connect.assert_awaited_once_with(ble_device)
@@ -168,11 +167,8 @@ async def test_invalid_identity_never_survives_as_a_successful_connection(
     client.read_registers = AsyncMock(return_value=words)
     client.disconnect = AsyncMock()
     # 2. No malformed result can become a plausible physical identity.
-    with (
-        patch.object(identity_controller, "MczBleClient", return_value=client),
-        pytest.raises(MczBleProtocolError, match="serial"),
-    ):
-        await identity_controller.async_identify_stove(ble_device)
+    with pytest.raises(MczBleProtocolError, match="serial"):
+        await identity_controller.async_identify_stove(ble_device, client=client)
     # 3. Identity failure never leaves a BLE connection suppressing Cloud updates.
     client.disconnect.assert_awaited_once()
 
@@ -193,14 +189,13 @@ async def test_cancelled_identity_check_releases_temporary_client(ble_device, st
 
     getattr(client, stage).side_effect = hang
     # 2. Cancel the actual identity owner, not a flow-level replacement.
-    with patch.object(identity_controller, "MczBleClient", return_value=client):
-        identifying = asyncio.create_task(
-            identity_controller.async_identify_stove(ble_device)
-        )
-        await started.wait()
-        identifying.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await identifying
+    identifying = asyncio.create_task(
+        identity_controller.async_identify_stove(ble_device, client=client)
+    )
+    await started.wait()
+    identifying.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await identifying
     # 3. Cleanup ran even if connect never returned a ready session.
     client.disconnect.assert_awaited_once()
 

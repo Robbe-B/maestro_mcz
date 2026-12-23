@@ -6,6 +6,7 @@ from ...features.catalogue import (
     ResolvedFeature,
     feature_instance_key,
     match_feature_entry,
+    take_retained,
 )
 from ...features.errors import FeatureUnavailable
 from ...features.installation import ModelRequirement
@@ -34,43 +35,61 @@ class BleSetting[T](BleReading[T]):
         self._write_address = binding.write_address
         self._write = write
         self._encode = binding.encode
+        self._enabled: Callable[[], bool] = lambda: True
 
     @property
     def writable(self) -> bool:
-        return self.available
+        return self.available and self._enabled()
 
-    def _command_validation(self) -> Callable[[], None] | None:
-        return None
-
-    async def set_value(self, value: T) -> None:
+    def _prepare_value(self, value: T) -> int:
         if not self.writable:
             raise FeatureUnavailable("BLE setting has no current observation")
         word = self._encode(value)
         if type(word) is not int or not 0 <= word <= 0xFFFF:
             raise FeatureUnavailable("The encoded command must be an unsigned BLE word")
-        validate = self._command_validation()
-        if validate is None:
-            await self._write(self._write_address, word)
-        else:
-            await self._write(self._write_address, word, validate=validate)
+        return word
+
+    async def set_value(self, value: T) -> None:
+        await self._write(self._write_address, lambda: self._prepare_value(value))
 
 
 def prepare_boolean_settings(
     bindings: Sequence[BleSettingBinding[bool]],
     connected: Callable[[], bool],
     write: BleRegisterWrite,
+    declarations: Sequence[ResolvedFeature[Setting[bool]]],
     previous: Iterable[Setting[bool]],
 ) -> list[BleSetting[bool]]:
     """Attach implemented commands to retained BLE observations, without model inference."""
     retained = [item for item in previous if isinstance(item, BleSetting)]
     prepared: list[BleSetting[bool]] = []
+    consumed: set[int] = set()
     for binding in bindings:
-        setting: BleSetting[bool] | None = next(
-            (item for item in retained if item.binding == binding), None
+        setting: BleSetting[bool] | None = take_retained(
+            retained, lambda item: item.binding == binding
         )
-        if setting is not None:
-            retained.remove(setting)
-        prepared.append(setting or BleSetting(binding, connected, write))
+        if setting is None:
+            setting = BleSetting(binding, connected, write)
+        declaration = match_feature_entry(
+            declarations,
+            feature_instance_key(
+                binding.feature, binding.presentation_key, binding.identity_suffix
+            ),
+            consumed,
+        )
+        setting.requirement = (
+            declaration.requirement
+            if declaration is not None
+            else ModelRequirement(False)
+        )
+        setting._enabled = (
+            declaration.setting_enabled or (lambda: True)
+            if declaration is not None
+            else lambda: False
+        )
+        prepared.append(setting)
+    for setting in retained:
+        setting.invalidate()
     return prepared
 
 
@@ -85,7 +104,6 @@ class BleNumericSetting(BleSetting[float]):
         bounds: Callable[[], NumericRange | None],
     ) -> None:
         self._bounds = bounds
-        self._enabled: Callable[[], bool] = lambda: True
         super().__init__(binding, connected, write)
 
     @property
@@ -96,26 +114,9 @@ class BleNumericSetting(BleSetting[float]):
     def available(self) -> bool:
         return super().available and self.bounds is not None
 
-    @property
-    def writable(self) -> bool:
-        return super().writable and self._enabled()
-
-    async def set_value(self, value: float) -> None:
+    def _prepare_value(self, value: float) -> int:
         validate_numeric_value(value, self.bounds)
-        await super().set_value(value)
-
-    def _command_validation(self) -> Callable[[], None] | None:
-        if self.requirement.installations is None:
-            return None
-        bounds = self.bounds
-
-        def validate() -> None:
-            if not self.writable or self.bounds != bounds:
-                raise FeatureUnavailable(
-                    "BLE setting permission changed before admission"
-                )
-
-        return validate
+        return super()._prepare_value(value)
 
 
 def prepare_numeric_settings(
@@ -130,7 +131,7 @@ def prepare_numeric_settings(
     prepared: list[BleNumericSetting] = []
     consumed: set[int] = set()
     for binding in bindings:
-        setting = next((item for item in retained if item.binding == binding), None)
+        setting = take_retained(retained, lambda item: item.binding == binding)
         declaration = match_feature_entry(
             declarations,
             feature_instance_key(
@@ -151,7 +152,6 @@ def prepare_numeric_settings(
         if setting is None:
             setting = BleNumericSetting(binding, connected, write, read_bounds)
         else:
-            retained.remove(setting)
             setting._bounds = read_bounds
         setting.requirement = (
             declaration.requirement
@@ -164,6 +164,8 @@ def prepare_numeric_settings(
             else lambda: False
         )
         prepared.append(setting)
+    for setting in retained:
+        setting.invalidate()
     return prepared
 
 
@@ -189,9 +191,9 @@ class BleChoiceSetting(BleSetting[str]):
         value = self.data.read(self.binding)
         return super().available and value is not None and value in self.options
 
-    async def set_value(self, value: str) -> None:
+    def _prepare_value(self, value: str) -> int:
         validate_choice_value(value, self.options)
-        await super().set_value(value)
+        return super()._prepare_value(value)
 
 
 def prepare_choice_settings(
@@ -206,7 +208,7 @@ def prepare_choice_settings(
     prepared: list[BleChoiceSetting] = []
     consumed: set[int] = set()
     for binding in bindings:
-        setting = next((item for item in retained if item.binding == binding), None)
+        setting = take_retained(retained, lambda item: item.binding == binding)
         declaration = match_feature_entry(
             declarations,
             feature_instance_key(
@@ -227,7 +229,18 @@ def prepare_choice_settings(
         if setting is None:
             setting = BleChoiceSetting(binding, connected, write, read_options)
         else:
-            retained.remove(setting)
             setting._options = read_options
+        setting.requirement = (
+            declaration.requirement
+            if declaration is not None
+            else ModelRequirement(False)
+        )
+        setting._enabled = (
+            declaration.setting_enabled or (lambda: True)
+            if declaration is not None
+            else lambda: False
+        )
         prepared.append(setting)
+    for setting in retained:
+        setting.invalidate()
     return prepared

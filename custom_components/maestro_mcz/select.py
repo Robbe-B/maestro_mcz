@@ -1,5 +1,7 @@
 """Present resolved stove choices without interpreting Cloud model mappings."""
 
+from collections.abc import Sequence
+
 from homeassistant.components.select import SelectEntity
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
@@ -10,7 +12,7 @@ from .coordinator import MczAccountCoordinator, MczConfigEntry
 from .device import get_device_info
 from .entity import prevent_duplicate_unique_ids
 from .entity_description import StoveEntityDescription
-from .entity_setup import choice_features
+from .entity_setup import async_watch_features, choice_features
 from .maestro.features.types import ChoiceSetting
 from .maestro.stove import MaestroStove
 
@@ -74,6 +76,17 @@ async def async_setup_entry(
         Platform.SELECT, async_add_entities
     )
     coordinator = entry.runtime_data.coordinator
+
+    @callback
+    def add_eligible_features(
+        features: Sequence[tuple[str, ChoiceSetting, StoveEntityDescription]],
+    ) -> None:
+        async_add_entities(
+            MczSelectEntity(coordinator, code, feature, description)
+            for code, feature, description in features
+        )
+
+    async_watch_features(entry, choice_features, add_eligible_features)
     async_add_entities(
         entity
         for stove in coordinator.stoves.values()

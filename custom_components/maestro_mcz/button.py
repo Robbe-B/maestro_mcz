@@ -1,8 +1,11 @@
 """Present semantic stove actions, including synchronization of the stove clock."""
 
+from collections.abc import Sequence
+from functools import partial
+
 from homeassistant.components.button import ButtonEntity
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
@@ -11,7 +14,7 @@ from .coordinator import MczAccountCoordinator, MczConfigEntry
 from .device import get_device_info
 from .entity import prevent_duplicate_unique_ids
 from .entity_description import StoveEntityDescription
-from .entity_setup import action_features, clock_features
+from .entity_setup import action_features, async_watch_features, clock_features
 from .maestro.features.types import Action, Clock
 from .maestro.stove import MaestroStove
 
@@ -97,6 +100,29 @@ async def async_setup_entry(
         Platform.BUTTON, async_add_entities
     )
     coordinator = entry.runtime_data.coordinator
+
+    @callback
+    def add_eligible_actions(
+        features: Sequence[tuple[str, Action, StoveEntityDescription]],
+    ) -> None:
+        async_add_entities(
+            MczButtonEntity(coordinator, code, feature, description)
+            for code, feature, description in features
+        )
+
+    @callback
+    def add_eligible_clocks(
+        features: Sequence[tuple[str, Clock, StoveEntityDescription]],
+    ) -> None:
+        async_add_entities(
+            MczTimeSyncButtonEntity(coordinator, code, feature, description)
+            for code, feature, description in features
+        )
+
+    async_watch_features(entry, action_features, add_eligible_actions)
+    async_watch_features(
+        entry, partial(clock_features, synchronize=True), add_eligible_clocks
+    )
     entities: list[CoordinatorEntity[MczAccountCoordinator]] = []
     for stove in coordinator.stoves.values():
         entities.extend(_create_stove_entities(coordinator, stove))

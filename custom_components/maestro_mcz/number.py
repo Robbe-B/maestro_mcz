@@ -96,11 +96,6 @@ async def async_setup_entry(
         Platform.NUMBER, async_add_entities
     )
     coordinator = entry.runtime_data.coordinator
-    async_add_entities(
-        entity
-        for stove in coordinator.stoves.values()
-        for entity in _create_stove_entities(coordinator, stove)
-    )
 
     @callback
     def async_add_features(
@@ -112,6 +107,11 @@ async def async_setup_entry(
         )
 
     async_watch_features(entry, number_features, async_add_features)
+    async_add_entities(
+        entity
+        for stove in coordinator.stoves.values()
+        for entity in _create_stove_entities(coordinator, stove)
+    )
 
 
 def _create_stove_entities(

@@ -137,10 +137,6 @@ async def async_setup_entry(
         Platform.WATER_HEATER, async_add_entities
     )
     coordinator = entry.runtime_data.coordinator
-    initial_entities = []
-    for stove in coordinator.stoves.values():
-        initial_entities.extend(_create_stove_entities(coordinator, stove))
-    async_add_entities(initial_entities)
 
     @callback
     def add_eligible_features(
@@ -152,6 +148,10 @@ async def async_setup_entry(
         )
 
     async_watch_features(entry, water_heater_features, add_eligible_features)
+    initial_entities = []
+    for stove in coordinator.stoves.values():
+        initial_entities.extend(_create_stove_entities(coordinator, stove))
+    async_add_entities(initial_entities)
 
 
 def _create_stove_entities(

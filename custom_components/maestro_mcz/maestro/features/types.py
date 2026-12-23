@@ -1,7 +1,7 @@
 """Shared feature values, readings, settings and commands."""
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from math import isfinite
@@ -55,6 +55,7 @@ class CachedReading[T]:
     definition: FeatureDefinition
     read: Callable[[], T | None]
     is_available: Callable[[], bool]
+    read_raw_text: Callable[[], str | None] | None = field(default=None, kw_only=True)
     supported: ClassVar[bool] = True
 
     @property
@@ -67,6 +68,8 @@ class CachedReading[T]:
 
     @property
     def raw_text(self) -> str | None:
+        if self.read_raw_text is not None:
+            return self.read_raw_text()
         value = self.value
         return value if isinstance(value, str) else None
 

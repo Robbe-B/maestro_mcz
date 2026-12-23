@@ -1,5 +1,7 @@
 """Present read-only firmware metadata through ordinary physical stove features."""
 
+from collections.abc import Sequence
+
 from homeassistant.components.update import UpdateDeviceClass, UpdateEntity
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
@@ -10,7 +12,7 @@ from .coordinator import MczAccountCoordinator, MczConfigEntry
 from .device import get_device_info
 from .entity import prevent_duplicate_unique_ids
 from .entity_description import StoveEntityDescription
-from .entity_setup import update_features
+from .entity_setup import async_watch_features, update_features
 from .maestro.features.types import Reading
 from .maestro.features.updates import FirmwareInfo
 from .maestro.stove import MaestroStove
@@ -89,24 +91,22 @@ async def async_setup_entry(
         Platform.UPDATE, async_add_entities
     )
     coordinator = entry.runtime_data.coordinator
-    seen: set[int] = set()
-    initial = True
 
     @callback
-    def add_observed_features() -> None:
-        nonlocal initial
-        entities = []
-        for stove in coordinator.stoves.values():
-            for entity in _create_stove_entities(coordinator, stove):
-                if id(entity._feature) not in seen:
-                    seen.add(id(entity._feature))
-                    entities.append(entity)
-        if entities or initial:
-            async_add_entities(entities)
-        initial = False
+    def add_eligible_features(
+        features: Sequence[tuple[str, Reading[FirmwareInfo], StoveEntityDescription]],
+    ) -> None:
+        async_add_entities(
+            MczFirmwareUpdateEntity(coordinator, code, feature, description)
+            for code, feature, description in features
+        )
 
-    add_observed_features()
-    entry.async_on_unload(coordinator.async_add_listener(add_observed_features))
+    async_watch_features(entry, update_features, add_eligible_features)
+    async_add_entities(
+        entity
+        for stove in coordinator.stoves.values()
+        for entity in _create_stove_entities(coordinator, stove)
+    )
 
 
 def _create_stove_entities(

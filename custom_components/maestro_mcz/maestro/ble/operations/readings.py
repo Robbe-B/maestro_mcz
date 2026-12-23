@@ -7,6 +7,7 @@ from ...features.catalogue import (
     ResolvedFeature,
     feature_instance_key,
     match_feature_entry,
+    take_retained,
 )
 from ...features.installation import InstallationFacts, ModelRequirement
 from ...features.types import FeatureDefinition, Reading
@@ -74,7 +75,8 @@ class BleReading[T]:
     def definition(self) -> FeatureDefinition:
         return self.binding.feature
 
-    def invalidate(self) -> None:
+    def invalidate(self, *, new_session: bool = False) -> None:
+        """Drop live evidence, with confirmed session changes available to command owners."""
         self.data = BleData()
 
     @property
@@ -124,7 +126,11 @@ def prepare_readings[T, Operation: Reading[object]](
     data: BleData | None = None,
 ) -> list[BleReading[T]]:
     """Retain BLE cache owners across enumeration; information owns a separate freshness policy."""
-    retained = [item for item in previous if isinstance(item, BleReading)]
+    retained = [
+        item
+        for item in previous
+        if isinstance(item, BleReading) and item.is_information is information
+    ]
     prepared = []
     consumed: set[int] = set()
     for binding in bindings:
@@ -139,14 +145,12 @@ def prepare_readings[T, Operation: Reading[object]](
             )
             if declaration is None:
                 continue
-        reading = next((item for item in retained if item.binding == binding), None)
+        reading = take_retained(retained, lambda item: item.binding == binding)
         known = reading is not None
         if reading is None:
             reading = BleReading(
                 binding, connected, max_age=None if information else READING_MAX_AGE
             )
-        else:
-            retained.remove(reading)
         if declaration is not None:
             reading.requirement = declaration.requirement
         if data is not None:
@@ -154,9 +158,11 @@ def prepare_readings[T, Operation: Reading[object]](
         if (
             declaration is not None
             and not known
-            and not declaration.operation.supported
+            and not declaration.operation.available
             and not reading.available
         ):
             continue
         prepared.append(reading)
+    for reading in retained:
+        reading.invalidate()
     return prepared

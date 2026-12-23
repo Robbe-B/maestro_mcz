@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
@@ -17,6 +19,7 @@ from .device import get_device_info
 from .entity import prevent_duplicate_unique_ids
 from .entity_description import StoveEntityDescription
 from .entity_setup import (
+    async_watch_features,
     consumption_feature,
     sensor_features,
     system_info_features,
@@ -161,46 +164,51 @@ async def async_setup_entry(
         Platform.SENSOR, async_add_entities
     )
     coordinator: MczAccountCoordinator = entry.runtime_data.coordinator
-    discovered_system_info: set[tuple[str, str]] = set()
-    entities = []
-    discovered_readings: set[tuple[str, str]] = set()
-    for stove in coordinator.stoves.values():
-        entities.extend(_create_stove_entities(coordinator, stove))
-        discovered_readings.update(
-            (stove.UniqueCode, description.identity_suffix)
-            for _, description in sensor_features(coordinator, stove)
-        )
-    entities.extend(_get_new_system_info_entities(coordinator, discovered_system_info))
-    async_add_entities(entities)
 
     @callback
-    def async_discover_system_info() -> None:
-        """Add each text diagnostic once when the stove first reports its value."""
-        new_entities: list[SensorEntity] = list(
-            _get_new_system_info_entities(coordinator, discovered_system_info)
+    def add_eligible_readings(
+        features: Sequence[tuple[str, SensorReading, StoveEntityDescription]],
+    ) -> None:
+        async_add_entities(
+            MczSensorEntity(coordinator, code, feature, description)
+            for code, feature, description in features
         )
-        for stove in coordinator.stoves.values():
-            for feature, description in sensor_features(coordinator, stove):
-                identity = (stove.UniqueCode, description.identity_suffix)
-                if identity not in discovered_readings:
-                    discovered_readings.add(identity)
-                    new_entities.append(
-                        MczSensorEntity(
-                            coordinator, stove.UniqueCode, feature, description
-                        )
-                    )
-        if new_entities:
-            async_add_entities(new_entities)
 
-    entry.async_on_unload(coordinator.async_add_listener(async_discover_system_info))
+    @callback
+    def add_eligible_information(
+        features: Sequence[tuple[str, SensorReading, StoveEntityDescription]],
+    ) -> None:
+        async_add_entities(
+            MczSystemInfoSensor(coordinator, code, feature, description)
+            for code, feature, description in features
+        )
+
+    async_watch_features(entry, sensor_features, add_eligible_readings)
+    async_watch_features(entry, system_info_features, add_eligible_information)
+    async_add_entities(
+        entity
+        for stove in coordinator.stoves.values()
+        for entity in _create_stove_entities(coordinator, stove)
+    )
 
     discovered: set[str] = set()
+    subscribed: set[str] = set()
 
     @callback
     def async_discover_consumption() -> None:
         """Add a sensor when a stove first provides a valid yesterday reading."""
         new_entities = []
         for unique_code, history in coordinator.consumption_coordinators.items():
+            if unique_code not in subscribed:
+                subscribed.add(unique_code)
+                entry.async_on_unload(
+                    history.async_add_listener(async_discover_consumption)
+                )
+                entry.async_create_background_task(
+                    hass,
+                    history.async_refresh(),
+                    name=f"{history.name} initial refresh",
+                )
             feature, description = consumption_feature(history, coordinator)
             if (
                 unique_code not in discovered
@@ -216,31 +224,8 @@ async def async_setup_entry(
         if new_entities:
             async_add_entities(new_entities)
 
-    for history in coordinator.consumption_coordinators.values():
-        entry.async_on_unload(history.async_add_listener(async_discover_consumption))
-        entry.async_create_background_task(
-            hass,
-            history.async_refresh(),
-            name=f"{history.name} initial refresh",
-        )
-
-
-def _get_new_system_info_entities(
-    coordinator: MczAccountCoordinator,
-    discovered: set[tuple[str, str]],
-) -> list[MczSystemInfoSensor]:
-    """Discover text diagnostics without duplicating existing stove entities."""
-    entities = []
-    for stove in coordinator.stoves.values():
-        for feature, description in system_info_features(coordinator, stove):
-            identity = (stove.UniqueCode, description.identity_suffix)
-            if identity in discovered:
-                continue
-            discovered.add(identity)
-            entities.append(
-                MczSystemInfoSensor(coordinator, stove.UniqueCode, feature, description)
-            )
-    return entities
+    entry.async_on_unload(coordinator.async_add_listener(async_discover_consumption))
+    async_discover_consumption()
 
 
 def _create_stove_entities(
@@ -252,5 +237,9 @@ def _create_stove_entities(
     entities.extend(
         MczSensorEntity(coordinator, stove.UniqueCode, feature, description)
         for feature, description in sensor_features(coordinator, stove)
+    )
+    entities.extend(
+        MczSystemInfoSensor(coordinator, stove.UniqueCode, feature, description)
+        for feature, description in system_info_features(coordinator, stove)
     )
     return entities

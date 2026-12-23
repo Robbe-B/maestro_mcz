@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 
-from ...features.catalogue import ResolvedFeature
+from ...features.catalogue import ResolvedFeature, take_retained
 from ...features.climate import (
     ClimateCapabilities,
     ClimateFeature,
@@ -30,8 +30,9 @@ class BleClimateFeature(BleReading[float]):
     """Keep actual observations separate from acknowledged power and setting requests.
 
     Power is a toggle: dispatch rechecks its permission under the connection lock,
-    and another toggle waits until a later observation confirms the requested state.
-    Acknowledgements do not predict ignition, shutdown or the selected mode.
+    and another toggle waits until a later observation confirms the requested state
+    or a new verified session replaces the old one. Routine cache invalidation
+    does not establish a new session. Acknowledgements never predict stove state.
     """
 
     def __init__(
@@ -46,6 +47,11 @@ class BleClimateFeature(BleReading[float]):
         super().__init__(binding, connected)
         self._write = write
         self.capabilities = capabilities
+
+    def invalidate(self, *, new_session: bool = False) -> None:
+        super().invalidate(new_session=new_session)
+        if new_session:
+            self._power_request = None
 
     @property
     def data(self) -> BleData:
@@ -153,22 +159,34 @@ class BleClimateFeature(BleReading[float]):
         return True
 
     async def set_target_temperature(self, temperature: float) -> bool:
-        limits = self.capabilities.target_temperature_range
-        validate_numeric_value(
-            temperature, NumericRange(*limits) if limits is not None else None
-        )
-        self._require_available()
         target = self._target()
         if target is None:
             raise FeatureUnavailable("The declared target has no BLE implementation")
-        await self._write(target.write_address, target.encode(temperature))
+
+        def prepare() -> int:
+            self._require_available()
+            if self._target() != target:
+                raise FeatureUnavailable(
+                    "The selected room target changed before admission"
+                )
+            limits = self.capabilities.target_temperature_range
+            validate_numeric_value(
+                temperature, NumericRange(*limits) if limits is not None else None
+            )
+            return target.encode(temperature)
+
+        await self._write(target.write_address, prepare)
         return True
 
     async def set_preset(self, preset: str) -> bool:
-        validate_choice_value(preset, self.capabilities.presets or ())
-        self._require_available()
         mode = self._climate_binding.mode
-        await self._write(mode.write_address, mode.encode(preset))
+
+        def prepare() -> int:
+            self._require_available()
+            validate_choice_value(preset, self.capabilities.presets or ())
+            return mode.encode(preset)
+
+        await self._write(mode.write_address, prepare)
         return True
 
 
@@ -195,11 +213,10 @@ def prepare_climates(
         )
         if binding is None:
             continue
-        climate = next((item for item in retained if item.binding == binding), None)
+        climate = take_retained(retained, lambda item: item.binding == binding)
         if climate is None:
             climate = BleClimateFeature(binding, connected, write, declaration.climate)
         else:
-            retained.remove(climate)
             climate.capabilities = declaration.climate
         prepared.append(
             ResolvedFeature(

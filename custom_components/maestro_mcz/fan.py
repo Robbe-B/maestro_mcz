@@ -1,6 +1,7 @@
 """Present semantic fan controls as Home Assistant percentages and presets."""
 
 import math
+from collections.abc import Sequence
 from typing import Any
 
 from homeassistant.components.fan import FanEntity, FanEntityFeature
@@ -17,7 +18,7 @@ from .coordinator import MczAccountCoordinator, MczConfigEntry
 from .device import get_device_info
 from .entity import prevent_duplicate_unique_ids
 from .entity_description import StoveEntityDescription
-from .entity_setup import fan_features
+from .entity_setup import async_watch_features, fan_features
 from .maestro.features.fan import Fan
 from .maestro.stove import MaestroStove
 
@@ -156,6 +157,17 @@ async def async_setup_entry(
     """Set up fan entities from a config entry."""
     async_add_entities = prevent_duplicate_unique_ids(Platform.FAN, async_add_entities)
     coordinator = entry.runtime_data.coordinator
+
+    @callback
+    def add_eligible_features(
+        features: Sequence[tuple[str, Fan, StoveEntityDescription]],
+    ) -> None:
+        async_add_entities(
+            MczFanEntity(coordinator, code, feature, description)
+            for code, feature, description in features
+        )
+
+    async_watch_features(entry, fan_features, add_eligible_features)
     entities = []
     for stove in coordinator.stoves.values():
         entities.extend(_create_stove_entities(coordinator, stove))

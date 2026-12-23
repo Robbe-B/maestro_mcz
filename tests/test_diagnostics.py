@@ -191,6 +191,7 @@ async def test_diagnostics_keeps_two_stoves_with_the_same_display_name(
     await second_stove.async_init()
     await second_stove.refresh()
     coordinator._account._stoves[second_stove.UniqueCode] = second_stove
+    coordinator.reconcile_features()
 
     # 2. Download their shared account report.
     report = await async_get_config_entry_diagnostics(hass, entry)

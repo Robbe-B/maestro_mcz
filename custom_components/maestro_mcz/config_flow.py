@@ -45,7 +45,14 @@ from .const import (
     PREVIEW_BLE_PAIRING,
     BleConnectionPreference,
 )
-from .coordinator import MczRuntimeData
+from .coordinator import (
+    BlePairingConnection,
+    MczRuntimeData,
+    async_close_ble_pairing,
+    ble_address_owned,
+    ble_pairing_connections,
+)
+from .maestro.ble.ble_client import MczBleClient
 from .maestro.ble.controller.controller import async_identify_stove
 from .maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
@@ -139,6 +146,7 @@ class MCZConfigFlow(ConfigFlow, domain=DOMAIN):
         self._ble_match: tuple[str, str] | None = None
         self._ble_unsubscribe: Callable[[], None] | None = None
         self._ble_connection_preference = BleConnectionPreference.CLOUD_ONLY
+        self._ble_connection: BlePairingConnection | None = None
 
     @staticmethod
     @callback
@@ -152,6 +160,13 @@ class MCZConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._ble_unsubscribe is not None:
             self._ble_unsubscribe()
             self._ble_unsubscribe = None
+        if self._ble_connection is not None:
+            self.hass.async_create_background_task(
+                async_close_ble_pairing(
+                    self.hass, self._ble_address.casefold(), self._ble_connection
+                ),
+                "maestro_mcz temporary BLE cleanup",
+            )
         super().async_remove()
 
     async def _async_ble_preview_toggled(
@@ -530,6 +545,15 @@ class MCZConfigFlow(ConfigFlow, domain=DOMAIN):
         if not node.model_id or not node.sensor_set_type_id:
             return "ble_invalid_metadata"
         try:
+            address = self._ble_address.casefold()
+            connections = ble_pairing_connections(self.hass)
+            if (previous := connections.get(address)) is not None:
+                if previous.task is not None and not previous.task.done():
+                    return "ble_in_progress"
+                if not await async_close_ble_pairing(self.hass, address, previous):
+                    return "ble_pairing_failed"
+            if ble_address_owned(self.hass, address):
+                return "ble_pairing_failed"
             model = await self._ble_cloud_controller().get_stove_model_for_stove(
                 node.model_id, node.name or node.unique_code or ""
             )
@@ -559,7 +583,20 @@ class MCZConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             if device is None:
                 return "ble_not_available"
-            serial = await async_identify_stove(device)
+            if ble_address_owned(self.hass, address):
+                return "ble_pairing_failed"
+            connection = self._ble_connection = BlePairingConnection(
+                MczBleClient(), asyncio.current_task()
+            )
+            connections[address] = connection
+            try:
+                serial = await async_identify_stove(device, client=connection.client)
+            finally:
+                if (
+                    not connection.client.owns_connection
+                    and connections.get(address) is connection
+                ):
+                    del connections[address]
         except MaestroAuthenticationException:
             return "ble_invalid_auth"
         except MaestroConnectionException:

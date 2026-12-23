@@ -154,7 +154,9 @@ def async_watch_binary_features(
     async_watch_features(entry, binary_features, async_add_features)
 
 
-def async_watch_features[T: Reading[object] | WaterHeater](
+def async_watch_features[
+    T: Reading[object] | Action | Fan | ClimateFeature | WaterHeater
+](
     entry: MczConfigEntry,
     features: Callable[
         [MczAccountCoordinator, MaestroStove],
@@ -164,7 +166,12 @@ def async_watch_features[T: Reading[object] | WaterHeater](
         [Sequence[tuple[str, T, StoveEntityDescription]]], None
     ],
 ) -> None:
-    """Present newly eligible declarations through the platform's existing ID guard."""
+    """Track later declarations through the platform's existing unique-ID guard.
+
+    Register immediately before emitting the initial entities, without awaiting
+    between those steps. The snapshot and listener registration are synchronous,
+    so a publication triggered by initial entity addition cannot be missed.
+    """
     coordinator = entry.runtime_data.coordinator
     known = {
         (

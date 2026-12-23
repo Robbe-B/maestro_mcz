@@ -1,7 +1,7 @@
 """Join prepared semantic operations without knowing their acquisition or transport."""
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .features.catalogue import (
     FeatureInstanceKey,
@@ -9,6 +9,7 @@ from .features.catalogue import (
     StoveFeatures,
     feature_instance_key,
     match_feature_entry,
+    matches_feature_instance,
 )
 from .features.climate import ClimateCapabilities, ClimateFeature, ClimateState
 from .features.errors import FeatureUnavailable
@@ -23,6 +24,7 @@ from .features.types import (
     ChoiceSetting,
     Clock,
     FeatureDefinition,
+    FeatureValue,
     NumericRange,
     NumericSetting,
     Reading,
@@ -37,9 +39,11 @@ class ComposedAction:
     """Select one prepared action without replaying or inferring its outcome."""
 
     def __init__(
-        self, definition: FeatureDefinition, selected: Callable[[], Action | None]
+        self,
+        declaration: Callable[[], ResolvedFeature[Action]],
+        selected: Callable[[], Action | None],
     ) -> None:
-        self.definition = definition
+        self.definition = declaration().operation.definition
         self._selected = selected
 
     @property
@@ -59,7 +63,7 @@ class ComposedAction:
         await source.invoke()
 
 
-def compose_reading[T](
+def _reading[T](
     definition: FeatureDefinition, selected: Callable[[], Reading[T] | None]
 ) -> CachedReading[T]:
     """Adapt only the selected prepared source; unknown never falls through to another."""
@@ -70,20 +74,44 @@ def compose_reading[T](
 
     def value() -> T | None:
         source = selected()
-        return (
-            source.value
-            if source is not None and source.supported and source.available
-            else None
-        )
+        # The owner decides whether unavailable evidence still has a cached value.
+        return source.value if source is not None and source.supported else None
 
     return CachedReading(definition, value, available)
 
 
-def compose_setting[T](
+def compose_reading[T](
+    declaration: Callable[[], ResolvedFeature[Reading[T]]],
+    selected: Callable[[], Reading[T] | None],
+) -> CachedReading[T]:
+    """Prepare a reading consumer without changing its source declaration."""
+    return _reading(declaration().operation.definition, selected)
+
+
+def compose_sensor_reading(
+    declaration: Callable[[], ResolvedFeature[SensorReading]],
+    selected: Callable[[], SensorReading | None],
+) -> CachedReading[FeatureValue]:
+    """Preserve the scalar/text reading contract without weakening family types."""
+    reading = _reading(declaration().operation.definition, selected)
+
+    def raw_text() -> str | None:
+        source = selected()
+        return source.raw_text if source is not None and source.supported else None
+
+    return CachedReading(
+        reading.definition,
+        reading.read,
+        reading.is_available,
+        read_raw_text=raw_text,
+    )
+
+
+def _setting[T](
     definition: FeatureDefinition, selected: Callable[[], Setting[T] | None]
 ) -> CachedSetting[T]:
     """Capture one selected command implementation and never reroute an uncertain write."""
-    reading = compose_reading(definition, selected)
+    reading = _reading(definition, selected)
 
     def writable() -> bool:
         source = selected()
@@ -100,15 +128,25 @@ def compose_setting[T](
     )
 
 
+def compose_setting[T](
+    declaration: Callable[[], ResolvedFeature[Setting[T]]],
+    selected: Callable[[], Setting[T] | None],
+) -> CachedSetting[T]:
+    """Prepare one selected command path over its independent declaration."""
+    return _setting(declaration().operation.definition, selected)
+
+
 def compose_choice(
-    definition: FeatureDefinition, selected: Callable[[], ChoiceSetting | None]
+    declaration: Callable[[], ResolvedFeature[ChoiceSetting]],
+    selected: Callable[[], ChoiceSetting | None],
 ) -> CachedChoiceSetting:
-    """Preserve the selected source's choice metadata without adding transport policy."""
-    setting = compose_setting(definition, selected)
+    """Keep declared choices during unavailable or source-free recovery phases."""
+    definition = declaration().operation.definition
+    setting = _setting(definition, selected)
 
     def options() -> tuple[str, ...]:
-        source = selected()
-        return source.options if source is not None else ()
+        capabilities = declaration().choices
+        return capabilities.options if capabilities is not None else ()
 
     return CachedChoiceSetting(
         definition,
@@ -121,14 +159,16 @@ def compose_choice(
 
 
 def compose_numeric(
-    definition: FeatureDefinition, selected: Callable[[], NumericSetting | None]
+    declaration: Callable[[], ResolvedFeature[NumericSetting]],
+    selected: Callable[[], NumericSetting | None],
 ) -> CachedNumericSetting:
-    """Preserve selected numeric metadata without duplicating selection or validation."""
-    setting = compose_setting(definition, selected)
+    """Read model limits independently of executable-source admission."""
+    definition = declaration().operation.definition
+    setting = _setting(definition, selected)
 
     def bounds() -> NumericRange | None:
-        source = selected()
-        return source.bounds if source is not None else None
+        capabilities = declaration().numeric
+        return capabilities.bounds if capabilities is not None else None
 
     return CachedNumericSetting(
         definition,
@@ -141,10 +181,12 @@ def compose_numeric(
 
 
 def compose_clock(
-    definition: FeatureDefinition, selected: Callable[[], Clock | None]
+    declaration: Callable[[], ResolvedFeature[Clock]],
+    selected: Callable[[], Clock | None],
 ) -> CachedClock:
     """Keep calendar metadata and writes on the same selected source."""
-    setting = compose_setting(definition, selected)
+    definition = declaration().operation.definition
+    setting = _setting(definition, selected)
 
     def weekday() -> int | None:
         source = selected()
@@ -169,9 +211,11 @@ class ComposedFan:
     """Keep the existing composite contract over exactly one selected source."""
 
     def __init__(
-        self, definition: FeatureDefinition, selected: Callable[[], Fan | None]
+        self,
+        declaration: Callable[[], ResolvedFeature[Fan]],
+        selected: Callable[[], Fan | None],
     ) -> None:
-        self.definition = definition
+        self.definition = declaration().operation.definition
         self._selected = selected
 
     @property
@@ -194,13 +238,12 @@ class ComposedFan:
 
     def _command_source(self) -> Fan:
         source = self._selected()
-        if source is None or not source.write_available:
+        if source is None:
             raise FeatureUnavailable("The selected fan is unavailable")
-        source.require_write_support()
         return source
 
     def require_write_support(self) -> None:
-        self._command_source()
+        self._command_source().require_write_support()
 
     async def set_speed(self, speed: int) -> bool:
         return await self._command_source().set_speed(speed)
@@ -217,12 +260,17 @@ class ComposedClimate:
 
     def __init__(
         self,
-        definition: FeatureDefinition,
+        declaration: Callable[[], ResolvedFeature[ClimateFeature]],
         selected: Callable[[], ClimateFeature | None],
     ) -> None:
-        self.definition = definition
+        self.definition = declaration().operation.definition
+        self._declaration = declaration
         self._selected = selected
-        self.capabilities = ClimateCapabilities(False, None, None)
+
+    @property
+    def capabilities(self) -> ClimateCapabilities:
+        """A missing active source does not revoke the model's thermostat metadata."""
+        return self._declaration().climate or ClimateCapabilities(False, None, None)
 
     @property
     def available(self) -> bool:
@@ -258,12 +306,21 @@ class ComposedWaterHeater:
     """Keep independent water readings and one selected target-command source."""
 
     def __init__(
-        self, definition: FeatureDefinition, selected: Callable[[], WaterHeater | None]
+        self,
+        declaration: Callable[[], ResolvedFeature[WaterHeater]],
+        selected: Callable[[], WaterHeater | None],
     ) -> None:
-        self.definition = definition
+        self.definition = declaration().operation.definition
+        self._declaration = declaration
         self._selected = selected
-        self.capabilities: Callable[[], WaterCapabilities] = lambda: WaterCapabilities(
-            None, None
+
+    def capabilities(self) -> WaterCapabilities:
+        """Use the current normalized tank declaration, not a copied source snapshot."""
+        capabilities = self._declaration().water_heater
+        return (
+            capabilities()
+            if capabilities is not None
+            else WaterCapabilities(None, None)
         )
 
     @property
@@ -327,7 +384,11 @@ class ConfiguredFeature[
         entry: ResolvedFeature[Operation],
         active_source: Callable[[], str | None],
         compose: Callable[
-            [FeatureDefinition, Callable[[], Operation | None]], Operation
+            [
+                Callable[[], ResolvedFeature[Operation]],
+                Callable[[], Operation | None],
+            ],
+            Operation,
         ],
     ) -> None:
         self.key = feature_instance_key(
@@ -336,7 +397,8 @@ class ConfiguredFeature[
         self.sources: dict[str, Operation] = {}
         self.eligible = True
         self._active_source = active_source
-        self.operation = compose(entry.operation.definition, self._selected)
+        self.declaration = entry
+        self.operation = compose(lambda: self.declaration, self._selected)
 
     def _selected(self) -> Operation | None:
         name = self._active_source()
@@ -356,17 +418,7 @@ class ConfiguredFeature[
             elif entry.operation is not self.operation:
                 self.sources[existing_source] = entry.operation
         if entry is not None:
-            if (
-                isinstance(self.operation, ComposedClimate)
-                and entry.climate is not None
-            ):
-                self.operation.capabilities = entry.climate
-            if (
-                isinstance(self.operation, ComposedWaterHeater)
-                and entry.water_heater is not None
-            ):
-                self.operation.capabilities = entry.water_heater
-            entry.operation = self.operation
+            self.declaration = entry
 
 
 def join_features[
@@ -378,7 +430,10 @@ def join_features[
     *,
     source: str,
     active_source: Callable[[], str | None],
-    compose: Callable[[FeatureDefinition, Callable[[], Operation | None]], Operation],
+    compose: Callable[
+        [Callable[[], ResolvedFeature[Operation]], Callable[[], Operation | None]],
+        Operation,
+    ],
     existing_source: str | None = None,
     require_existing: bool = False,
 ) -> None:
@@ -398,12 +453,25 @@ def join_features[
     ) -> ResolvedFeature[Operation] | None:
         return match_feature_entry(entries, key, used_entries)
 
+    def bind(
+        configured: ConfiguredFeature[Operation],
+        entry: ResolvedFeature[Operation] | None,
+    ) -> None:
+        configured.bind_entry(entry, existing_source, require_existing)
+        if entry is not None:
+            index = next(
+                index for index, candidate in enumerate(entries) if candidate is entry
+            )
+            # The consumer gets a wrapper. The declaration keeps its actual source.
+            entries[index] = replace(entry, operation=configured.operation)
+
     for candidate in prepared:
         key = feature_instance_key(
             candidate.operation.definition,
             candidate.presentation_key,
             candidate.identity_suffix,
         )
+        entry = find_entry(key)
         configured = next(
             (
                 item
@@ -412,30 +480,36 @@ def join_features[
             ),
             None,
         )
-        entry = find_entry(key)
+        if configured is None:
+            configured = next(
+                (
+                    item
+                    for item in resources
+                    if id(item) not in used_resources
+                    and matches_feature_instance(item.key, key)
+                ),
+                None,
+            )
         if configured is None:
             if require_existing and entry is None:
                 continue
             configured = ConfiguredFeature(candidate, active_source, compose)
             resources.append(configured)
         used_resources.add(id(configured))
-        configured.sources[source] = candidate.operation
-        configured.bind_entry(entry, existing_source, require_existing)
+        if candidate.operation is not configured.operation:
+            configured.sources[source] = candidate.operation
+        bind(configured, entry)
         if entry is None:
             if require_existing:
                 continue
-            entry = ResolvedFeature(
-                configured.operation,
-                candidate.presentation_key,
-                candidate.identity_suffix,
-            )
+            entry = replace(candidate, operation=configured.operation)
             entries.append(entry)
             used_entries.add(len(entries) - 1)
     for configured in resources:
         if id(configured) not in used_resources:
             configured.sources.pop(source, None)
             entry = find_entry(configured.key)
-            configured.bind_entry(entry, existing_source, require_existing)
+            bind(configured, entry)
 
 
 @dataclass
@@ -460,40 +534,6 @@ class ConfiguredFeatures:
         default_factory=list
     )
 
-    def prepared_source(self, source: str) -> StoveFeatures:
-        """Expose retained source operations to their owner without sharing composition state."""
-
-        def entries[
-            Operation: Reading[object] | Action | Fan | ClimateFeature | WaterHeater
-        ](
-            resources: list[ConfiguredFeature[Operation]],
-        ) -> list[ResolvedFeature[Operation]]:
-            return [
-                ResolvedFeature(
-                    item.sources[source],
-                    item.key.presentation_key,
-                    item.key.identity_suffix,
-                )
-                for item in resources
-                if source in item.sources
-            ]
-
-        return StoveFeatures(
-            readings=entries(self.readings),
-            binary_readings=entries(self.binary_readings),
-            system_info=entries(self.system_info),
-            switches=entries(self.settings),
-            actions=entries(self.actions),
-            choices=entries(self.choices),
-            numbers=entries(self.numbers),
-            fans=entries(self.fans),
-            climates=entries(self.climates),
-            water_heaters=entries(self.water_heaters),
-            clocks=entries(self.clocks),
-            clock_sync=entries(self.clock_sync),
-            updates=entries(self.updates),
-        )
-
 
 def join_prepared_features(
     catalogue: StoveFeatures,
@@ -516,7 +556,11 @@ def join_prepared_features(
         candidates: list[ResolvedFeature[Operation]],
         retained: list[ConfiguredFeature[Operation]],
         compose: Callable[
-            [FeatureDefinition, Callable[[], Operation | None]], Operation
+            [
+                Callable[[], ResolvedFeature[Operation]],
+                Callable[[], Operation | None],
+            ],
+            Operation,
         ],
         *,
         declared: bool = False,
@@ -536,7 +580,7 @@ def join_prepared_features(
         catalogue.readings,
         prepared.readings,
         resources.readings,
-        compose_reading,
+        compose_sensor_reading,
         declared=require_existing_readings,
     )
     join(catalogue.updates, prepared.updates, resources.updates, compose_reading)
@@ -544,7 +588,7 @@ def join_prepared_features(
         catalogue.system_info,
         prepared.system_info,
         resources.system_info,
-        compose_reading,
+        compose_sensor_reading,
         declared=require_existing_readings,
     )
     join(

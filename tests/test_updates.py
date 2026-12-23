@@ -388,6 +388,7 @@ async def test_both_entities_use_api_versions_and_never_offer_installation(
     # 4. Ordinary publication retains operations and discovery never requests metadata.
     retained = prepare_features(stove, lambda: UTC).updates[0].operation
     assert retained is features.updates[0].operation
+    coordinator._publish_cloud_readings(stove.UniqueCode)
     add_entities = Mock()
     await async_setup_entry(hass, entry, add_entities)
     assert len(add_entities.call_args.args[0]) == 2
@@ -521,7 +522,7 @@ async def test_late_discovery_and_component_removal_do_not_duplicate_entities(
     additions.reset_mock()
     _firmware_replies(controller)
     await stove._cloud_provider.async_refresh_firmware(lambda: CAPTURED_AT)
-    coordinator.async_update_listeners()
+    coordinator._publish_cloud_readings(stove.UniqueCode)
     assert len(additions.call_args.args[0]) == 2
     board, panel = additions.call_args.args[0]
     coordinator.async_update_listeners()
@@ -530,7 +531,7 @@ async def test_late_discovery_and_component_removal_do_not_duplicate_entities(
     # 2. A complete later response can remove both observations without retaining support.
     controller.make_request.side_effect = [[], []]
     await stove._cloud_provider.async_refresh_firmware(lambda: CAPTURED_AT)
-    coordinator.async_update_listeners()
+    coordinator._publish_cloud_readings(stove.UniqueCode)
     assert not board.available
     assert not panel.available
     assert additions.call_count == 1

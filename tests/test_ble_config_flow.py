@@ -15,6 +15,7 @@ from homeassistant.components.labs import (
     async_update_preview_feature,
 )
 from homeassistant.config_entries import signal_discovered_config_entry_removed
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CoreState
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import device_registry as dr
@@ -33,7 +34,11 @@ from custom_components.maestro_mcz.const import (
     PREVIEW_BLE_PAIRING,
     BleConnectionPreference,
 )
-from custom_components.maestro_mcz.coordinator import MczRuntimeData
+from custom_components.maestro_mcz.coordinator import (
+    MczRuntimeData,
+    ble_address_owned,
+)
+from custom_components.maestro_mcz.maestro.ble.ble_client import MczBleClient
 from custom_components.maestro_mcz.maestro.ble.controller.controller import (
     async_identify_stove,
 )
@@ -138,6 +143,128 @@ async def identify_and_continue(
             result["flow_id"], {CONF_CONNECTION_PREFERENCE: preference}
         )
     return result
+
+
+@pytest.fixture
+def failed_pairing_disconnect(ble_flow, monkeypatch):
+    """Keep actual client cleanup while a synthetic backend initially refuses to disconnect."""
+    raw = Mock()
+    raw.is_connected = True
+    raw.stop_notify = AsyncMock()
+    raw.disconnect = AsyncMock(side_effect=BleakError("Connection still owned"))
+    opened = []
+
+    async def connect(client, device):
+        opened.append(client)
+        client._client = raw
+        client._ready = True
+
+    raw_serial = SERIAL.encode().ljust(16, b"\0")
+    words = [
+        int.from_bytes(raw_serial[index : index + 2], "little")
+        for index in range(0, 16, 2)
+    ]
+    monkeypatch.setattr(MczBleClient, "connect", connect)
+    monkeypatch.setattr(MczBleClient, "read_registers", AsyncMock(return_value=words))
+    ble_flow.identify.side_effect = async_identify_stove
+    return raw, opened
+
+
+@pytest.mark.parametrize("remove", [False, True])
+async def test_failed_pairing_disconnect_retains_owner_until_cleanup(
+    hass, discovery, failed_pairing_disconnect, remove
+):
+    """A failed temporary disconnect must block another client even after the setup flow disappears."""
+    # 1. Failed cleanup remains owned before any account entry has been created.
+    raw, opened = failed_pairing_disconnect
+    prepare = await prepare_pairing(hass, discovery)
+    result = await identify_and_continue(hass, prepare)
+    assert result["errors"]["base"] == "ble_pairing_failed"
+    assert len(opened) == 1
+    assert ble_address_owned(hass, ADDRESS)
+
+    # 2. A retry or a replacement flow cannot abandon the retained physical connection.
+    if remove:
+        hass.config_entries.flow.async_abort(result["flow_id"])
+        await hass.async_block_till_done(wait_background_tasks=True)
+        result = await prepare_pairing(hass, discovery)
+    retry = await identify_and_continue(hass, result)
+    assert retry["errors"]["base"] == "ble_pairing_failed"
+    assert len(opened) == 1
+
+    # 3. Explicit retry releases the same raw client before a fresh identification succeeds.
+    raw.disconnect.side_effect = None
+    result = await identify_and_continue(hass, retry)
+    assert result["step_id"] == "ble_review"
+    assert len(opened) == 2
+    assert raw.disconnect.await_count >= 3
+    assert not ble_address_owned(hass, ADDRESS)
+
+
+async def test_cancelled_pairing_retains_failed_cleanup_after_flow_removal(
+    hass, discovery, failed_pairing_disconnect, monkeypatch
+):
+    """Closing a running identity check must not orphan its client when cancellation cleanup fails."""
+    # 1. The real temporary helper is blocked while reading the physical serial.
+    raw, opened = failed_pairing_disconnect
+    reading = asyncio.Event()
+
+    async def read(*args):
+        reading.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(MczBleClient, "read_registers", read)
+    prepared = await prepare_pairing(hass, discovery)
+    await hass.config_entries.flow.async_configure(prepared["flow_id"], {})
+    await reading.wait()
+
+    # 2. Native removal cancels the progress task, but physical cleanup still fails.
+    hass.config_entries.flow.async_abort(prepared["flow_id"])
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert ble_address_owned(hass, ADDRESS)
+    assert hass.config_entries.async_entries(DOMAIN) == []
+    assert hass.config_entries.flow.async_progress() == []
+    replacement = await prepare_pairing(hass, discovery)
+    result = await identify_and_continue(hass, replacement)
+    assert result["errors"]["base"] == "ble_pairing_failed"
+    assert len(opened) == 1
+
+    # 3. Shutdown retries the retained cleanup once closing becomes possible.
+    raw.disconnect.side_effect = None
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    await hass.async_block_till_done(wait_background_tasks=True)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not ble_address_owned(hass, ADDRESS)
+
+
+@pytest.mark.parametrize("cleanup_succeeds", [False, True])
+async def test_shutdown_joins_retained_temporary_cleanup(
+    hass, discovery, failed_pairing_disconnect, caplog, cleanup_succeeds
+):
+    """HA shutdown must attempt retained cleanup and report failure without claiming ownership was released."""
+    # 1. An unconfigured account has a retained temporary client after disconnect failure.
+    raw, opened = failed_pairing_disconnect
+    prepared = await prepare_pairing(hass, discovery)
+    result = await identify_and_continue(hass, prepared)
+    assert ble_address_owned(hass, ADDRESS)
+    if cleanup_succeeds:
+        raw.disconnect.side_effect = None
+
+    # 2. The component's native shutdown listener makes one bounded cleanup attempt.
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(opened) == 1
+    assert raw.disconnect.await_count == 2
+    assert ble_address_owned(hass, ADDRESS) is not cleanup_succeeds
+    if not cleanup_succeeds:
+        assert "connection remains reserved" in caplog.text
+
+    # 3. Explicit flow removal can still release a previously unsuccessful cleanup.
+    raw.disconnect.side_effect = None
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not ble_address_owned(hass, ADDRESS)
 
 
 @pytest.fixture
@@ -823,7 +950,7 @@ async def test_cancelling_identification_cancels_the_progress_task(
     started = asyncio.Event()
     stopped = asyncio.Event()
 
-    async def identify(device):
+    async def identify(device, *, client):
         started.set()
         try:
             await asyncio.Event().wait()
@@ -1422,12 +1549,14 @@ async def test_connection_choice_waits_for_identification_disconnect(
         await allow_close.wait()
 
     client = SimpleNamespace(
-        connect=AsyncMock(), disconnect=AsyncMock(side_effect=disconnect)
+        connect=AsyncMock(),
+        disconnect=AsyncMock(side_effect=disconnect),
+        owns_connection=False,
     )
     ble_flow.identify.side_effect = async_identify_stove
     with (
         patch(
-            "custom_components.maestro_mcz.maestro.ble.controller.controller.MczBleClient",
+            f"{FLOW}.MczBleClient",
             return_value=client,
         ),
         patch(
@@ -1575,11 +1704,12 @@ async def test_disabling_labs_cleans_active_identity_check_and_preserves_cloud(
         ),
         read_registers=AsyncMock(side_effect=wait_for_hardware),
         disconnect=AsyncMock(),
+        owns_connection=False,
     )
     ble_flow.identify.side_effect = async_identify_stove
     ws_client = await hass_ws_client(hass)
     with patch(
-        "custom_components.maestro_mcz.maestro.ble.controller.controller.MczBleClient",
+        f"{FLOW}.MczBleClient",
         return_value=client,
     ):
         prepared = await prepare_pairing(hass, discovery, entry=entry)
@@ -1622,10 +1752,11 @@ async def test_rapid_labs_changes_wait_for_cleanup_before_rediscovery(
         connect=AsyncMock(),
         read_registers=AsyncMock(side_effect=read_registers),
         disconnect=AsyncMock(side_effect=disconnect),
+        owns_connection=False,
     )
     ble_flow.identify.side_effect = async_identify_stove
     with patch(
-        "custom_components.maestro_mcz.maestro.ble.controller.controller.MczBleClient",
+        f"{FLOW}.MczBleClient",
         return_value=client,
     ):
         prepared = await prepare_pairing(hass, discovery)
