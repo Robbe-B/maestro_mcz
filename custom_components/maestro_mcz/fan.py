@@ -134,6 +134,8 @@ class MczFanEntity(CoordinatorEntity[MczAccountCoordinator], FanEntity):
                 | FanEntityFeature.TURN_OFF
                 | FanEntityFeature.SET_SPEED
             )
+        elif snapshot.supports_off:
+            self._attr_supported_features |= FanEntityFeature.TURN_OFF
         self._attr_speed_count = snapshot.speed_count
         self._attr_preset_modes = (
             list(snapshot.presets) if snapshot.presets is not None else None

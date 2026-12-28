@@ -26,6 +26,7 @@ from ..data import (
     BleData,
 )
 from .controller_interface import BleRegisterValues, MaestroBleControllerInterface
+from .lifecycle import BleDeviceLifecycle
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -70,8 +71,7 @@ class MaestroBleController(MaestroBleControllerInterface):
     ) -> None:
         self._identity = identity
         self._resolve_device = resolve_device
-        self._client = MczBleClient()
-        self._identified = False
+        self._lifecycle = BleDeviceLifecycle(MczBleClient())
         self.address: str | None = None
         self.data = BleData()
         self.information = BleData()
@@ -81,6 +81,12 @@ class MaestroBleController(MaestroBleControllerInterface):
         """Return supplied physical identity, not information read over BLE."""
         return self._identity
 
+    def lifecycle_for(self, device: StoveIdentity) -> BleDeviceLifecycle[MczBleClient]:
+        """Reject cross-stove release; this controller owns exactly one physical link."""
+        if device.unique_code != self.identity.unique_code:
+            raise ValueError("BLE controller belongs to a different stove")
+        return self._lifecycle
+
     @property
     def serial(self) -> str | None:
         """Return known metadata without pretending to query hardware."""
@@ -88,7 +94,12 @@ class MaestroBleController(MaestroBleControllerInterface):
 
     @property
     def is_connected(self) -> bool:
-        return self._identified and self._client.is_connected
+        return self._lifecycle.admitted and self._lifecycle.client.is_connected
+
+    @property
+    def can_start(self) -> bool:
+        """Check injected cached device/path readiness without retaining a candidate."""
+        return self.is_connected or self._resolve_device() is not None
 
     async def async_start(self) -> None:
         """Resolve a current HA device and verify physical identity before use."""
@@ -99,15 +110,15 @@ class MaestroBleController(MaestroBleControllerInterface):
             raise MczBleConnectionError("No connectable Bluetooth device is available")
         self.address = device.address
         try:
-            await self._client.connect(device)
+            await self._lifecycle.client.connect(device)
             if (
-                await async_read_serial_number(self._client)
+                await async_read_serial_number(self._lifecycle.client)
                 != self.identity.unique_code
             ):
                 raise MczBleIdentityError("BLE serial does not match the paired stove")
-            if not self._client.is_connected:
+            if not self._lifecycle.client.is_connected:
                 raise MczBleConnectionError("BLE disconnected during identification")
-            self._identified = True
+            self._lifecycle.admitted = True
         except BaseException:
             try:
                 await self.async_stop()
@@ -117,8 +128,7 @@ class MaestroBleController(MaestroBleControllerInterface):
 
     async def async_stop(self) -> None:
         """Retain the client object if cleanup fails, preventing overlapping links."""
-        self._identified = False
-        await self._client.disconnect()
+        await self._lifecycle.async_stop()
 
     async def read_registers(self, address: int, count: int) -> BleRegisterValues:
         registers = await self._read_register_values(address, count)
@@ -138,7 +148,7 @@ class MaestroBleController(MaestroBleControllerInterface):
     ) -> BleRegisterValues:
         if not self.is_connected:
             raise MczBleConnectionError("BLE identity has not been verified")
-        words = await self._client.read_registers(address, count)
+        words = await self._lifecycle.client.read_registers(address, count)
         if len(words) != count:
             raise MczBleProtocolError("Invalid BLE register reply length")
         return BleRegisterValues(address, tuple(words), datetime.now(UTC), "live")
@@ -181,9 +191,9 @@ class MaestroBleController(MaestroBleControllerInterface):
     async def write_register(self, address: int, value: int) -> None:
         if not self.is_connected:
             raise MczBleConnectionError("BLE identity has not been verified")
-        await self._client.write_register(address, value)
+        await self._lifecycle.client.write_register(address, value)
 
     async def write_registers(self, address: int, values: tuple[int, ...]) -> None:
         if not self.is_connected:
             raise MczBleConnectionError("BLE identity has not been verified")
-        await self._client.write_registers(address, values)
+        await self._lifecycle.client.write_registers(address, values)

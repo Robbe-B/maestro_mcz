@@ -400,6 +400,7 @@ class MczBleClient:
             self._client is not None
             or self._connect_task is not None
             or self._closing_client is not None
+            or self._cleanup_task is not None
             or self._request_lock.locked()
         ):
             raise MczBleConnectionError("Disconnect the previous BLE session first")
@@ -450,6 +451,10 @@ class MczBleClient:
                 await self._close_after_failure(created_client, session)
 
     def _on_disconnected(self, session: object, client: BleakClient) -> None:
+        # Protocol detachment stops notifications immediately; the same backend
+        # may confirm physical release later, even after disconnect raised.
+        if client is self._closing_client:
+            self._closing_client = None
         if session is not self._session or client is not self._client:
             return
         self._detach(session)
@@ -477,8 +482,17 @@ class MczBleClient:
                 except (BleakError, TimeoutError) as error:
                     _LOGGER.debug("BLE unsubscribe failed; disconnecting: %s", error)
         finally:
-            async with asyncio.timeout(_DISCONNECT_TIMEOUT):
-                await client.disconnect()
+            try:
+                async with asyncio.timeout(_DISCONNECT_TIMEOUT):
+                    await client.disconnect()
+            except (BleakError, TimeoutError) as error:
+                if self._closing_client is client and client.is_connected:
+                    raise
+                # The backend can settle its link in finally and still raise
+                # because the remote disconnect request itself failed.
+                _LOGGER.debug(
+                    "BLE disconnect request failed after confirmed release: %s", error
+                )
 
     async def _cleanup(self, client: BleakClient) -> None:
         task = self._cleanup_task
@@ -530,10 +544,15 @@ class MczBleClient:
 
     @property
     def owns_connection(self) -> bool:
-        """Retain admission while a client is opening, live or awaiting cleanup."""
+        """Retain admission until opening/cleanup is joined or backend release is confirmed.
+
+        A detached protocol session is not evidence of physical release. The
+        retained backend's own state or matching callback supplies that evidence.
+        """
         return (
             self._client is not None
             or self._closing_client is not None
+            and self._closing_client.is_connected
             or self._connect_task is not None
             or self._cleanup_task is not None
         )

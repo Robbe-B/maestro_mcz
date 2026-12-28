@@ -84,7 +84,11 @@ def _counter_bindings():
 async def _refresh_counters(hass, coordinator):
     """Request another manual update outside the previous request's debounce window."""
     coordinator._debounced_refresh.async_cancel()
-    for acquisition in coordinator.counter_acquisitions.values():
+    for acquisition in (
+        source.counters
+        for source in coordinator.cloud_sources.values()
+        if source.counters is not None
+    ):
         acquisition._debounced_refresh.async_cancel()
     await coordinator.async_request_refresh()
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -750,7 +754,12 @@ async def test_slow_counters_do_not_delay_controls(hass, entry, controller):
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert cancelled.is_set()
     assert all(
-        item._fetch_task is None for item in coordinator.counter_acquisitions.values()
+        item._fetch_task is None
+        for item in (
+            source.counters
+            for source in coordinator.cloud_sources.values()
+            if source.counters is not None
+        )
     )
 
 
@@ -777,7 +786,7 @@ async def test_native_counter_interval_retries_without_live_polling(
     assert coordinator.last_update_success
     assert not cache.counters_update_success
     assert cache.counters_updated_at is None
-    acquisition = coordinator.counter_acquisitions["SERIAL-001"]
+    acquisition = coordinator.cloud_sources["SERIAL-001"].counters
     assert not acquisition.last_update_success
     coordinator.update_interval = None
     coordinator._async_unsub_refresh()
@@ -829,7 +838,7 @@ async def test_native_counter_retry_after_precedes_the_hourly_interval(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
     coordinator = entry.runtime_data.coordinator
-    acquisition = coordinator.counter_acquisitions["SERIAL-001"]
+    acquisition = coordinator.cloud_sources["SERIAL-001"].counters
     assert acquisition.last_exception.retry_after == 120
     assert coordinator.last_update_success
     live_requests = controller.get_stove_status_for_stove.await_count

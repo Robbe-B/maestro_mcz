@@ -36,7 +36,11 @@ class ChoiceCapabilities:
 
 @dataclass(frozen=True)
 class NumericCapabilities:
-    """Normalized model limits, independent of any executable source."""
+    """Declared limits and model permission, neither derived from a live value.
+
+    ``enabled`` grants model permission only; bounds may remain useful while
+    writes are denied. Installation eligibility belongs to ``ModelRequirement``.
+    """
 
     read_bounds: Callable[[], NumericRange | None]
     enabled: Callable[[], bool] = lambda: True
@@ -53,6 +57,11 @@ class ResolvedFeature[T]:
     The reference selects consumer-owned metadata. An optional instance suffix
     preserves historical identities where several controls share one meaning.
     Neither field grants support, carries HA types or is used to send commands.
+
+    Capabilities describe what the model declares. ``requirement`` separately
+    evaluates installation eligibility; enabled callbacks carry model permission.
+    The operation owns observation availability and admitted execution. Retaining
+    this declaration during connection loss must not erase its choices or limits.
     """
 
     operation: T

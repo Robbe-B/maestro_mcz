@@ -204,11 +204,6 @@ async def async_setup_entry(
                 entry.async_on_unload(
                     history.async_add_listener(async_discover_consumption)
                 )
-                entry.async_create_background_task(
-                    hass,
-                    history.async_refresh(),
-                    name=f"{history.name} initial refresh",
-                )
             feature, description = consumption_feature(history, coordinator)
             if (
                 unique_code not in discovered

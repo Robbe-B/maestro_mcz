@@ -33,7 +33,13 @@ class FeatureDefinition:
 
 
 class Reading[T](Protocol):
-    """A cached reading whose support and live availability are separate."""
+    """A cached observation, not permission to change the stove.
+
+    ``supported`` reflects the source's model/installation requirement.
+    ``available`` adds its observation and connection policy. Some sources keep
+    a cached ``value`` while unavailable; consumers must not infer freshness
+    or command permission from that value alone.
+    """
 
     @property
     def definition(self) -> FeatureDefinition: ...
@@ -75,7 +81,12 @@ class CachedReading[T]:
 
 
 class Setting[T](Reading[T], Protocol):
-    """A reading with independently resolved command support."""
+    """A reading with a separately evaluated command path.
+
+    ``writable`` describes current readiness, not a reservation to execute.
+    Request validation and transport admission remain execution responsibilities;
+    observing a value never grants a write.
+    """
 
     @property
     def writable(self) -> bool: ...
@@ -130,7 +141,7 @@ class NumericRange:
 
 
 def validate_numeric_value(value: float, bounds: NumericRange | None) -> NumericRange:
-    """Reject invalid semantic requests before any transport conversion."""
+    """Validate a request against declared limits, without deciding permission or freshness."""
     if bounds is None:
         raise FeatureUnavailable("The model does not declare valid numeric limits")
     if (

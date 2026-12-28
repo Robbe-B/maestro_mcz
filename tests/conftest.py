@@ -22,6 +22,9 @@ from custom_components.maestro_mcz.maestro.cloud.binding_types import ControlVal
 from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroController,
 )
+from custom_components.maestro_mcz.maestro.cloud.controller.mocked_controller import (
+    MockedController,
+)
 from custom_components.maestro_mcz.maestro.cloud.responses.consumption import (
     ConsumptionHistory,
 )
@@ -32,6 +35,59 @@ from custom_components.maestro_mcz.maestro.cloud.responses.status import Status
 from custom_components.maestro_mcz.maestro.cloud.responses.stove_info import (
     StoveInfo,
 )
+
+BLE_CURRENT_STATE_CASES = {
+    "power_on": (0, 0, 0, "power-on"),
+    "off": (0, 1, 0, "off"),
+    "standby": (0, 2, 0, "standby"),
+    "on": (2, 3, 0, "on"),
+    "cold_test": (0, 5, 0, "cold-test"),
+    "feed_screw_loading": (0, 6, 0, "feed-screw-loading"),
+    "packed_off": (0xFF00, 0xAB01, 0, "off"),
+    "packed_standby": (0xFF00, 0xAB02, 0, "standby"),
+    "startup_before_category": (0x0301, 0, 0, "start-1"),
+    "cleaning": (0x0101, 3, 0, "cleaning"),
+    "loading": (0x0201, 3, 0, "loading"),
+    "start_1": (0x0301, 3, 0, "start-1"),
+    "start_2": (0x0401, 3, 0, "start-2"),
+    "stabilization": (0x0501, 3, 0, "stabilization"),
+    "anti_condensation": (0x0601, 3, 0, "anti-condensation"),
+    "check": (1, 3, 0, "check"),
+    "unknown_startup_detail": (0xFF01, 3, 0, "turning-on"),
+    "shutdown": (3, 1, 0, "turning-off"),
+    "shutdown_cleaning": (0x0103, 1, 0, "turning-off"),
+    "shutdown_loading": (0x0203, 1, 0, "turning-off"),
+    "unknown_shutdown_detail": (0xFF03, 1, 0, "turning-off"),
+    "shutdown_with_working_category": (3, 3, 0, "turning-off"),
+    "unknown_working_phase": (0xFFFF, 3, 0, "working"),
+    "standby_over_startup": (1, 2, 0, "standby"),
+    "cold_test_over_startup": (1, 5, 0, "cold-test"),
+    "screw_loading_over_startup": (1, 6, 0, "feed-screw-loading"),
+    "cooling": (4, 0, 0, "cooling-down"),
+    "cooling_with_alarm": (4, 4, 1, "cooling-down"),
+    "unknown_cooling_detail": (0xFF04, 4, 0, "cooling-down"),
+    "cooling_with_unknown_category": (4, 0xFFFF, 255, "cooling-down"),
+    "standby_unknown_phase": (0xFFFF, 2, 0, "standby"),
+    "unknown_category": (0, 7, 0, None),
+    "power_on_unknown_phase": (0xFFFF, 0, 0, "power-on"),
+    "all_unknown": (0xFFFF, 0xFFFF, 0, None),
+    "alarm_without_code": (2, 4, 0, None),
+    "unknown_alarm_code": (2, 0xAB04, 0xFFFF, None),
+    "packed_non_alarm_category": (2, 0x0400, 1, "on"),
+    "alarm_over_startup": (1, 4, 1, "alarm-a01"),
+    "alarm_over_shutdown": (3, 4, 1, "alarm-a01"),
+    "alarm_over_shutdown_detail": (0x0103, 4, 1, "alarm-a01"),
+    "alarm_low_byte": (3, 4, 0x0501, "alarm-a01"),
+    "alarm_99_low_byte": (3, 4, 0x0163, "alarm-a99"),
+    "alarm_empty_low_byte": (3, 4, 0x0100, None),
+    "shutdown_over_unrelated_alarm_word": (3, 1, 1, "turning-off"),
+}
+
+
+@pytest.fixture(params=BLE_CURRENT_STATE_CASES)
+def ble_current_state_case(request):
+    """Share every confirmed decoder case while HA scenarios select meaningful boundaries."""
+    return BLE_CURRENT_STATE_CASES[request.param]
 
 
 @pytest.fixture
@@ -174,6 +230,7 @@ def model_payload(configuration):
 def controller(stove_info_payload, model_payload):
     """Stand in for the cloud while keeping the real response-parsing code."""
     mocked_controller = AsyncMock(spec=MaestroController)
+    mocked_controller.lifecycle_for.side_effect = MockedController(None).lifecycle_for
     mocked_controller.is_authenticated = True
     mocked_controller.supports_firmware_metadata = False
     mocked_controller.get_consumption_for_stove.return_value = ConsumptionHistory(

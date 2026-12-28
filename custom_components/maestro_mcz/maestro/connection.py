@@ -1,6 +1,70 @@
-"""Transport-scoped connection views without transport creation or lifecycle."""
+"""Transport connection views and the resource-release guarantee used at handover."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from typing import Protocol
+
+from .features.identity import StoveIdentity
+
+
+class TransportLifecycle(Protocol):
+    """Release one stove's source, not a shared account session.
+
+    Readiness is distinct from release: a disconnected source can still hold
+    work or physical resources. Implementations retain those details.
+    """
+
+    def stop_admission(self) -> None:
+        """Prevent new work without cancelling an already admitted command."""
+        ...
+
+    async def async_stop(self) -> None:
+        """Join owned work and release resources, raising if release is uncertain."""
+        ...
+
+    @property
+    def release_complete(self) -> bool:
+        """Whether admission is closed and the source's owned resources are released."""
+        ...
+
+
+class TransportAcquisition(Protocol):
+    """Runtime-owned scheduling which must stop before its source is released."""
+
+    async def async_pause(self) -> None:
+        """Stop timers and cancel/join the actual acquisition, not an admitted command."""
+        ...
+
+
+class TransportController(Protocol):
+    """Expose the same per-stove release scope for shared and dedicated controllers."""
+
+    def lifecycle_for(self, device: StoveIdentity) -> TransportLifecycle:
+        """Return retained resource ownership for this physical stove, without I/O."""
+        ...
+
+
+class TransportReleaseError(RuntimeError):
+    """A source returned from stop without confirming its resource release."""
+
+
+async def async_release_transport(
+    source: TransportLifecycle | None,
+    acquisitions: Iterable[TransportAcquisition] = (),
+) -> None:
+    """Close admission, join scheduled acquisitions, then confirm source release.
+
+    Runtime supplies acquisitions because their schedules belong there. Source
+    implementations drain requests or close physical links; policy selects what
+    may run next only after this call succeeds.
+    """
+    if source is not None:
+        source.stop_admission()
+    for acquisition in acquisitions:
+        await acquisition.async_pause()
+    if source is not None:
+        await source.async_stop()
+        if not source.release_complete:
+            raise TransportReleaseError("Transport resource release is not confirmed")
 
 
 class TransportConnectionStatus:

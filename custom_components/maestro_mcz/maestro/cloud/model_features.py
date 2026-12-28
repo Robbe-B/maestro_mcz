@@ -69,6 +69,9 @@ from .responses.model import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+INSTALLATION_FACTS_DEFERRED = (
+    "HYDRO installation configuration or probe facts are not confirmed"
+)
 
 
 def get_clock_capabilities(
@@ -334,6 +337,8 @@ class CloudModelFeatures:
     model: Model | None = None
     facts: InstallationFacts = field(default_factory=InstallationFacts)
     legacy: bool | None = None
+    # Warn once per unresolved observation episode; model replacement resets it.
+    bootloader_warning_active: bool = field(default=False, init=False)
     extras: StoveFeatures = field(default_factory=StoveFeatures)
     reading_declarations: tuple[ResolvedFeature[SensorReading], ...] = ()
     binary_declarations: tuple[ResolvedFeature[Reading[bool]], ...] = ()
@@ -368,7 +373,7 @@ class CloudModelFeatures:
             entry: ResolvedFeature[D],
         ) -> bool:
             support = entry.requirement.evaluate(facts)
-            reason = "HYDRO installation configuration or probe facts are not confirmed"
+            reason = INSTALLATION_FACTS_DEFERRED
             key = entry.operation.definition.key
             if support is None:
                 features.deferred[key] = reason
@@ -735,20 +740,26 @@ def decode_model_features(
 
 
 def fan_capabilities(command: SensorConfiguration) -> FanCapabilities:
-    """Decode declared speed/preset metadata, not the current selected speed."""
+    """Normalize model speed limits once, independently of presets and explicit Off."""
     control = command.configuration
-    if (
-        not control.enabled
-        or control.type != ControlValueType.INT.value
-        or control.max is None
-    ):
+    if not is_control_enabled(command) or control.type != ControlValueType.INT.value:
         return FanCapabilities(False, 0, None)
     presets = (
         tuple(name for name in control.variants if name in (control.mappings or {}))
         if control.variants
         else None
     )
-    return FanCapabilities(True, int(control.max), presets, get_numeric_bounds(command))
+    bounds = get_numeric_bounds(command)
+    if (
+        bounds is None
+        or bounds.minimum != int(bounds.minimum)
+        or bounds.maximum != int(bounds.maximum)
+        or bounds.maximum < 1
+    ):
+        return FanCapabilities(False, 0, presets, supports_off=True)
+    return FanCapabilities(
+        True, int(bounds.maximum), presets, bounds, supports_off=True
+    )
 
 
 def decode_fan_capabilities(

@@ -924,7 +924,7 @@ async def test_history_diagnostics_explain_availability_without_serials(
     """Make optional-history problems diagnosable without sharing the stove's serial number."""
     # 1. Attach unqueried, recorded, or rejected history to the existing test account.
     history = consumption_factory()
-    coordinator.consumption_coordinators["SERIAL-001"] = history
+    coordinator.cloud_sources["SERIAL-001"].history = history
     if history_state == "recorded":
         controller.get_consumption_for_stove.return_value = history_for(
             date(2026, 11, 12), 12.5

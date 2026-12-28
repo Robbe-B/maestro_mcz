@@ -54,6 +54,7 @@ from custom_components.maestro_mcz.maestro.cloud.responses.model import (
 )
 from custom_components.maestro_mcz.maestro.cloud.responses.status import Status
 from custom_components.maestro_mcz.maestro.features.definitions import FEATURES
+from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
 
 
 @pytest.mark.parametrize(
@@ -105,6 +106,7 @@ async def test_cloud_provider_uses_only_live_device_operations(controller):
     # 1. Bind a provider directly, without constructing entities or loading a model.
     provider = CloudStoveProvider(
         controller,
+        identity=StoveIdentity("SERIAL-001", "Living Room", None),
         device_id="device-1",
         name="Living Room",
         model_id="model-1",
@@ -528,7 +530,7 @@ def test_optional_control_bindings_follow_advertised_commands(
         assert first[1].configuration.sensor_id == f"id-{expected[0]}"
     else:
         assert first is None
-    for config, matched in matches:
+    for config, _matched in matches:
         assert isinstance(config, binding_types.CloudChoiceSettingBinding)
         assert config is definition
         assert config.value_mappings == {"0": "Silent"}
@@ -914,10 +916,7 @@ async def test_m1_cloud_request_serialization_and_rejection(stove, m1_ping, acce
                 await stove.refresh()
             assert not stove.is_integration_connected_to_cloud
     # 2. Acceptance allows both reads; rejection stops after the first read.
-    if accepted:
-        expected_read_values = [0, 1]
-    else:
-        expected_read_values = [0]
+    expected_read_values = [0, 1] if accepted else [0]
 
     # 3. Check the complete messages, not just the number of requests.
     expected_requests = []

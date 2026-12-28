@@ -47,13 +47,22 @@ class BleFan(BleReading[str | int]):
 
     @property
     def write_available(self) -> bool:
+        """Combine trusted command observations with the active mode's permission.
+
+        A displayed speed may be unknown after a mode change without preventing
+        a valid corrective request. That request is validated after admission.
+        """
         modes = self._modes()
         capabilities = self._capabilities()
+        return self._has_command_observations(modes) and capabilities.supports_commands
+
+    def _has_command_observations(self, modes: FanModes) -> bool:
+        """Require fresh control evidence, allowing a recognized previous-mode value."""
         value = self.data.read(self.binding)
         # A mode change can leave a recognized old request outside the new mode's range.
         # Keep observation validity separate from validation of the next command.
         known_value = any(
-            candidate.supports_speed
+            candidate.supports_commands
             and (
                 value in (candidate.presets or ())
                 if isinstance(value, str)
@@ -74,11 +83,11 @@ class BleFan(BleReading[str | int]):
                 any(mode is None for mode, _ in modes)
                 or self.is_current(self._fan_binding.mode)
             )
-            and capabilities.supports_speed
         )
 
     @property
     def reading_available(self) -> bool:
+        """Preserve fan display policy: active Silent hides readings, not commands."""
         return (
             self.write_available and self.data.read(self._fan_binding.silent) is False
         )
@@ -102,6 +111,7 @@ class BleFan(BleReading[str | int]):
             self._state.speed,
             self._state.speed_range,
             self._state.preset,
+            supports_off=capabilities.supports_off,
         )
 
     def require_write_support(self) -> None:
@@ -153,7 +163,13 @@ def prepare_fans(
         )
         if binding is None:
             continue
-        fan = take_retained(retained, lambda item: item.binding == binding)
+
+        def matches_binding(
+            item: BleFan, expected: BleFanBinding | None = binding
+        ) -> bool:
+            return item.binding == expected
+
+        fan = take_retained(retained, matches_binding)
         if fan is None:
             fan = BleFan(binding, connected, write, declaration.fan_modes)
         else:

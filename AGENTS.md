@@ -31,7 +31,8 @@ Elsewhere, `cloud/`, `ble/` and `features/` refer to subdirectories of `maestro/
 | `maestro/feature_mappings.py` | Join prepared readings, settings and composites by semantic instance, retaining operations with a supplied active-source selector; no concrete transport imports, slots, construction or policy phases. |
 | `maestro/cloud/model_features.py` | Decode fresh or validated saved models into normalized declarations, capabilities and Cloud binding references; runtime preparation belongs in `cloud/features.py`. |
 | `maestro/stove.py` | Physical identity, configured features and injected connection views; no Cloud DTOs, transport construction or HA presentation. |
-| `coordinator.py` | Runtime composition, eligibility, HA polling, failover execution, physical resources, post-command refresh and device-registry synchronization. |
+| `coordinator.py` | Runtime composition, eligibility, native HA acquisition, polling, explicit failover execution, post-command refresh and device-registry synchronization. |
+| `runtime/source.py`, `runtime/cloud.py` and `runtime/ble.py` | Retained per-device source ownership: controller lifecycle, prepared contribution, acquisition/task/subscription lifetime and confirmed release. No selection policy or duplicate backend state. |
 | `entity_setup.py` and `entity_descriptions.py` | Pair prepared operations with HA presentation and lifecycle rules. Platforms consume those pairs. |
 
 Both transport mappings reference the **same `FeatureDefinition`** for a logical
@@ -63,9 +64,50 @@ using shared semantic helpers, before encoding. Integer settings reject fraction
 decimal settings preserve them. Codecs own wire representation, not duplicate
 semantic constraints. Generic composition selects once without revalidating or
 replaying; transport-specific availability and command permission remain distinct.
+Cloud scalar and fan operations prepare their commands inside per-stove Cloud
+admission; BLE live/information acquisition and commands share lifecycle admission.
+Cancel and join acquisitions before taking admission for a policy reset or unload,
+but let admitted commands finish. Fan numeric limits, named presets and explicit
+Off are independent declarations: missing numeric bounds never authorize positive
+levels or remove otherwise supported Off/preset commands.
 Composition must not construct Cloud fields/source/alias/generation rules or BLE
 addresses/spans/decoders. Transports must not import their declarations back from assembly.
 Generic consumers must not branch on sensor identity or interpret wire metadata.
+
+Both controller interfaces expose `lifecycle_for(StoveIdentity)`, retaining one
+shared lifecycle contract per physical stove. Cloud controllers own per-stove
+admission and request draining; their provider/model objects consume that owner.
+BLE controllers reject another stove's scope and return their physical lifecycle.
+Each transport's `controller/lifecycle.py` owns actual admission and release;
+controllers retain account discovery or physical identification, not a second gate.
+Real and recorded BLE controllers use the same `BleDeviceLifecycle` admission and
+release policy. Their register resources supply cleanup and actual connection
+ownership; recorded lookup owns no external connection and has no admission flag.
+Per-device source runtimes retain those controller references, transport-owned
+operation contributions and native acquisition handles. Shared runtime release
+joins the registered source work; failover policy does not own those resources.
+Keep ordinary subscription cleanup with the source, not a second coordinator
+dictionary. A third source implements the same runtime contribution and release
+boundary; setup and selection policy remain explicit. Independently dated history
+retains its specialized consumer discovery and native schedule. Its acquisition
+handle still belongs to the source, so a pending history request is joined before
+request admission can drain; the consumer view is derived, not another owner.
+The history acquisition owns its initial background request and native schedule
+resumption. Inactive queued work stops before HA changes dated cache/error state;
+platform discovery subscribes but does not start source acquisition.
+The shared handover boundary closes source admission, joins runtime-owned
+acquisitions, then awaits confirmed source release. Cloud drains per-stove
+requests without closing the shared account client; BLE settles physical-client
+cleanup. Connection readiness is not release completion. Keep those resource
+details at the source, not in generic policy or entities.
+Cached start readiness belongs to the controller and performs no connection or
+scan. Check it before releasing a healthy source; an absent candidate schedules
+normal backoff without withdrawing that source. Readiness never confirms release
+or a working link. Actual start resolves again after exclusive handover, and any
+unresolved old ownership still blocks fallback.
+BLE runtime resolves current HA scanner paths as well as retained device history.
+Use public connector readiness and known local capacity without reserving a slot;
+unknown local capacity remains attemptable. One usable alternative is sufficient.
 
 Use existing `ResolvedFeature`, `StoveFeatures` and reading contracts. Preserve
 ordered alternatives and repeated instances sharing a semantic key:
@@ -179,6 +221,14 @@ availability and reject unsupported writes. Entries without rules retain their
 behavior. Thermostat installations may expose targets without measured tank
 temperatures. Missing required limits/options defer controls; preserve valid zero
 and never invent generic bounds, probes, firmware or operating modes.
+
+Keep those decisions at their existing owners: declarations describe model
+support/capabilities and enabled/visible permission; `ModelRequirement` evaluates
+installation eligibility; source operations decide whether their observations are
+readable. Request validators and transport lifecycle admission together determine
+whether a particular command can execute. Existing `supported`, `available` and
+`writable` contracts combine the relevant decisions, not interchangeable evidence.
+Do not homogenize source observation requirements or add parallel status layers.
 
 Only M2 stoves are BLE eligible; M1 remains Cloud-only. Onboarding and cached
 association eligibility must share `get_ble_model_eligibility`/
@@ -565,8 +615,16 @@ and server backoff. Protocol/identity violations block automatic BLE retries unt
 explicit policy/Labs reconsideration; transient failures back off.
 
 Keep the isolated policy constants: polling 10 seconds; BLE retry 30 seconds,
-exponentially capped at 300; Cloud-first releases BLE every 300 seconds for a
-60-second recovery window. Provisional staleness is 60 seconds without candidate
+exponentially capped at 300. Only a previously fully acquired and published
+BLE-only session may schedule one prompt new-session reconnect after confirmed
+release. Its failed candidate starts timed backoff at 30 seconds, then
+60/120/240/300 seconds; retain the spent prompt until complete success so that
+the initial failure does not consume or reset the timed-backoff sequence.
+Startup, preflight, commands and uncertain cleanup never earn prompt retries.
+Reset this budget only after complete initial live and information acquisition.
+Failover modes prioritize Cloud recovery without this prompt attempt.
+Cloud-first releases BLE every 300 seconds for a 60-second recovery window.
+Provisional staleness is 60 seconds without candidate
 advance. Recovery needs reported connection and **two distinct Status.LastSTDT
 advances beyond the pre-disconnect baseline**. Identical replies, HTTP success
 and host clocks prove no recovery/freshness. Use `checking_cloud` for the recovery

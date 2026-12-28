@@ -56,6 +56,11 @@ class BleOperations:
 
     _prepared: StoveFeatures = field(default_factory=StoveFeatures)
 
+    @property
+    def prepared_features(self) -> StoveFeatures:
+        """Expose the retained contribution without preparing or recovering its inventory."""
+        return self._prepared
+
     def prepare(
         self,
         catalogue: StoveFeatures,

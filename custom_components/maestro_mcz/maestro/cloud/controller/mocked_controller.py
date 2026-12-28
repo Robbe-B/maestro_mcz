@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 
 from ...diagnostics_formats import parse_diagnostics_file
+from ...features.identity import StoveIdentity
 from ..requests.activate_program import ProgramCommand
 from ..response_types import JsonObject, require_json_object
 from ..responses.consumption import ConsumptionHistory
@@ -19,6 +20,7 @@ from ..responses.status import Status
 from ..responses.stove_info import AccessControl, Node, StoveInfo
 from .controller import MaestroConnectionException
 from .controller_interface import MaestroControllerInterface
+from .lifecycle import CloudDeviceLifecycle
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -109,6 +111,13 @@ class MockedController(MaestroControllerInterface):
         self._password = "password"
         self._is_authenticated = True
         self._token = "token"
+        self._lifecycles: dict[str, CloudDeviceLifecycle] = {}
+
+    def lifecycle_for(self, device: StoveIdentity) -> CloudDeviceLifecycle:
+        """Use the same per-stove admission as live Cloud, without a network client."""
+        if device.unique_code not in self._lifecycles:
+            self._lifecycles[device.unique_code] = CloudDeviceLifecycle()
+        return self._lifecycles[device.unique_code]
 
     @property
     def is_authenticated(self) -> bool:

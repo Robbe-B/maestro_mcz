@@ -148,9 +148,9 @@ def _ble_diagnostics(
 ) -> dict[str, Any]:
     """Serialize actual measurement blocks, not identity exchanges or policy state."""
     snapshot = None
-    if state is not None and state.controller is not None:
-        data = state.controller.data
-        information = state.controller.information
+    if state is not None and state.source.controller is not None:
+        data = state.source.controller.data
+        information = state.source.controller.information
         registers = data.registers + information.registers
         if data.captured_at is not None:
             decoded = {
@@ -164,7 +164,7 @@ def _ble_diagnostics(
                 "available": any(
                     (configured.data is data or configured.data is information)
                     and configured.available
-                    for configured in state.ble_operations.iter_readings()
+                    for configured in state.source.operations.iter_readings()
                 ),
                 "registers": [
                     {
@@ -189,7 +189,7 @@ def _ble_diagnostics(
         "connection": {
             "configured": stove.ble is not None and stove.ble.configured,
             "connected": stove.ble is not None and stove.ble.connected,
-            "client_owned": state.owns_ble if state is not None else False,
+            "client_owned": state.source.reserved if state is not None else False,
         },
         "snapshot": snapshot,
     }

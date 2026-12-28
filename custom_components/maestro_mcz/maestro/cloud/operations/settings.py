@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from ...features.errors import FeatureUnavailable
 from ...features.types import (
     FeatureDefinition,
     FeatureValue,
@@ -16,6 +17,7 @@ from ..binding_types import (
     CloudChoiceSettingBinding,
     CloudFeatureBinding,
 )
+from ..requests.activate_program import ProgramCommand
 from ..responses.model import SensorConfiguration
 from .readings import CloudReading
 
@@ -24,7 +26,11 @@ if TYPE_CHECKING:
 
 
 class CloudSetting(CloudReading):
-    """Keep the resolved command private to the Cloud implementation."""
+    """Prepare scalar writes from the declaration at actual Cloud admission.
+
+    Installation support and current model permission are separate from an observed
+    value. Neither a cached value nor a previously admitted request grants a write.
+    """
 
     def __init__(
         self,
@@ -32,18 +38,36 @@ class CloudSetting(CloudReading):
         definition: FeatureDefinition,
         binding: CloudFeatureBinding,
         command: SensorConfiguration,
+        enabled: Callable[[], bool],
     ) -> None:
         super().__init__(stove, definition, binding)
         self._command = command
+        self._model_permits_write = enabled
 
     @property
     def writable(self) -> bool:
-        return self.supported
+        """Combine installation eligibility and permission, not observation presence.
 
-    async def _send(self, value: FeatureValue) -> None:
-        self._stove.require_feature_support(self._binding)
-        await self._stove.activateProgram(
-            self._command.configuration.sensor_id, self._command.configuration_id, value
+        Cloud admission checks the connection later. Unlike BLE's cached-word
+        settings, these commands do not require a current value before writing.
+        """
+        return self.supported and self._model_permits_write()
+
+    async def _send(self, prepare_value: Callable[[], FeatureValue]) -> None:
+        """Validate and encode once under the stove's existing Cloud admission lock."""
+
+        def prepare() -> list[ProgramCommand]:
+            self._stove.require_feature_support(self._binding)
+            if not self._model_permits_write():
+                raise FeatureUnavailable("Cloud setting is not currently writable")
+            # Keep request validation here so missing limits/options retain their
+            # specific error rather than becoming a generic permission failure.
+            return [
+                ProgramCommand(self._command.configuration.sensor_id, prepare_value())
+            ]
+
+        await self._stove.activateProgramMultipleCommands(
+            self._command.configuration_id, prepare
         )
 
 
@@ -57,7 +81,7 @@ class CloudBooleanSetting(CloudSetting):
         return value
 
     async def set_value(self, value: bool) -> None:
-        await self._send(value)
+        await self._send(lambda: value)
 
 
 class CloudNumericSetting(CloudSetting):
@@ -70,8 +94,9 @@ class CloudNumericSetting(CloudSetting):
         binding: CloudFeatureBinding,
         command: SensorConfiguration,
         bounds: Callable[[], NumericRange | None],
+        enabled: Callable[[], bool],
     ) -> None:
-        super().__init__(stove, definition, binding, command)
+        super().__init__(stove, definition, binding, command, enabled)
         self._bounds = bounds
 
     @property
@@ -89,8 +114,11 @@ class CloudNumericSetting(CloudSetting):
         return super().writable and self.bounds is not None
 
     async def set_value(self, value: float) -> None:
-        bounds = validate_numeric_value(value, self.bounds)
-        await self._send(int(value) if bounds.integer else value)
+        def prepare_value() -> int | float:
+            bounds = validate_numeric_value(value, self.bounds)
+            return int(value) if bounds.integer else value
+
+        await self._send(prepare_value)
 
 
 class CloudChoiceSetting(CloudSetting):
@@ -103,8 +131,9 @@ class CloudChoiceSetting(CloudSetting):
         binding: CloudChoiceSettingBinding,
         command: SensorConfiguration,
         options: Callable[[], tuple[str, ...]],
+        enabled: Callable[[], bool],
     ) -> None:
-        super().__init__(stove, definition, binding, command)
+        super().__init__(stove, definition, binding, command, enabled)
         self._options = options
 
     @property
@@ -135,9 +164,12 @@ class CloudChoiceSetting(CloudSetting):
         return text
 
     async def set_value(self, value: str) -> None:
-        validate_choice_value(value, self.options)
-        mappings = self._mappings
-        encoded = next(
-            (key for key, option in mappings.items() if option == value), value
-        )
-        await self._send(int(encoded))
+        def prepare_value() -> int:
+            validate_choice_value(value, self.options)
+            mappings = self._mappings
+            encoded = next(
+                (key for key, option in mappings.items() if option == value), value
+            )
+            return int(encoded)
+
+        await self._send(prepare_value)

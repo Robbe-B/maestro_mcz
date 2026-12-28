@@ -1,6 +1,8 @@
 """Scenarios for one physical stove's model features across execution backends."""
 
 import ast
+import asyncio
+import logging
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -67,6 +69,7 @@ from custom_components.maestro_mcz.maestro.features.errors import FeatureUnavail
 from custom_components.maestro_mcz.maestro.features.fan import (
     FanCapabilities,
     FanState,
+    validate_fan_speed,
 )
 from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
 from custom_components.maestro_mcz.maestro.features.installation import (
@@ -1670,6 +1673,245 @@ async def test_missing_numeric_limits_never_gain_cloud_only_defaults(
         assert number.bounds == NumericRange(0, 0, True)
 
 
+@pytest.mark.parametrize("flag", ["enabled", "visible"])
+@pytest.mark.parametrize("backend", ["cloud", "ble"])
+@pytest.mark.parametrize(
+    "family,presentation,group,sensor,value",
+    [
+        ("switches", "start_stop", "Start&Stop", "att_eco", True),
+        ("choices", "manual_power", "Set_pot", "set_pot_man", "3"),
+        ("numbers", "ignition_delay", "Start&Stop", "rit_usc_standby", 10),
+    ],
+)
+async def test_setting_readability_does_not_grant_model_permission(
+    stove, controller, backend, flag, family, presentation, group, sensor, value
+):
+    """A valid observation stays readable when model permission alone revokes writes."""
+    # 1. Both sources use the same declaration; BLE needs no initial Cloud reading.
+    control = stove.find_control(group, sensor).configuration
+    writer, submit = ble_command_writer()
+    if backend == "cloud":
+        features = prepare_cloud_features(stove, lambda: UTC)
+    else:
+        declarations = decode_model_features(stove.Model, stove.SensorSetTypeId)
+        features = BleOperations().prepare(
+            declarations.features, connected=lambda: True, write=submit
+        )
+    setting = next(
+        entry.operation
+        for entry in getattr(features, family)
+        if entry.presentation_key == presentation
+    )
+    if backend == "ble":
+        words = [0] * 48
+        words[3], words[22] = 3, 1
+        captured_at = datetime.now(UTC)
+        setting.data = BleData(
+            (
+                BleRegisterValues(1000, tuple(words), captured_at, "live"),
+                BleRegisterValues(1789, (10, 10), captured_at, "live"),
+            )
+        )
+    observed = setting.value
+    assert observed is not None
+    assert setting.available
+    assert setting.writable
+
+    # 2. A permission change does not erase the reading or authorize a request.
+    setattr(control, flag, False)
+    assert setting.supported
+    assert setting.available
+    assert setting.value == observed
+    assert not setting.writable
+    with pytest.raises(FeatureUnavailable):
+        await setting.set_value(value)
+    writer.assert_not_called()
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+
+    # 3. Restoring permission uses the retained observation, without optimistic state.
+    setattr(control, flag, True)
+    assert setting.writable
+    await setting.set_value(value)
+    assert setting.value == observed
+    if backend == "cloud":
+        controller.activate_program_with_commands_for_stove.assert_awaited_once()
+    else:
+        writer.assert_awaited_once()
+
+
+@pytest.mark.parametrize("flag", ["enabled", "visible"])
+@pytest.mark.parametrize(
+    "family,presentation,group,sensor,value",
+    [
+        ("switches", "start_stop", "Start&Stop", "att_eco", True),
+        ("choices", "manual_power", "Set_pot", "set_pot_man", "3"),
+        ("numbers", "ignition_delay", "Start&Stop", "rit_usc_standby", 10),
+    ],
+)
+async def test_cloud_setting_rechecks_revoked_model_permission_at_dispatch(
+    stove, controller, flag, family, presentation, group, sensor, value
+):
+    """Held scalar controls reject revoked permissions, including requests queued on Cloud admission."""
+    # 1. A concrete setting has valid metadata and a pending command.
+    features = prepare_cloud_features(stove, lambda: UTC)
+    setting = next(
+        item.operation
+        for item in getattr(features, family)
+        if item.presentation_key == presentation
+    )
+    control = stove.find_control(group, sensor).configuration
+    assert setting.writable
+
+    # 2. Permission changes while the request waits for the existing per-stove lock.
+    async with stove.cloud_operation():
+        request = asyncio.create_task(setting.set_value(value))
+        await asyncio.sleep(0)
+        setattr(control, flag, False)
+    with pytest.raises(FeatureUnavailable):
+        await request
+    assert not setting.writable
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+
+    # 3. Restoring the same declaration permits a new explicit request.
+    setattr(control, flag, True)
+    await setting.set_value(value)
+    controller.activate_program_with_commands_for_stove.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "minimum,maximum,expected_count",
+    [
+        ("0", "5.0", 5),
+        ("-1.0", "5", 5),
+        ("", "5", 0),
+        ("0", "", 0),
+        (None, "5", 0),
+        ("0", "bad", 0),
+        ("0", "nan", 0),
+        ("0", "inf", 0),
+        ("0", "5.5", 0),
+        ("0.5", "5", 0),
+        ("6", "5", 0),
+    ],
+)
+@pytest.mark.parametrize("saved", [False, True])
+async def test_fan_numeric_capabilities_use_usable_whole_bounds(
+    hass, stove, minimum, maximum, expected_count, saved
+):
+    """Live and saved declarations normalize once, retaining independent presets and Off."""
+    # 1. A real model declaration may preserve incomplete or decimal-text bounds.
+    control = stove.find_control("Manuale", "set_vent_v1").configuration
+    control.min = minimum
+    control.max = maximum
+    control.variants = ["auto"]
+    control.mappings = {"auto": 6}
+    model = stove.Model
+    if saved:
+        cache = ModelCache(hass)
+        await cache.async_save_model(
+            stove.UniqueCode, stove.ModelId, stove.SensorSetTypeId, model
+        )
+        definition = await cache.async_load_model(
+            SavedModelRequest(stove.identity, stove.ModelId, stove.SensorSetTypeId)
+        )
+        model = definition.model
+
+    # 2. Both origins use the same normalized model declaration.
+    declarations = decode_model_features(model, stove.SensorSetTypeId).features
+    declaration = next(
+        item
+        for item in declarations.fans
+        if item.operation.definition.key == "room_fan_1"
+    )
+    capabilities = dict(declaration.fan_modes())["manual"]
+
+    # 3. Missing limits never invent numbered speeds or remove independent controls.
+    assert capabilities.speed_count == expected_count
+    assert capabilities.supports_speed is bool(expected_count)
+    assert capabilities.presets == ("auto",)
+    validate_fan_speed(0, capabilities)
+    if expected_count:
+        validate_fan_speed(1, capabilities)
+    else:
+        with pytest.raises(FeatureUnavailable):
+            validate_fan_speed(1, capabilities)
+
+
+@pytest.mark.parametrize(
+    "family,presentation,group,sensor,value",
+    [
+        ("numbers", "ignition_delay", "Start&Stop", "rit_usc_standby", 10),
+        ("choices", "manual_power", "Set_pot", "set_pot_man", "3"),
+    ],
+)
+async def test_cloud_setting_uses_limits_changed_while_queued(
+    stove, controller, family, presentation, group, sensor, value
+):
+    """Preparing after admission rejects a request whose once-valid limits were revoked."""
+    # 1. Both requests are valid before they queue behind another Cloud operation.
+    features = prepare_cloud_features(stove, lambda: UTC)
+    setting = next(
+        item.operation
+        for item in getattr(features, family)
+        if item.presentation_key == presentation
+    )
+    control = stove.find_control(group, sensor).configuration
+    async with stove.cloud_operation():
+        request = asyncio.create_task(setting.set_value(value))
+        await asyncio.sleep(0)
+        # 2. The declaration changes before dispatch, not after encoding.
+        control.max = "2"
+    with pytest.raises(FeatureUnavailable):
+        await request
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+
+
+@pytest.mark.parametrize("flag", ["enabled", "visible"])
+@pytest.mark.parametrize("command", ["speed", "preset", "off"])
+async def test_cloud_fan_rechecks_declaration_permission_at_dispatch(
+    stove, controller, flag, command
+):
+    """Speed, preset and Off share one admitted permission boundary, without independent raw checks."""
+    # 1. The model explicitly permits both numbered levels and a named preset.
+    control = stove.find_control("Manuale", "set_vent_v1").configuration
+    control.variants = ["auto"]
+    control.mappings = {"auto": 6}
+    fan = prepare_cloud_features(stove, lambda: UTC).fans[0].operation
+    async with stove.cloud_operation():
+        operation = {
+            "speed": lambda: fan.set_speed(3),
+            "preset": lambda: fan.set_preset("auto"),
+            "off": fan.turn_off,
+        }[command]
+        request = asyncio.create_task(operation())
+        await asyncio.sleep(0)
+        # 2. Permission disappears before the queued operation is admitted.
+        setattr(control, flag, False)
+    with pytest.raises(FeatureUnavailable):
+        await request
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+
+    # 3. Restoring the same declaration allows a new explicit command.
+    setattr(control, flag, True)
+    assert await operation()
+    controller.activate_program_with_commands_for_stove.assert_awaited_once()
+
+
+async def test_cloud_fan_does_not_dispatch_an_obsolete_mode_group(stove, controller):
+    """A mode change while queued must reject the old address, not re-route the user's request."""
+    # 1. The pending speed request belongs to the currently selected Manual group.
+    fan = prepare_cloud_features(stove, lambda: UTC).fans[0].operation
+    async with stove.cloud_operation():
+        request = asyncio.create_task(fan.set_speed(3))
+        await asyncio.sleep(0)
+        # 2. Selecting Auto before admission makes the original command group obsolete.
+        stove.State.mode = "dynamic"
+        stove.Status.mod_lav_att = "dynamic"
+    with pytest.raises(FeatureUnavailable, match="mode changed"):
+        await request
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
+
+
 async def test_held_numeric_operation_refuses_writes_after_limits_become_incomplete(
     stove, controller
 ):
@@ -1721,7 +1963,7 @@ async def test_held_choice_operation_refuses_writes_after_options_become_incompl
     controller.activate_program_with_commands_for_stove.assert_not_awaited()
 
 
-def test_oversized_live_numeric_limit_defers_only_its_control(stove):
+def test_oversized_live_numeric_limit_defers_only_its_control(stove, caplog):
     """An unrepresentably large source number must not crash discovery of the stove's healthy controls."""
     # 1. A source number cannot be represented as a finite adjustment limit.
     command = stove.find_control("Start&Stop", "rit_usc_standby")
@@ -1736,6 +1978,56 @@ def test_oversized_live_numeric_limit_defers_only_its_control(stove):
         entry.presentation_key == "ignition_delay" for entry in features.numbers
     )
     assert features.switches
+    assert any(
+        record.levelno == logging.WARNING
+        and "Model control ignition_delay is deferred" in record.message
+        for record in caplog.records
+    )
+
+
+@pytest.mark.parametrize(
+    "model_name,pending",
+    [("Synthetic AIR Stove", False), ("Synthetic HYDRO Stove", True), (None, True)],
+)
+def test_routine_installation_deferral_is_debug_evidence_not_a_warning(
+    stove, monkeypatch, caplog, model_name, pending
+):
+    """Expected missing installation facts stay inspectable without warning about healthy setup."""
+    # 1. An advertised control is HYDRO-specific; no installation has been observed.
+    binding = replace(
+        feature_bindings.supported_numeric_settings[0],
+        installation_rule=CloudInstallationRule(
+            InstallationSupport("HYDRO", frozenset({1})),
+            StoveGeneration.M2_PLUS,
+            "conf_imp",
+        ),
+    )
+    monkeypatch.setattr(feature_bindings, "supported_numeric_settings", [binding])
+    stove.Model.model_name = model_name
+    stove.State.conf_imp = None
+    caplog.set_level(
+        logging.DEBUG, logger="custom_components.maestro_mcz.maestro.cloud.features"
+    )
+    caplog.clear()
+    # 2. Initial preparation and ordinary repeated reconciliation retain identical evidence.
+    first = prepare_cloud_features(stove, lambda: UTC)
+    repeated = prepare_cloud_features(stove, lambda: UTC)
+    assert first.deferred == repeated.deferred
+    assert not repeated.numbers
+    assert ("ignition_delay" in repeated.deferred) is pending
+    # 3. Known AIR is inapplicable; genuinely unknown facts have one debug explanation only.
+    messages = [
+        record
+        for record in caplog.records
+        if "Model control ignition_delay is deferred" in record.message
+    ]
+    assert len(messages) == int(pending)
+    assert all(record.levelno == logging.DEBUG for record in messages)
+    assert not any(
+        record.levelno >= logging.WARNING
+        and "HYDRO installation configuration" in record.message
+        for record in caplog.records
+    )
 
 
 def test_missing_installation_facts_defer_without_replacing_recovered_operation(
@@ -1813,7 +2105,7 @@ def test_known_fan_mode_changes_capabilities_not_availability(stove):
     "value,preset,speed", [(0, None, None), (3, None, 3), ("auto", "auto", None)]
 )
 async def test_actual_fans_share_declared_speed_and_preset_semantics(
-    stove, backend, value, preset, speed
+    stove, controller, backend, value, preset, speed
 ):
     """Cloud and BLE must keep the same existing fan meaning after their own wire decoding."""
     # 1. Both real implementations consume the same normalized model declaration.
@@ -1827,12 +2119,11 @@ async def test_actual_fans_share_declared_speed_and_preset_semantics(
         operation = catalogue.fans[0].operation
         stove.State.set_vent_v1 = value
         stove.Status.set_vent_v1 = value
-        wire = patch.object(stove, "activateProgram", writer)
+        writer = controller.activate_program_with_commands_for_stove
     else:
         entry = catalogue.fans[0]
         operation = BleFan(ble_bindings.FANS[0], lambda: True, submit, entry.fan_modes)
         operation.data = fan_data(value=6 if value == "auto" else value)
-        wire = patch.object(stove, "activateProgram", new_callable=AsyncMock)
 
     # 2. Observations and valid commands use the same semantic speed and presets.
     state = operation.read_state()
@@ -1841,8 +2132,7 @@ async def test_actual_fans_share_declared_speed_and_preset_semantics(
     assert state.is_on is (value != 0)
     assert state.speed == speed
     assert state.preset == preset
-    with wire:
-        assert await operation.set_speed(2)
+    assert await operation.set_speed(2)
     assert writer.await_count == 1
 
     # 3. Invalid numbered requests never reach either concrete transport.
@@ -1850,9 +2140,8 @@ async def test_actual_fans_share_declared_speed_and_preset_semantics(
     for invalid in (-1, 6, 1.5, True, float("nan"), float("inf"), "auto"):
         with pytest.raises(FeatureUnavailable):
             await operation.set_speed(invalid)
-    if backend == "ble":
-        with pytest.raises(FeatureUnavailable):
-            await operation.set_preset(3)
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_preset(3)
     writer.assert_not_called()
 
 
@@ -1862,7 +2151,7 @@ async def test_actual_fans_share_declared_speed_and_preset_semantics(
     [(-1, (-1,), 1), (0, (-1,), 1), (3, (-1, 1, 2), 3)],
 )
 async def test_actual_fans_honor_nonzero_model_minimum_and_independent_stop(
-    stove, backend, minimum, below_range, first_speed
+    stove, controller, backend, minimum, below_range, first_speed
 ):
     """A model's minimum numbered level must apply to both transports without removing the explicit Off request."""
     # 1. The model declares its minimum and maximum, with a current level of 3.
@@ -1872,24 +2161,22 @@ async def test_actual_fans_honor_nonzero_model_minimum_and_independent_stop(
     writer, submit = ble_command_writer()
     if backend == "cloud":
         operation = catalogue.fans[0].operation
-        wire = patch.object(stove, "activateProgram", writer)
+        writer = controller.activate_program_with_commands_for_stove
     else:
         entry = catalogue.fans[0]
         operation = BleFan(ble_bindings.FANS[0], lambda: True, submit, entry.fan_modes)
         operation.data = fan_data(value=3)
-        wire = patch.object(stove, "activateProgram", new_callable=AsyncMock)
     operation.read_state()
 
     # 2. Below-minimum, fractional and above-maximum requests cannot reach either writer.
-    with wire:
-        for value in (*below_range, 2.5, 6):
-            with pytest.raises(FeatureUnavailable):
-                await operation.set_speed(value)
-        writer.assert_not_called()
+    for value in (*below_range, 2.5, 6):
+        with pytest.raises(FeatureUnavailable):
+            await operation.set_speed(value)
+    writer.assert_not_called()
 
-        # 3. Both bounds and the independent zero-stop request remain usable.
-        for value in (first_speed, 5, 0):
-            assert await operation.set_speed(value)
+    # 3. Both bounds and the independent zero-stop request remain usable.
+    for value in (first_speed, 5, 0):
+        assert await operation.set_speed(value)
     assert writer.await_count == 3
 
 
@@ -2284,7 +2571,9 @@ async def test_fan_can_correct_known_previous_mode_value(value):
     assert operation.read_state().speed is None
 
 
-async def test_cloud_fan_already_allows_correction_outside_current_range(stove):
+async def test_cloud_fan_already_allows_correction_outside_current_range(
+    stove, controller
+):
     """Cloud command permission must remain independent of an old observed level after bounds change."""
     # 1. This fan reports level 1, but its current declaration permits levels 3..5.
     control = stove.find_control("Manuale", "set_vent_v1").configuration
@@ -2297,12 +2586,12 @@ async def test_cloud_fan_already_allows_correction_outside_current_range(stove):
     assert operation.write_available
 
     # 2. Existing Cloud behavior accepts a supported correction, not the below-minimum target.
-    with patch.object(stove, "activateProgram", new_callable=AsyncMock) as writer:
-        with pytest.raises(FeatureUnavailable):
-            await operation.set_speed(2)
-        assert await operation.set_speed(3)
+    writer = controller.activate_program_with_commands_for_stove
+    with pytest.raises(FeatureUnavailable):
+        await operation.set_speed(2)
+    assert await operation.set_speed(3)
     writer.assert_awaited_once()
-    assert writer.await_args.args[2] == 3
+    assert writer.await_args.args[4][0].Value == 3
 
 
 async def test_saved_fans_follow_model_changes_and_observed_silent(stove):

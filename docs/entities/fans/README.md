@@ -21,6 +21,9 @@ levels, not measured airflow.
 
 Speed requests outside your model's minimum and maximum levels are rejected.
 **Off** remains a separate choice.
+If the model does not provide usable speed limits, numbered speed controls are
+unavailable. **Off** and declared presets can still be used when current readings
+otherwise permit the fan control.
 
 > [!NOTE]
 > Turning a fan off does not turn off the stove. For the separate ventilation control on
