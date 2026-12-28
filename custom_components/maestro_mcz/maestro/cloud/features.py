@@ -25,6 +25,7 @@ from .binding_types import (
     StoveGeneration,
 )
 from .model_features import (
+    INSTALLATION_FACTS_DEFERRED,
     CloudModelFeatures,
     decode_model_features,
 )
@@ -64,24 +65,33 @@ def _prepare_control_operations(
     reconstructs commands nor inspects unavailable adapter types to choose work.
     """
     for number in current.numbers:
+        assert number.feature.numeric is not None
         number.feature.operation = CloudNumericSetting(
             stove,
             number.binding.feature,
             number.binding,
             number.command,
             partial(_declared_numeric_bounds, number.feature),
+            number.feature.numeric.enabled,
         )
     for switch in current.switches:
+        assert switch.feature.setting_enabled is not None
         switch.feature.operation = CloudBooleanSetting(
-            stove, switch.binding.feature, switch.binding, switch.command
+            stove,
+            switch.binding.feature,
+            switch.binding,
+            switch.command,
+            switch.feature.setting_enabled,
         )
     for choice in current.choices:
+        assert choice.feature.setting_enabled is not None
         choice.feature.operation = CloudChoiceSetting(
             stove,
             choice.binding.feature,
             choice.binding,
             choice.command,
             partial(_declared_choice_options, choice.feature),
+            choice.feature.setting_enabled,
         )
     for action in current.actions:
         action.feature.operation = CloudAction(stove, action.binding, action.command)
@@ -189,11 +199,6 @@ def prepare_features(
             stove.Model, stove.SensorSetTypeId, legacy_climate=legacy, facts=facts
         )
         _prepare_control_operations(stove, current, timezone)
-        if legacy is None:
-            _LOGGER.warning(
-                "Cannot determine bootloader version for '%s'; preset controls are deferred",
-                stove.Name,
-            )
         for key in (
             "sensor_readings",
             "binary_readings",
@@ -202,7 +207,14 @@ def prepare_features(
         ):
             current.features.deferred.pop(key, None)
         for key, reason in current.features.deferred.items():
-            _LOGGER.warning("Model control %s is deferred: %s", key, reason)
+            # Bootloader deferral is normal until Status arrives; log it below.
+            if key != "climate_presets":
+                log = (
+                    _LOGGER.debug
+                    if reason == INSTALLATION_FACTS_DEFERRED
+                    else _LOGGER.warning
+                )
+                log("Model control %s is deferred: %s", key, reason)
         stove._model_features = current
     else:
         assert previous is not None
@@ -212,6 +224,7 @@ def prepare_features(
             climate_changed = current.project_installation(
                 facts, matcher=stove.model_matcher
             )
+    _warn_missing_bootloader(stove, current)
     if climate_changed and current.climate is not None:
         climate = current.features.climates[0]
         assert climate.climate is not None
@@ -227,9 +240,7 @@ def prepare_features(
         support = capabilities.installation.evaluate(facts)
         key = declaration.operation.definition.key
         if support is None:
-            current.features.deferred[key] = (
-                "HYDRO installation configuration or probe facts are not confirmed"
-            )
+            current.features.deferred[key] = INSTALLATION_FACTS_DEFERRED
         elif capabilities.bounds is None:
             current.features.deferred[key] = "No numeric water-target range is declared"
         else:
@@ -254,6 +265,23 @@ def prepare_features(
         ],
     )
     return current.features.copy()
+
+
+def _warn_missing_bootloader(stove: CloudStove, current: CloudModelFeatures) -> None:
+    """Warn on observed missing compatibility, not model-first bootstrap.
+
+    An acquired Status can lack the version, so this cannot depend on a model
+    change. Keep one warning until valid compatibility returns; loss of Status
+    alone is neither a fresh missing observation nor recovery.
+    """
+    if current.legacy is not None:
+        current.bootloader_warning_active = False
+    elif stove.Status is not None and not current.bootloader_warning_active:
+        _LOGGER.warning(
+            "Cannot determine bootloader version for '%s'; preset controls are deferred",
+            stove.Name,
+        )
+        current.bootloader_warning_active = True
 
 
 def _add_reading_declarations[T](

@@ -16,6 +16,8 @@ circulation or shared stove power.
 Choose a speed within your model's supported range, turn the fan off or choose a
 preset such as **Auto** or **Silent** when offered. Percentages select levels.
 They are not measured airflow.
+If speed limits are missing, numbered speeds are unavailable; **Off** and offered
+presets remain independent controls when current readings permit them.
 
 ## Availability
 

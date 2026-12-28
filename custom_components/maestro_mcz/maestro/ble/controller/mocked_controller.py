@@ -11,6 +11,7 @@ from ...diagnostics_formats import parse_diagnostics_file
 from ...features.identity import StoveIdentity
 from ..data import BleData
 from .controller_interface import BleRegisterValues, MaestroBleControllerInterface
+from .lifecycle import BleDeviceLifecycle
 
 
 class MockedBleControllerInactiveError(Exception):
@@ -178,48 +179,20 @@ def _load_mocked_file(
     return parse_mocked_diagnostics(data, identity=identity)
 
 
-class MockedBleController(MaestroBleControllerInterface):
-    """Read saved diagnostics without simulating a Bluetooth connection."""
+class _RecordedRegisters:
+    """Resolve saved words and capture times without acquiring an external connection."""
 
     def __init__(self, recording: BleDiagnosticsRecording) -> None:
         self.recording = recording
-        self.data = BleData(recording.registers)
-        self._active = False
-
-    @classmethod
-    async def async_from_diagnostics_file(
-        cls, file_path: str | Path, *, identity: StoveIdentity
-    ) -> Self:
-        """Load and validate saved diagnostics without blocking the event loop."""
-        recording = await asyncio.to_thread(
-            _load_mocked_file, Path(file_path), identity
-        )
-        return cls(recording)
 
     @property
-    def identity(self) -> StoveIdentity:
-        return self.recording.identity
-
-    @property
-    def serial(self) -> str | None:
-        """Return recorded metadata, not a serial read from connected hardware."""
-        return self.recording.recorded_serial
-
-    @property
-    def is_connected(self) -> bool:
+    def owns_connection(self) -> bool:
         return False
 
-    async def async_start(self) -> None:
-        self._active = True
-
-    async def async_stop(self) -> None:
-        self._active = False
+    async def disconnect(self) -> None:
+        """Recorded register lookup acquires no external resource to close."""
 
     async def read_registers(self, address: int, count: int) -> BleRegisterValues:
-        if not self._active:
-            raise MockedBleControllerInactiveError(
-                "Mocked BLE controller is not active"
-            )
         if (
             type(address) is not int
             or type(count) is not int
@@ -250,6 +223,67 @@ class MockedBleController(MaestroBleControllerInterface):
             min(captures[index] for index in requested),
             origin="mocked_diagnostics",
         )
+
+
+class MockedBleController(MaestroBleControllerInterface):
+    """Read saved diagnostics without simulating a Bluetooth connection."""
+
+    def __init__(self, recording: BleDiagnosticsRecording) -> None:
+        self.data = BleData(recording.registers)
+        self._lifecycle = BleDeviceLifecycle(_RecordedRegisters(recording))
+
+    @classmethod
+    async def async_from_diagnostics_file(
+        cls, file_path: str | Path, *, identity: StoveIdentity
+    ) -> Self:
+        """Load and validate saved diagnostics without blocking the event loop."""
+        recording = await asyncio.to_thread(
+            _load_mocked_file, Path(file_path), identity
+        )
+        return cls(recording)
+
+    @property
+    def recording(self) -> BleDiagnosticsRecording:
+        return self._lifecycle.client.recording
+
+    @property
+    def identity(self) -> StoveIdentity:
+        return self.recording.identity
+
+    def lifecycle_for(
+        self, device: StoveIdentity
+    ) -> BleDeviceLifecycle[_RecordedRegisters]:
+        """Scope recording admission exactly like the real single-stove controller."""
+        if device.unique_code != self.identity.unique_code:
+            raise ValueError("BLE controller belongs to a different stove")
+        return self._lifecycle
+
+    @property
+    def serial(self) -> str | None:
+        """Return recorded metadata, not a serial read from connected hardware."""
+        return self.recording.recorded_serial
+
+    @property
+    def is_connected(self) -> bool:
+        return False
+
+    @property
+    def can_start(self) -> bool:
+        """The validated recording is already loaded; no external device is needed."""
+        return True
+
+    async def async_start(self) -> None:
+        self._lifecycle.admitted = True
+
+    async def async_stop(self) -> None:
+        await self._lifecycle.async_stop()
+
+    async def read_registers(self, address: int, count: int) -> BleRegisterValues:
+        if not self._lifecycle.admitted:
+            raise MockedBleControllerInactiveError(
+                "Mocked BLE controller is not active"
+            )
+        return await self._lifecycle.client.read_registers(address, count)
 
     async def write_register(self, address: int, value: int) -> None:
         raise NotImplementedError(

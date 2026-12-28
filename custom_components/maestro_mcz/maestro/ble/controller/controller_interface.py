@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Protocol
 
+from ...connection import TransportController, TransportLifecycle
 from ...features.identity import StoveIdentity
 
 
@@ -40,12 +41,16 @@ class BleRegisterValues:
             raise ValueError("Unsupported BLE register origin")
 
 
-class MaestroBleControllerInterface(Protocol):
+class MaestroBleControllerInterface(TransportController, Protocol):
     """Keep BLE consumers independent of live hardware or saved diagnostics.
 
     Controllers supply register words, not feature values, Cloud responses or HA state.
     A mocked controller never claims a physical connection.
     """
+
+    def lifecycle_for(self, device: StoveIdentity) -> TransportLifecycle:
+        """Return this controller's lifecycle only for its configured physical stove."""
+        ...
 
     @property
     def identity(self) -> StoveIdentity: ...
@@ -55,6 +60,11 @@ class MaestroBleControllerInterface(Protocol):
 
     @property
     def is_connected(self) -> bool: ...
+
+    @property
+    def can_start(self) -> bool:
+        """Report known resources for an attempt, not a verified connection."""
+        ...
 
     async def async_start(self) -> None: ...
 

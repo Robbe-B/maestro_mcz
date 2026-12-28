@@ -23,7 +23,11 @@ from .readings import BleReading
 
 
 class BleSetting[T](BleReading[T]):
-    """Share cached availability and one acknowledged word command across settings."""
+    """Combine declared permission with readable evidence for a word command.
+
+    Model permission does not hide a valid cached reading. The injected writer
+    owns lifecycle admission and calls preparation only after acquisition ends.
+    """
 
     def __init__(
         self,
@@ -35,13 +39,15 @@ class BleSetting[T](BleReading[T]):
         self._write_address = binding.write_address
         self._write = write
         self._encode = binding.encode
-        self._enabled: Callable[[], bool] = lambda: True
+        self._model_permits_write: Callable[[], bool] = lambda: True
 
     @property
     def writable(self) -> bool:
-        return self.available and self._enabled()
+        """Report readiness without reserving the connection or validating a request."""
+        return self.available and self._model_permits_write()
 
     def _prepare_value(self, value: T) -> int:
+        """Recheck readiness at admission, then encode one representable word."""
         if not self.writable:
             raise FeatureUnavailable("BLE setting has no current observation")
         word = self._encode(value)
@@ -65,9 +71,13 @@ def prepare_boolean_settings(
     prepared: list[BleSetting[bool]] = []
     consumed: set[int] = set()
     for binding in bindings:
-        setting: BleSetting[bool] | None = take_retained(
-            retained, lambda item: item.binding == binding
-        )
+
+        def matches_binding(
+            item: BleSetting[bool], expected: BleSettingBinding[bool] = binding
+        ) -> bool:
+            return item.binding == expected
+
+        setting: BleSetting[bool] | None = take_retained(retained, matches_binding)
         if setting is None:
             setting = BleSetting(binding, connected, write)
         declaration = match_feature_entry(
@@ -82,7 +92,7 @@ def prepare_boolean_settings(
             if declaration is not None
             else ModelRequirement(False)
         )
-        setting._enabled = (
+        setting._model_permits_write = (
             declaration.setting_enabled or (lambda: True)
             if declaration is not None
             else lambda: False
@@ -112,6 +122,7 @@ class BleNumericSetting(BleSetting[float]):
 
     @property
     def available(self) -> bool:
+        """Preserve the numeric control's existing requirement for usable limits."""
         return super().available and self.bounds is not None
 
     def _prepare_value(self, value: float) -> int:
@@ -131,7 +142,13 @@ def prepare_numeric_settings(
     prepared: list[BleNumericSetting] = []
     consumed: set[int] = set()
     for binding in bindings:
-        setting = take_retained(retained, lambda item: item.binding == binding)
+
+        def matches_binding(
+            item: BleNumericSetting, expected: BleSettingBinding[float] = binding
+        ) -> bool:
+            return item.binding == expected
+
+        setting = take_retained(retained, matches_binding)
         declaration = match_feature_entry(
             declarations,
             feature_instance_key(
@@ -158,7 +175,7 @@ def prepare_numeric_settings(
             if declaration is not None
             else ModelRequirement(False)
         )
-        setting._enabled = (
+        setting._model_permits_write = (
             declaration.numeric.enabled
             if declaration is not None and declaration.numeric is not None
             else lambda: False
@@ -188,6 +205,7 @@ class BleChoiceSetting(BleSetting[str]):
 
     @property
     def available(self) -> bool:
+        """Require a recognized declared choice, independently of write permission."""
         value = self.data.read(self.binding)
         return super().available and value is not None and value in self.options
 
@@ -208,7 +226,13 @@ def prepare_choice_settings(
     prepared: list[BleChoiceSetting] = []
     consumed: set[int] = set()
     for binding in bindings:
-        setting = take_retained(retained, lambda item: item.binding == binding)
+
+        def matches_binding(
+            item: BleChoiceSetting, expected: BleSettingBinding[str] = binding
+        ) -> bool:
+            return item.binding == expected
+
+        setting = take_retained(retained, matches_binding)
         declaration = match_feature_entry(
             declarations,
             feature_instance_key(
@@ -235,7 +259,7 @@ def prepare_choice_settings(
             if declaration is not None
             else ModelRequirement(False)
         )
-        setting._enabled = (
+        setting._model_permits_write = (
             declaration.setting_enabled or (lambda: True)
             if declaration is not None
             else lambda: False

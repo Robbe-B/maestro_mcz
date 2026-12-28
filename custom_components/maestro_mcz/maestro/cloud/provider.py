@@ -7,6 +7,7 @@ from datetime import datetime
 from urllib.parse import quote
 
 from ..features.errors import FeatureUnavailable
+from ..features.identity import StoveIdentity
 from ..features.updates import FirmwareInfo
 from .const import (
     CURRENT_FIRMWARE_URL,
@@ -50,6 +51,7 @@ class CloudStoveProvider:
         self,
         controller: MaestroControllerInterface,
         *,
+        identity: StoveIdentity,
         device_id: str,
         name: str,
         model_id: str,
@@ -61,6 +63,7 @@ class CloudStoveProvider:
         and connection flags, while sharing the account's login and HTTP client.
         """
         self._controller = controller
+        self.lifecycle = controller.lifecycle_for(identity)
         self._device_id = device_id
         self._name = name
         self._model_id = model_id
@@ -69,8 +72,6 @@ class CloudStoveProvider:
         self._status: Status | None = None
         self._is_cloud_connected = False
         self._is_stove_connected = False
-        self.enabled = True
-        self.live_enabled = True
         self.counters: Counters | None = None
         self.counters_updated_at: datetime | None = None
         self.counters_update_success = False
@@ -246,8 +247,15 @@ class CloudStoveProvider:
             self._is_cloud_connected = False
             self._is_stove_connected = False
             self.firmware_update_success = False
-        self.enabled = enabled
-        self.live_enabled = enabled and not observations_only
+        self.lifecycle.set_enabled(enabled, observations_only=observations_only)
+
+    @property
+    def enabled(self) -> bool:
+        return self.lifecycle.enabled
+
+    @property
+    def live_enabled(self) -> bool:
+        return self.lifecycle.live_enabled
 
     def invalidate_connection(self) -> None:
         """Invalidate account-wide failed observations without changing request policy."""

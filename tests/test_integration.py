@@ -28,6 +28,9 @@ from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroAuthenticationException,
     MaestroConnectionException,
 )
+from custom_components.maestro_mcz.maestro.cloud.controller.mocked_controller import (
+    MockedController,
+)
 from custom_components.maestro_mcz.maestro.cloud.provider import CloudStoveProvider
 from custom_components.maestro_mcz.maestro.cloud.responses.consumption import (
     ConsumptionHistory,
@@ -179,9 +182,16 @@ async def test_cloud_fan_two_accepts_its_first_toggle_after_setup(
     )
     manual.configurations.append(Configuration(configuration("set_vent_v2")))
     controller.get_stove_status_for_stove.return_value.set_vent_v2 = 2
+
+    def create_account_controller(*_args, **_kwargs):
+        """A reloaded account gets fresh admission owners, not the unloaded client's gates."""
+        controller.lifecycle_for.side_effect = MockedController(None).lifecycle_for
+        return controller
+
     with (
         patch(
-            "custom_components.maestro_mcz.MaestroController", return_value=controller
+            "custom_components.maestro_mcz.MaestroController",
+            side_effect=create_account_controller,
         ),
         patch("custom_components.maestro_mcz._has_mocked_folder", return_value=None),
     ):
@@ -1164,7 +1174,7 @@ async def test_translated_names_preserve_registered_ids_custom_names_and_icons(
         ("fan", "set_vent_v3", "main_fan", "Fan 3", "Ventilator 3"),
     ]
     saved_entries = {}
-    for domain, suffix, key, english, dutch in expected_names:
+    for domain, suffix, _key, _english, _dutch in expected_names:
         original = registry.async_get_or_create(
             domain,
             DOMAIN,

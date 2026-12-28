@@ -340,8 +340,7 @@ async def async_setup_entry(
 
     entry.async_on_unload(coordinator.async_add_listener(models_updated))
 
-    # 8. Set up the entity platforms.
-    #    Sensor setup starts the dated consumption refreshes in the background.
+    # 8. Set up the entity platforms; dated acquisition owns its background work.
     coordinator.prepare_transport_features()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await coordinator.async_setup_transports()
@@ -364,10 +363,15 @@ def _prepare_consumption(
         # Create a consumption coordinator for M2+ only; skip it for M1.
         if cloud_stove.model_generation is StoveGeneration.M1:
             continue
-        if stove.UniqueCode not in coordinator.consumption_coordinators:
-            coordinator.consumption_coordinators[stove.UniqueCode] = (
-                MczConsumptionCoordinator(hass, entry, controller, cloud_stove)
+        source = coordinator.cloud_sources[stove.UniqueCode]
+        if source.history is None:
+            source.history = MczConsumptionCoordinator(
+                hass, entry, controller, cloud_stove
             )
+        if cloud_stove.cloud_enabled:
+            source.history.async_resume()
+        else:
+            source.history.update_interval = None
 
 
 async def async_setup_saved_model_stoves(

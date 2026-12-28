@@ -49,6 +49,10 @@ class BleReading[T]:
     """Read cached words only; the scheduler and controller own acquisition.
 
     Invalidation drops live availability, not the controller's retained evidence.
+    ``supported`` evaluates model/installation eligibility. ``is_current`` checks
+    the owned connection and complete, fresh, interpretable source evidence.
+    ``available`` combines both, including any equipment-enable observation;
+    none of these checks grants control permission.
     """
 
     raw_text = None
@@ -69,6 +73,7 @@ class BleReading[T]:
 
     @property
     def supported(self) -> bool:
+        """Require affirmative eligibility; unknown installation facts cannot grant it."""
         return self.requirement.evaluate(installation_facts(self.data)) is True
 
     @property
@@ -97,7 +102,11 @@ class BleReading[T]:
         )
 
     def is_current[Value](self, binding: BleReadingBinding[Value]) -> bool:
-        """Check each observation of a composite against its own complete capture."""
+        """Check a decoded observation against its own capture, age and live link.
+
+        A dependent address selector needs current evidence too. Model permission
+        is deliberately absent: a read-only control can still report a value.
+        """
         address = self.data.address_for(binding)
         return (
             self._connected()
@@ -145,7 +154,13 @@ def prepare_readings[T, Operation: Reading[object]](
             )
             if declaration is None:
                 continue
-        reading = take_retained(retained, lambda item: item.binding == binding)
+
+        def matches_binding(
+            item: BleReading[T], expected: BleReadingBinding[T] = binding
+        ) -> bool:
+            return item.binding == expected
+
+        reading = take_retained(retained, matches_binding)
         known = reading is not None
         if reading is None:
             reading = BleReading(

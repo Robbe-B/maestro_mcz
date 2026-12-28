@@ -4,6 +4,8 @@ from collections.abc import Callable
 from datetime import date
 from typing import Protocol
 
+from ...connection import TransportController
+from ...features.identity import StoveIdentity
 from ..requests.activate_program import ProgramCommand
 from ..responses.consumption import ConsumptionHistory
 from ..responses.counters import Counters
@@ -11,14 +13,19 @@ from ..responses.model import Model
 from ..responses.state import State
 from ..responses.status import Status
 from ..responses.stove_info import StoveInfo
+from .lifecycle import CloudDeviceLifecycle
 
 
-class MaestroControllerInterface(Protocol):
+class MaestroControllerInterface(TransportController, Protocol):
     """Define the account/device operations shared by live and mocked clients.
 
     Implementations supply parsed responses and command dispatch; callers own
     stove caches, Home Assistant entity state and polling schedules.
     """
+
+    def lifecycle_for(self, device: StoveIdentity) -> CloudDeviceLifecycle:
+        """Retain this stove's admission/drain owner, never an account-wide shutdown."""
+        ...
 
     @property
     def is_authenticated(self) -> bool:

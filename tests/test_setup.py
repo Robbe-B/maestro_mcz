@@ -35,6 +35,9 @@ from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroConnectionException,
     MaestroController,
 )
+from custom_components.maestro_mcz.maestro.cloud.controller.mocked_controller import (
+    MockedController,
+)
 
 
 async def test_setup_without_mocked_folder(hass):
@@ -153,7 +156,7 @@ async def test_setup_entry_initializes_coordinator_and_platforms(
     )
     assert account.update_interval == timedelta(seconds=10)
     consumption = account.consumption_coordinators["SERIAL-001"]
-    assert account.counter_acquisitions
+    assert any(source.counters is not None for source in account.cloud_sources.values())
     controller.get_counters_for_stove.assert_awaited_once_with(
         "device-1", "Living Room"
     )
@@ -241,6 +244,7 @@ async def test_accounts_own_separate_clients_stoves_and_membership(
     )
     second_entry.add_to_hass(hass)
     second_client = Mock(spec=MaestroController)
+    second_client.lifecycle_for.side_effect = MockedController(None).lifecycle_for
     second_client.is_authenticated = True
     for method in (
         "retrieve_linked_stove_infos",
@@ -440,7 +444,7 @@ async def test_coordinators_preserve_server_requested_retry_delay(
     if data_source == "statistics":
         freezer.move_to("2026-01-02T03:04:05+00:00")
         coordinator._prepare_counter_acquisitions()
-        acquisition = coordinator.counter_acquisitions[stove.UniqueCode]
+        acquisition = coordinator.cloud_sources[stove.UniqueCode].counters
         with pytest.raises(UpdateFailed) as raised:
             await acquisition._async_update_data()
         assert raised.value.retry_after == 120
@@ -529,7 +533,7 @@ async def test_update_authentication_starts_reauth(
     # 2. Let HA handle the failed scheduled update.
     if data_source == "statistics":
         coordinator._prepare_counter_acquisitions()
-        await coordinator.counter_acquisitions[stove.UniqueCode].async_refresh()
+        await coordinator.cloud_sources[stove.UniqueCode].counters.async_refresh()
     else:
         await update_coordinator.async_refresh()
     await hass.async_block_till_done()

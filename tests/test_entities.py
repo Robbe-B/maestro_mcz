@@ -6,7 +6,7 @@ import logging
 from collections import Counter
 from copy import copy
 from dataclasses import asdict, replace
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from string import Formatter
 from types import SimpleNamespace
@@ -951,6 +951,7 @@ async def test_catalogue_support_is_consistent_across_platforms(
             if group.configuration_name == "Manuale"
         )
         manual_group.configurations[0].mappings = {"auto": 0}
+        manual_group.configurations[0].variants = ["auto"]
     module = importlib.import_module(f"custom_components.maestro_mcz.{platform}")
     added = Mock()
     expected_translation_key = (
@@ -3147,7 +3148,7 @@ async def test_m1_mode_commands_follow_bootloader(
         expected_sensor = "id-m1_mod_lav_att"
         expected_configuration = "config-set_mod"
         expected_values = [1, 0]
-    for preset, expected_value in zip(("auto", "manual"), expected_values):
+    for preset, expected_value in zip(("auto", "manual"), expected_values, strict=True):
         await item.async_set_preset_mode(preset)
 
         # 3. Send the correct sensor, group and exact value type to the cloud.
@@ -3549,7 +3550,7 @@ async def test_fan_turn_on_off_and_presets(entities, stove, controller):
     assert last_sent_command(controller).Value == 2
     await item.async_turn_off()
     assert last_sent_command(controller).Value == 0
-    # 3. Add supported presets and verify that an unknown preset sends nothing.
+    # 3. Add supported presets; reject an unknown preset without sending anything.
     config = matched_fan_control(stove)
     config.variants = ["auto", "silent"]
     config.mappings = {"auto": 6, "silent": 7}
@@ -3560,7 +3561,8 @@ async def test_fan_turn_on_off_and_presets(entities, stove, controller):
     previous_command_count = (
         controller.activate_program_with_commands_for_stove.await_count
     )
-    await item.async_set_preset_mode("invalid")
+    with pytest.raises(ServiceValidationError):
+        await item.async_set_preset_mode("invalid")
     assert (
         controller.activate_program_with_commands_for_stove.await_count
         == previous_command_count
@@ -3808,9 +3810,7 @@ async def test_date_time_command_batch_and_time_zone(
     # 1. Select UTC or Brussels as HA's local time zone.
     item = entity(entities, "datetime")
     with patch.object(dt_util, "DEFAULT_TIME_ZONE", ZoneInfo(time_zone)):
-        await item.async_set_value(
-            datetime(2026, 12, 31, 23, 58, 57, tzinfo=timezone.utc)
-        )
+        await item.async_set_value(datetime(2026, 12, 31, 23, 58, 57, tzinfo=UTC))
     # 2. The single clock command includes all converted date and time parts.
     activation = controller.activate_program_with_commands_for_stove.await_args
     sent_commands = activation.args[4]
@@ -3837,7 +3837,7 @@ async def test_time_sync_delegates_current_utc_time(entities, coordinator, stove
         for control in stove._model_features.clock_sync
         if control.binding.feature == item._clock.definition
     )
-    now = datetime(2026, 10, 30, 15, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 30, 15, 0, tzinfo=UTC)
     with (
         patch("custom_components.maestro_mcz.button.dt_util.utcnow", return_value=now),
         patch.object(source, "set_value", new_callable=AsyncMock) as set_value,
@@ -3885,7 +3885,7 @@ async def test_date_time_command_preserves_am_pm_flag(
     # 1. Choose the flag the stove should receive.
     item = entity(entities, "datetime")
     stove.Status.am_pm = flag
-    await item.async_set_value(datetime(2026, 10, 30, 15, 0, tzinfo=timezone.utc))
+    await item.async_set_value(datetime(2026, 10, 30, 15, 0, tzinfo=UTC))
     # 2. Read the AM/PM command from the outgoing clock update.
     activation = controller.activate_program_with_commands_for_stove.await_args
     commands = activation.args[4]
@@ -3929,7 +3929,7 @@ async def test_generation_one_date_time_optional_components(
     assert item.weekday is None
     assert item.am_pm is None
     # 3. Setting the clock must send only the components this model supports.
-    await item.async_set_value(datetime(2026, 10, 30, 15, 0, tzinfo=timezone.utc))
+    await item.async_set_value(datetime(2026, 10, 30, 15, 0, tzinfo=UTC))
     activation = controller.activate_program_with_commands_for_stove.await_args
     commands = activation.args[4]
     assert {command.SensorId for command in commands} == {
@@ -3956,7 +3956,7 @@ async def test_date_time_missing_fields_and_configuration(entities, stove, contr
         patch.object(stove, "is_feature_supported", return_value=False),
         pytest.raises(ServiceValidationError),
     ):
-        await item.async_set_value(datetime(2026, 10, 30, 15, 0, tzinfo=timezone.utc))
+        await item.async_set_value(datetime(2026, 10, 30, 15, 0, tzinfo=UTC))
     # 3. No unaddressed clock command may be sent.
     controller.activate_program_with_commands_for_stove.assert_not_awaited()
 

@@ -86,10 +86,29 @@ helps distinguish the saved mode from the actual connection.
 
 #### Automatic retries and Cloud recovery
 
-After connection failures, BLE retries start after **30 seconds** and increase up
-to **5 minutes**. Invalid or incomplete replies close the connection too. A retry
-opens a fresh connection and checks the stove's identity again. Modes allowing
-Cloud can use it after BLE disconnects safely. BLE only stays unavailable.
+In **BLE only**, a failed previously working connection gets one prompt reconnect
+after safe disconnection, if a usable Bluetooth path remains. Readings are
+unavailable until the new connection succeeds. If that attempt fails, retries
+wait **30, 60, 120, 240, then 300 seconds**, staying at **5 minutes** thereafter.
+Initial connection failures start with a **30-second** wait.
+
+Modes allowing Cloud prioritize Cloud fallback instead of that prompt reconnect;
+their BLE retries start after **30 seconds** and increase up to **5 minutes**.
+Invalid or incomplete replies close the connection too. Each retry opens a fresh
+connection and checks the stove's identity again; it never repeats a command.
+
+If an adapter or proxy disappears, Cloud fallback waits until Home Assistant
+confirms the old Bluetooth connection is closed. A failed disconnect request
+alone does not establish that the connection is still open or safely closed.
+
+Once Cloud fallback is working, retries leave it running while Home Assistant
+has no usable Bluetooth connection path, including an unavailable or busy proxy.
+When a path appears ready, the integration pauses Cloud before trying Bluetooth.
+That check does not reserve a connection or prove reachability, so the attempt
+can still fail.
+Warnings explain a new failure and whether fallback or retries are possible.
+Successful reconnections appear at the informational logging level, included
+when you [enable debug logging](#collect-logs-and-diagnostics).
 
 A confirmed wrong stove, authentication rejection or unsupported connection
 capability stops automatic attempts. Check the cause before reconsidering the

@@ -18,14 +18,18 @@ type InstallationInput = Literal["heating_water", "domestic_water", "buffer"]
 
 @dataclass(frozen=True)
 class ModelRequirement:
-    """Model eligibility and an optional normalized installation restriction."""
+    """Model support plus an optional equipment/installation eligibility rule.
+
+    This decides neither control permission nor observation freshness. A missing
+    installation fact stays unknown, not proof of absent equipment or support.
+    """
 
     model_support: bool | None = True
     installation_input: InstallationInput | None = None
     installations: frozenset[int] | None = None
 
     def evaluate(self, facts: InstallationFacts) -> bool | None:
-        """Distinguish a missing fact from an installation that is unsupported."""
+        """Return confirmed eligibility, rejection, or unknown without mutating facts."""
         if self.model_support is not True:
             return self.model_support
         if self.installations is None:

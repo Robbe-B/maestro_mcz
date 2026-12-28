@@ -60,7 +60,6 @@ from .maestro.ble.ble_client import (
 )
 from .maestro.ble.controller.controller import MaestroBleController
 from .maestro.ble.data import MEASUREMENT_BLOCKS, BleData
-from .maestro.ble.features import BleOperations
 from .maestro.ble.features import installation_facts as ble_installation_facts
 from .maestro.ble.features import measurement_blocks as ble_measurement_blocks
 from .maestro.cloud.account import MaestroAccount
@@ -70,13 +69,15 @@ from .maestro.cloud.controller.controller import (
 )
 from .maestro.cloud.controller.controller_interface import MaestroControllerInterface
 from .maestro.cloud.features import prepare_features as prepare_cloud_features
-from .maestro.cloud.features import prepared_sources as prepared_cloud_sources
 from .maestro.cloud.model_features import CloudModelFeatures, decode_model_features
 from .maestro.cloud.model_matching import BleModelEligibility, get_ble_model_eligibility
 from .maestro.cloud.model_metadata import SavedModelDefinition, SavedModelError
 from .maestro.cloud.operations.updates import supports_firmware_updates
 from .maestro.cloud.stove import CloudStove
-from .maestro.connection import TransportConnectionStatus
+from .maestro.connection import (
+    TransportConnectionStatus,
+    TransportReleaseError,
+)
 from .maestro.feature_mappings import (
     ConfiguredFeatures,
     join_prepared_features,
@@ -85,6 +86,13 @@ from .maestro.features.catalogue import StoveFeatures
 from .maestro.features.errors import FeatureUnavailable
 from .maestro.features.installation import InstallationFacts
 from .maestro.stove import MaestroStove
+from .runtime.ble import (
+    BlePathUnavailable,
+    BleSourceRuntime,
+    resolve_connectable_device,
+)
+from .runtime.cloud import CloudSourceRuntime
+from .runtime.source import SourceRuntime
 from .transport_failover import TransportFailover
 
 _LOGGER = logging.getLogger(__name__)
@@ -105,6 +113,7 @@ type BleFailureCategory = Literal[
 ]
 type BleFailureStage = Literal[
     "preparation",
+    "preflight",
     "connection_and_identity",
     "live_readings",
     "information",
@@ -140,16 +149,12 @@ def _ble_failure_category(error: BaseException) -> BleFailureCategory:
     return "connection"
 
 
-@dataclass
+@dataclass(kw_only=True)
 class StoveTransportState(TransportFailover):
-    """Optional policy and physical resources using the stove's retained operations."""
+    """Keep explicit selection policy separate from the retained BLE resource owner."""
 
     features: ConfiguredFeatures = field(default_factory=ConfiguredFeatures)
-    ble_operations: BleOperations = field(default_factory=BleOperations)
-    controller: MaestroBleController | None = None
-    information_acquisition: MczInformationAcquisitionCoordinator | None = None
-    task: asyncio.Task[None] | None = None
-    owns_ble: bool = False
+    source: BleSourceRuntime
     last_failure: BleFailure | None = None
 
 
@@ -302,9 +307,13 @@ def ble_address_owned(
             owners.append(runtime.coordinator)
     for owner in owners:
         for code, state in owner.transports.items():
-            if state is current or not state.owns_ble or state.controller is None:
+            if (
+                state is current
+                or not state.source.reserved
+                or state.source.controller is None
+            ):
                 continue
-            owned_address = state.controller.address
+            owned_address = state.source.controller.address
             if owned_address is None and owner.config_entry is not None:
                 owned_address = (
                     owner.config_entry.data.get(CONF_BLE_ASSOCIATIONS, {})
@@ -347,7 +356,8 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         )
         self._account = account
         self._stoves: dict[str, MaestroStove] = {}
-        self._cloud_stoves: dict[str, CloudStove] = {}
+        self.cloud_sources: dict[str, CloudSourceRuntime] = {}
+        self._retired_sources: list[SourceRuntime] = []
         self._feature_compositions: dict[str, ConfiguredFeatures] = {}
         self.saved_models = {
             saved.request.identity.unique_code: saved for saved in saved_models
@@ -366,9 +376,6 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 partial(self._ble_firmware, code),
                 features=self._saved_features(code),
             )
-        self.consumption_coordinators: dict[str, MczConsumptionCoordinator] = {}
-        self.counter_acquisitions: dict[str, MczCounterAcquisitionCoordinator] = {}
-        self.firmware_acquisitions: dict[str, MczFirmwareAcquisitionCoordinator] = {}
         self._command_refresh_task: asyncio.Task[None] | None = None
         self._commands_stopped = False
         self.transports: dict[str, StoveTransportState] = {}
@@ -426,14 +433,14 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         state = self.transports.get(code)
         return (
             state is not None
-            and state.controller is not None
-            and state.controller.is_connected
+            and state.source.controller is not None
+            and state.source.controller.is_connected
         )
 
     def _ble_firmware(self, code: str) -> str | None:
         """Use the same prepared firmware reading for the physical device's metadata."""
         state = self.transports.get(code)
-        return state.ble_operations.software_version if state is not None else None
+        return state.source.operations.software_version if state is not None else None
 
     def _effective_mode(self, code: str) -> BleConnectionPreference:
         return TransportFailover.effective_mode(
@@ -452,6 +459,15 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 and not self.cloud_auth_failed
                 and self.hass.loop.time() >= self.cloud_retry_at
             )
+
+    @property
+    def consumption_coordinators(self) -> Mapping[str, MczConsumptionCoordinator]:
+        """Expose dated-history consumers without a second acquisition owner."""
+        return {
+            code: source.history
+            for code, source in self.cloud_sources.items()
+            if source.history is not None
+        }
 
     async def async_setup_transports(self) -> None:
         """Bind native lifecycle once; Labs does not become a second setting store."""
@@ -500,53 +516,90 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         self, state: StoveTransportState, *, preserve_failure: bool = False
     ) -> bool:
         """Confirm cleanup before another path is admitted; retain failed ownership."""
-        if state.information_acquisition is not None:
-            await state.information_acquisition.async_pause()
-        state.ble_operations.invalidate()
-        if state.controller is not None and state.owns_ble:
-            try:
-                await state.controller.async_stop()
-            except BleakError, TimeoutError:
-                if not preserve_failure:
-                    state.last_failure = BleFailure(
-                        "cleanup", "cleanup", dt_util.utcnow()
-                    )
-                state.cleanup_failed()
-                _LOGGER.exception(
-                    "BLE cleanup failed; retaining physical client ownership"
-                )
-                return False
-            state.owns_ble = False
+        try:
+            await state.source.async_release()
+        except (BleakError, TimeoutError, TransportReleaseError) as error:
+            if not preserve_failure:
+                state.last_failure = BleFailure("cleanup", "cleanup", dt_util.utcnow())
+            state.cleanup_failed()
+            _LOGGER.error(
+                "BLE cleanup for %s failed (%s); both transports remain unavailable "
+                "until physical release is confirmed",
+                state.source.device.name,
+                type(error).__name__,
+            )
+            return False
         return True
 
     async def async_reconcile_transports(self, *, reset: bool = False) -> None:
         """Serialize policy changes and drain old work before enabling another path."""
+        for source in tuple(self._retired_sources):
+            await source.async_shutdown()
+            self._retired_sources.remove(source)
+            code = source.device.unique_code
+            if code in self.cloud_sources:
+                self._cloud_permission(
+                    code, self._active_feature_source(code) == "cloud"
+                )
+        if (
+            not reset
+            and self._transport_lock.locked()
+            and all(
+                (state.mode, state.effective)
+                == (self.selected_mode(code), self._effective_mode(code))
+                if (state := self.transports.get(code)) is not None
+                else self.selected_mode(code) is BleConnectionPreference.CLOUD_ONLY
+                for code in self.stoves
+            )
+        ):
+            # Ordinary polls do not need policy admission or wait for a connecting stove.
+            # Model/fact publications reconcile their own prepared sources explicitly.
+            return
+        if reset:
+            await self._async_cancel_connection_updates()
         async with self._transport_lock:
             self.reconcile_features()
+            for code in self.transports.keys() - self.stoves.keys():
+                state = self.transports[code]
+                await state.source.async_shutdown()
+                del self.transports[code]
             for code, stove in self.stoves.items():
                 if (
                     self.selected_mode(code) is BleConnectionPreference.CLOUD_ONLY
                     and code not in self.transports
                 ):
                     continue
-                state = self.transports.setdefault(
-                    code,
-                    StoveTransportState(features=self._feature_compositions[code]),
-                )
+                state = self.transports.get(code)
+                if state is None:
+                    state = self.transports[code] = StoveTransportState(
+                        features=self._feature_compositions[code],
+                        source=BleSourceRuntime(stove.identity),
+                    )
                 mode, effective = self.selected_mode(code), self._effective_mode(code)
                 if not reset and (state.mode, state.effective) == (mode, effective):
+                    # A late backend disconnect may settle previously uncertain
+                    # cleanup. Rejoin it here before resuming the retained policy.
+                    if (
+                        state.reason == "ble_cleanup_failed"
+                        and state.source.controller is not None
+                        and state.source.controller.lifecycle_for(
+                            stove.identity
+                        ).release_complete
+                        and await self._release_ble(state, preserve_failure=True)
+                    ):
+                        self._record_ble_failure(code, state)
                     self._wire_readings(code, stove, state)
                     continue
-                if state.task is not None:
-                    state.task.cancel()
+                if state.source.task is not None:
+                    state.source.task.cancel()
                     with suppress(asyncio.CancelledError):
-                        await state.task
-                    state.task = None
+                        await state.source.task
+                    state.source.task = None
                 self._cloud_permission(code, False)
-                await self._pause_cloud_acquisitions(code)
+                await self._release_cloud(code)
                 if not await self._release_ble(state):
                     continue
-                state.controller = None
+                state.source.controller = None
                 use_cloud = state.configure(
                     mode,
                     eligible=self._ble_eligible(code),
@@ -558,6 +611,30 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 )
                 self._cloud_permission(code, use_cloud)
                 self._wire_readings(code, stove, state)
+
+    async def _async_cancel_connection_updates(self) -> None:
+        """Cancel acquisitions before taking admission, allowing their owned cleanup to finish.
+
+        Commands are not cancelled: an admitted write must finish its acknowledgement.
+        Acquisitions can hold admission while connecting or reading a complete batch.
+        """
+        sources = tuple(self.source_runtimes())
+        for source in sources:
+            if source.task is not None:
+                source.task.cancel()
+        for source in sources:
+            await source.async_cancel_acquisition()
+
+    def source_runtimes(self, code: str | None = None) -> Iterator[SourceRuntime]:
+        """Enumerate retained owners, never construct a controller or prepare operations."""
+        for device_code, source in self.cloud_sources.items():
+            if code is None or code == device_code:
+                yield source
+        for device_code, state in self.transports.items():
+            if code is None or code == device_code:
+                yield state.source
+        if code is None:
+            yield from self._retired_sources
 
     def prepare_transport_features(self) -> None:
         """Attach supported alternatives before entities retain their operations.
@@ -579,20 +656,18 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         information_data: BleData | None = None,
     ) -> None:
         resources = self._feature_compositions[code]
-        join_prepared_features(
-            stove.features,
-            prepared_cloud_sources(self.cloud_stove(code))
-            if self.has_cloud_stove(code)
-            else StoveFeatures(),
-            resources,
-            source="cloud",
-            active_source=partial(self._active_feature_source, code),
-            require_existing_readings=True,
-        )
-        if not self._ble_eligible(code):
-            return
-        prepared = (
-            state.ble_operations.prepare(
+        if code not in self.cloud_sources:
+            join_prepared_features(
+                stove.features,
+                StoveFeatures(),
+                resources,
+                source="cloud",
+                active_source=partial(self._active_feature_source, code),
+                require_existing_readings=True,
+            )
+        eligible = self._ble_eligible(code)
+        if state is not None and eligible:
+            state.source.operations.prepare(
                 stove.features,
                 connected=partial(self._ble_connected, code),
                 write=partial(self._async_write_ble_register, code),
@@ -602,17 +677,27 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 data=data,
                 information_data=information_data,
             )
-            if state is not None
-            else StoveFeatures()
-        )
-        join_prepared_features(
-            stove.features,
-            prepared,
-            resources,
-            source="ble",
-            active_source=partial(self._active_feature_source, code),
-            require_existing_readings=state is None,
-        )
+        for source in self.source_runtimes(code):
+            if state is not None and source is state.source and not eligible:
+                continue
+            join_prepared_features(
+                stove.features,
+                source.features,
+                resources,
+                source=source.name,
+                active_source=partial(self._active_feature_source, code),
+                require_existing_readings=source.requires_existing_readings,
+            )
+        # A removed or not-yet-created BLE owner must also withdraw its old alternatives.
+        if state is None:
+            join_prepared_features(
+                stove.features,
+                StoveFeatures(),
+                resources,
+                source="ble",
+                active_source=partial(self._active_feature_source, code),
+                require_existing_readings=True,
+            )
         # Model declarations do not discover entities until a source has observed them.
         stove.features.readings = [
             item for item in stove.features.readings if item.operation.supported
@@ -678,39 +763,43 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             state = self.transports[code]
             if (
                 self._commands_stopped
+                or self._transports_stopped
                 or state.phase != "ble"
                 or not self._ble_eligible(code)
-                or state.controller is None
-                or not state.controller.is_connected
+                or self.selected_mode(code) is BleConnectionPreference.CLOUD_ONLY
+                or not async_is_preview_feature_enabled(
+                    self.hass, DOMAIN, PREVIEW_BLE_PAIRING
+                )
+                or state.source.controller is None
+                or not state.source.controller.is_connected
             ):
                 raise FeatureUnavailable("BLE is not the active connection")
             if validate is not None:
                 validate()
             try:
-                yield state.controller
+                yield state.source.controller
             except (asyncio.CancelledError, BleakError, TimeoutError) as error:
-                if state.task is not None:
-                    state.task.cancel()
+                if state.source.task is not None:
+                    state.source.task.cancel()
                     with suppress(asyncio.CancelledError):
-                        await state.task
+                        await state.source.task
                 self._retain_ble_failure(state, error, "command")
                 if await self._release_ble(state, preserve_failure=True):
-                    self._record_ble_failure(code, state, error)
+                    self._record_ble_failure(code, state)
                 self.async_update_listeners()
                 raise
 
     def _schedule_connection_update(
         self, code: str, state: StoveTransportState, *, check_cloud: bool = False
     ) -> None:
-        if state.task is not None or state.blocked or self._transports_stopped:
+        if state.source.task is not None or state.blocked or self._transports_stopped:
             return
         assert self.config_entry is not None
         reason = state.secondary_reason(
             cloud_connected=self.has_cloud_stove(code)
             and self.cloud_stove(code).is_connected
         )
-        self._cloud_permission(code, False)
-        state.task = self.config_entry.async_create_background_task(
+        state.source.task = self.config_entry.async_create_background_task(
             self.hass,
             self._async_update_connection(
                 code, state, check_cloud=check_cloud, reason=reason
@@ -725,13 +814,47 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
     async def _async_update_connection(
         self, code: str, state: StoveTransportState, *, check_cloud: bool, reason: str
     ) -> None:
-        """A single bounded transition/read; no command is ever replayed."""
-        stage: BleFailureStage = "preparation"
+        """Admit one complete acquisition, including publication, before queued commands."""
         try:
-            if self.has_cloud_stove(code):
-                await self._pause_cloud_acquisitions(code)
-                await self.cloud_stove(code).async_suspend_cloud()
+            async with self._transport_lock:
+                if (
+                    self._transports_stopped
+                    or state.blocked
+                    or self.selected_mode(code) is not state.mode
+                    or not async_is_preview_feature_enabled(
+                        self.hass, DOMAIN, PREVIEW_BLE_PAIRING
+                    )
+                ):
+                    return
+                await self._async_acquire_connection(
+                    code, state, check_cloud=check_cloud, reason=reason
+                )
+        finally:
+            state.source.task = None
+            if not self._commands_stopped:
+                if self._ble_connected(code):
+                    self.async_set_updated_data(None)
+                else:
+                    self.async_update_listeners()
+
+    async def _async_acquire_connection(
+        self, code: str, state: StoveTransportState, *, check_cloud: bool, reason: str
+    ) -> None:
+        """Connect/read under lifecycle admission; partial batches revoke the owned session."""
+        stage: BleFailureStage = "preparation"
+        previous_failure = state.last_failure
+        previous_failures = state.failures
+        previously_healthy = state.phase == "ble" and previous_failures == 0
+        cloud_fallback_active = (
+            state.mode is BleConnectionPreference.BLE_WITH_CLOUD_FAILOVER
+            and state.phase == "cloud"
+            and self.has_cloud_stove(code)
+            and self.cloud_stove(code).is_connected
+        )
+        try:
             if check_cloud:
+                if self.has_cloud_stove(code):
+                    await self._release_cloud(code)
                 # BLE suppresses stove-to-Cloud updates: disconnect before checking recovery.
                 baseline = self._cloud_marker(code)
                 if not await self._release_ble(state):
@@ -746,7 +869,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 raise MczBleConfigurationError(
                     "Saved BLE identity/model is no longer eligible"
                 )
-            if state.controller is None and not await async_setup_component(
+            if state.source.controller is None and not await async_setup_component(
                 self.hass, "bluetooth_adapters", {}
             ):
                 raise MczBleConnectionError(
@@ -754,37 +877,41 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 )
             assert self.config_entry is not None
             address = (
-                state.controller.address
-                if state.controller is not None and state.controller.address is not None
+                state.source.controller.address
+                if state.source.controller is not None
+                and state.source.controller.address is not None
                 else self.config_entry.data[CONF_BLE_ASSOCIATIONS][code]["address"]
             )
             if self._address_owned(address, state):
                 raise MczBleConnectionError(
                     "Another setup or account owns this Bluetooth link"
                 )
-            if state.controller is None:
-                from homeassistant.components import bluetooth
-
-                state.controller = MaestroBleController(
+            if state.source.controller is None:
+                state.source.controller = MaestroBleController(
                     self.stoves[code].identity,
-                    partial(
-                        bluetooth.async_ble_device_from_address,
-                        self.hass,
-                        address,
-                        connectable=True,
-                    ),
+                    partial(resolve_connectable_device, self.hass, address),
                 )
-            state.owns_ble = True
-            new_session = not state.controller.is_connected
+            stage = "preflight"
+            if not state.source.controller.can_start:
+                raise MczBleConnectionError(
+                    "No connectable Bluetooth device is currently known"
+                )
+            stage = "preparation"
+            # Cached readiness is not a connection. Drain the old source before
+            # start resolves a fresh device and acquires physical ownership.
+            state.source.reserved = True
+            if self.has_cloud_stove(code):
+                await self._release_cloud(code)
+            new_session = not state.source.controller.is_connected
             if new_session:
-                if state.information_acquisition is not None:
-                    await state.information_acquisition.async_pause()
-                state.ble_operations.invalidate_information()
+                if state.source.information is not None:
+                    await state.source.information.async_pause()
+                state.source.operations.invalidate_information()
             stage = "connection_and_identity"
-            await state.controller.async_start()
+            await state.source.controller.async_start()
             stage = "live_readings"
             if new_session:
-                state.ble_operations.invalidate_measurements(new_session=True)
+                state.source.operations.invalidate_measurements(new_session=True)
             # Keep the last complete, still-fresh capture during routine acquisition.
             # Failed batches revoke it during cleanup; commands wait for this lock.
             blocks = []
@@ -794,7 +921,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 self.saved_models.get(code) if not self.has_cloud_stove(code) else None
             )
             for block in MEASUREMENT_BLOCKS:
-                registers = await state.controller.read_registers(
+                registers = await state.source.controller.read_registers(
                     block.address, block.word_count
                 )
                 if (
@@ -814,7 +941,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             for block in ble_measurement_blocks(catalogue):
                 if block in MEASUREMENT_BLOCKS:
                     continue
-                registers = await state.controller.read_registers(
+                registers = await state.source.controller.read_registers(
                     block.address, block.word_count
                 )
                 if (
@@ -824,44 +951,114 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                     raise ValueError(f"Invalid BLE {block.name} register block")
                 blocks.append(registers)
             stove.features = catalogue
-            state.controller.data = BleData(tuple(blocks))
-            state.secondary_available(now=self.hass.loop.time(), reason=reason)
-            self._wire_readings(code, stove, state, data=state.controller.data)
-            state.ble_operations.publish_measurements(state.controller.data)
-            if new_session or not state.controller.information.registers:
+            state.source.controller.data = BleData(tuple(blocks))
+            previous_phase = state.phase
+            information_refreshed = False
+            if new_session or not state.source.controller.information.registers:
                 stage = "information"
-                if state.information_acquisition is None:
+                if state.source.information is None:
                     assert self.config_entry is not None
-                    state.information_acquisition = (
-                        MczInformationAcquisitionCoordinator(self, code, state)
+                    state.source.information = MczInformationAcquisitionCoordinator(
+                        self, code, state
                     )
-                    self.config_entry.async_on_unload(
-                        state.information_acquisition.async_add_listener(
+                    state.source.retain_subscription(
+                        state.source.information.async_add_listener(
                             partial(self._publish_information, code, state)
                         )
                     )
-                state.information_acquisition.update_interval = (
-                    INFORMATION_UPDATE_INTERVAL
+                state.source.information.update_interval = INFORMATION_UPDATE_INTERVAL
+                # Initial information belongs to this admitted connection acquisition.
+                # Native hourly refreshes acquire the same admission independently.
+                await state.source.controller.async_refresh_information()
+                information_refreshed = True
+            self._wire_readings(code, stove, state, data=state.source.controller.data)
+            state.source.operations.publish_measurements(state.source.controller.data)
+            # Only a complete replacement session replenishes the reconnect budget.
+            state.secondary_available(now=self.hass.loop.time(), reason=reason)
+            if information_refreshed:
+                assert state.source.information is not None
+                state.source.information.async_set_updated_data(None)
+            if new_session or previous_phase != "ble":
+                _LOGGER.info(
+                    "BLE connection for %s %s; readings now use BLE",
+                    self.stoves[code].Name,
+                    "recovered after Cloud fallback"
+                    if cloud_fallback_active
+                    else "established",
                 )
-                await state.information_acquisition.async_refresh()
         except asyncio.CancelledError:
             await self._release_ble(state)
             raise
         except (BleakError, TimeoutError, ValueError) as error:
-            _LOGGER.warning(
-                "BLE update failed for %s: %s", self.stoves[code].Name, error
-            )
             self._retain_ble_failure(state, error, stage)
+            assert state.last_failure is not None
             if not await self._release_ble(state, preserve_failure=True):
+                self._log_ble_failure(code, state, error)
                 return
-            self._record_ble_failure(code, state, error)
-        finally:
-            state.task = None
-            if not self._commands_stopped:
-                if self._ble_connected(code):
-                    self.async_set_updated_data(None)
-                else:
-                    self.async_update_listeners()
+            self._record_ble_failure(
+                code,
+                state,
+                previously_healthy=previously_healthy
+                and stage in ("live_readings", "information"),
+            )
+            if (
+                previous_failures == 0
+                or previous_failure is None
+                or previous_failure.category != state.last_failure.category
+                or previous_failure.stage != stage
+            ):
+                self._log_ble_failure(code, state, error)
+
+    def _log_ble_failure(
+        self, code: str, state: StoveTransportState, error: BaseException
+    ) -> None:
+        """Report retained safe evidence and an already-decided outcome, never raw replies."""
+        failure = state.last_failure
+        assert failure is not None
+        if state.reason == "ble_cleanup_failed":
+            outcome = (
+                "both transports remain unavailable until BLE cleanup is confirmed"
+            )
+        else:
+            cloud = self.cloud_stove(code) if self.has_cloud_stove(code) else None
+            if cloud is not None and cloud.cloud_enabled:
+                outcome = (
+                    "staying on Cloud"
+                    if cloud.is_connected
+                    else "Cloud fallback enabled; waiting for a successful update"
+                )
+            else:
+                outcome = "no active source"
+            outcome += (
+                "; automatic BLE retries are blocked"
+                if state.blocked
+                else "; BLE retry scheduled"
+            )
+        if failure.stage == "preflight":
+            cause = "no connectable device is currently known"
+            if isinstance(error, BlePathUnavailable):
+                cause = (
+                    "no current connectable path is known"
+                    if error.reason == "no_route"
+                    else "known Bluetooth paths are not ready to connect"
+                )
+            _LOGGER.warning(
+                "BLE attempt for %s skipped during preflight (%s, %s): %s; %s",
+                self.stoves[code].Name,
+                failure.category,
+                type(error).__name__,
+                cause,
+                outcome,
+            )
+        else:
+            _LOGGER.warning(
+                "BLE update for %s failed during %s (%s, %s); %s",
+                self.stoves[code].Name,
+                failure.stage.replace("_", " "),
+                failure.category,
+                type(error).__name__,
+                outcome,
+            )
 
     @callback
     def _retain_ble_failure(
@@ -874,9 +1071,13 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
 
     @callback
     def _record_ble_failure(
-        self, code: str, state: StoveTransportState, error: BaseException
+        self,
+        code: str,
+        state: StoveTransportState,
+        *,
+        previously_healthy: bool = False,
     ) -> None:
-        """Retry fresh acquisition, never the failed exchange or command.
+        """Apply the retained failure after release, never replay the failed request.
 
         Only confirmed identity, authentication or connection-capability
         violations require explicit reconsideration. Malformed replies remain
@@ -884,7 +1085,8 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         Modbus illegal function/address/value replies identify unsupported
         requests; device busy and server failures may recover.
         """
-        category = _ble_failure_category(error)
+        assert state.last_failure is not None
+        category = state.last_failure.category
         terminal = True
         if category == "identity":
             reason = "ble_identity_rejected"
@@ -899,44 +1101,61 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 if category == "protocol"
                 else "ble_retry_backoff"
             )
+        now = self.hass.loop.time()
         cloud_allowed = state.secondary_failed(
-            now=self.hass.loop.time(), terminal=terminal, reason=reason
+            now=now,
+            terminal=terminal,
+            reason=reason,
+            previously_healthy=previously_healthy,
         )
         self._cloud_permission(code, cloud_allowed)
+        if not state.blocked and state.retry_at == now:
+            # Run after this acquisition releases admission and clears its task handle.
+            self.hass.loop.call_soon(self._tick_transports)
 
     @callback
     def _publish_information(self, code: str, state: StoveTransportState) -> None:
         """Bridge independent information captures into the ordinary entity listeners."""
         if (
             not self._ble_connected(code)
-            or state.controller is None
-            or state.information_acquisition is None
-            or not state.information_acquisition.last_update_success
+            or state.source.controller is None
+            or state.source.information is None
+            or not state.source.information.last_update_success
         ):
             return
         self._wire_readings(
             code,
             self.stoves[code],
             state,
-            information_data=state.controller.information,
+            information_data=state.source.controller.information,
         )
-        state.ble_operations.publish_information(state.controller.information)
+        state.source.operations.publish_information(state.source.controller.information)
         self._update_devices()
         self.async_update_listeners()
 
     async def _async_refresh_information(
         self, code: str, state: StoveTransportState
     ) -> None:
-        if not state.owns_ble or state.controller is None or self._transports_stopped:
-            raise UpdateFailed("BLE information is inactive for this stove")
-        try:
-            await state.controller.async_refresh_information()
-        except (BleakError, TimeoutError, ValueError) as error:
-            self._retain_ble_failure(state, error, "information")
-            if await self._release_ble(state, preserve_failure=True):
-                self._record_ble_failure(code, state, error)
-            self.async_update_listeners()
-            raise UpdateFailed("BLE information acquisition failed") from error
+        """Keep independent information reads and failure cleanup inside lifecycle admission."""
+        async with self._transport_lock:
+            if (
+                not state.source.reserved
+                or state.source.controller is None
+                or self._transports_stopped
+            ):
+                raise UpdateFailed("BLE information is inactive for this stove")
+            previously_healthy = state.phase == "ble" and state.failures == 0
+            try:
+                await state.source.controller.async_refresh_information()
+            except (BleakError, TimeoutError, ValueError) as error:
+                self._retain_ble_failure(state, error, "information")
+                if await self._release_ble(state, preserve_failure=True):
+                    self._record_ble_failure(
+                        code, state, previously_healthy=previously_healthy
+                    )
+                self._log_ble_failure(code, state, error)
+                self.async_update_listeners()
+                raise UpdateFailed("BLE information acquisition failed") from error
 
     def _cloud_marker(self, code: str) -> int | None:
         if not self.has_cloud_stove(code):
@@ -953,11 +1172,12 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         now = self.hass.loop.time()
         for code, state in self.transports.items():
             if (
-                state.task is not None
+                state.source.task is not None
                 or state.mode is BleConnectionPreference.CLOUD_ONLY
             ):
                 continue
             cloud = self.cloud_stove(code) if self.has_cloud_stove(code) else None
+            previous_phase = state.phase
             action = state.next_action(
                 now=now,
                 eligible=self._ble_eligible(code),
@@ -973,6 +1193,11 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             )
             if action == "cloud":
                 self._cloud_permission(code, True)
+                if previous_phase == "checking_cloud" and state.phase == "cloud":
+                    _LOGGER.info(
+                        "Cloud recovery observations accepted for %s; Cloud selected",
+                        self.stoves[code].Name,
+                    )
             elif action is not None:
                 self._schedule_connection_update(
                     code, state, check_cloud=action == "check_cloud"
@@ -981,22 +1206,25 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
     async def async_stop_transports(self) -> bool:
         """Unload only after every owned client has actually completed cleanup."""
         self._transports_stopped = True
-        for acquisition in self.counter_acquisitions.values():
-            await acquisition.async_shutdown()
-        for firmware in self.firmware_acquisitions.values():
-            await firmware.async_shutdown()
-        for state in self.transports.values():
-            if state.information_acquisition is not None:
-                await state.information_acquisition.async_shutdown()
+        await self._async_cancel_connection_updates()
+        for source in self.source_runtimes():
+            await source.async_pause_acquisitions()
         stopped = True
         async with self._transport_lock:
-            for state in self.transports.values():
-                if state.task is not None:
-                    state.task.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await state.task
-                if not await self._release_ble(state):
+            for source in self.source_runtimes():
+                try:
+                    await source.async_release()
+                except (BleakError, TimeoutError, TransportReleaseError):
+                    _LOGGER.exception(
+                        "Source cleanup failed; retaining runtime ownership"
+                    )
+                    for state in self.transports.values():
+                        if state.source is source:
+                            state.cleanup_failed()
                     stopped = False
+            if stopped:
+                for source in self.source_runtimes():
+                    await source.async_shutdown()
         return stopped
 
     def _has_ble_association(self, stove: CloudStove) -> bool:
@@ -1097,12 +1325,19 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 state = self.transports.get(code)
                 if state is None:
                     cloud.set_cloud_enabled(True)
-                elif not state.owns_ble:
+                elif not state.source.reserved:
                     cloud.set_cloud_enabled(
                         state.phase in ("cloud", "checking_cloud"),
                         observations_only=state.phase == "checking_cloud",
                     )
 
+        cloud_connected_before = {
+            code: cloud.is_connected
+            for code, cloud in self._account.stoves.items()
+            if (state := self.transports.get(code)) is not None
+            and state.phase == "cloud"
+            and state.last_failure is not None
+        }
         try:
             await self._account.async_refresh()
             self.reconcile_features()
@@ -1145,6 +1380,17 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 translation_placeholders={"error": str(err)},
                 retry_after=err.retry_after,
             ) from err
+        for code, connected in cloud_connected_before.items():
+            if (
+                not connected
+                and self.has_cloud_stove(code)
+                and self.cloud_stove(code).is_connected
+                and self.transports[code].phase == "cloud"
+            ):
+                _LOGGER.info(
+                    "Cloud updates for %s resumed; readings now use Cloud",
+                    self.stoves[code].Name,
+                )
         self._tick_transports()
 
         self._prepare_counter_acquisitions()
@@ -1223,7 +1469,11 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
 
     async def async_request_refresh(self) -> None:
         """Manual entity refresh also requests counters, without waiting for slow replies."""
-        existing = tuple(self.counter_acquisitions.values())
+        existing = tuple(
+            source.counters
+            for source in self.cloud_sources.values()
+            if source.counters is not None
+        )
         await super().async_request_refresh()
         for acquisition in existing:
             acquisition.request_refresh()
@@ -1236,14 +1486,15 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         for code, stove in self._account.stoves.items():
             if stove.Model is None or not stove.cloud_enabled:
                 continue
-            acquisition = self.counter_acquisitions.get(code)
+            source = self.cloud_sources[code]
+            acquisition = source.counters
             if acquisition is None:
                 acquisition = MczCounterAcquisitionCoordinator(
                     self.hass, self.config_entry, stove
                 )
-                self.counter_acquisitions[code] = acquisition
+                source.counters = acquisition
                 # One bridge keeps native polling alive and publishes ordinary sensors.
-                self.config_entry.async_on_unload(
+                source.retain_subscription(
                     acquisition.async_add_listener(
                         partial(self._publish_cloud_readings, code)
                     )
@@ -1267,7 +1518,8 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             return
         assert self.config_entry is not None
         for code, stove in self._account.stoves.items():
-            acquisition = self.firmware_acquisitions.get(code)
+            source = self.cloud_sources[code]
+            acquisition = source.firmware
             if not stove.cloud_enabled or not supports_firmware_updates(stove):
                 if acquisition is not None:
                     acquisition.update_interval = None
@@ -1277,8 +1529,8 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 acquisition = MczFirmwareAcquisitionCoordinator(
                     self.hass, self.config_entry, stove
                 )
-                self.firmware_acquisitions[code] = acquisition
-                self.config_entry.async_on_unload(
+                source.firmware = acquisition
+                source.retain_subscription(
                     acquisition.async_add_listener(
                         partial(self._publish_cloud_readings, code)
                     )
@@ -1288,17 +1540,16 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 acquisition.update_interval = FIRMWARE_UPDATE_INTERVAL
                 acquisition.request_refresh()
 
-    async def _pause_cloud_acquisitions(self, code: str) -> None:
-        """Join a cancelled independent read before BLE takeover or unload."""
-        if (acquisition := self.counter_acquisitions.get(code)) is not None:
-            await acquisition.async_pause()
-        if (firmware := self.firmware_acquisitions.get(code)) is not None:
-            await firmware.async_pause()
+    async def _release_cloud(self, code: str) -> None:
+        """Release per-stove Cloud work through the same guarantee as physical sources."""
+        if (source := self.cloud_sources.get(code)) is not None:
+            await source.async_release()
 
     @callback
     def request_update_refresh(self, code: str) -> None:
         """Submit an independent metadata check without starting a live update."""
-        if (acquisition := self.firmware_acquisitions.get(code)) is not None:
+        source = self.cloud_sources.get(code)
+        if source is not None and (acquisition := source.firmware) is not None:
             acquisition.request_refresh()
 
     async def async_shutdown(self) -> None:
@@ -1322,8 +1573,11 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         """Publish model, account and cached observation changes at explicit runtime boundaries."""
         cloud_stoves = self._account.stoves if self._account is not None else {}
         for code, saved_definition in self.saved_models.items():
-            if code not in cloud_stoves and code in self._cloud_stoves:
-                del self._cloud_stoves[code]
+            if code not in cloud_stoves and code in self.cloud_sources:
+                source: CloudSourceRuntime | None = self.cloud_sources.pop(code)
+                assert source is not None
+                source.retire()
+                self._retired_sources.append(source)
                 self._stoves[code] = _create_saved_model_stove(
                     saved_definition, features=self._saved_features(code)
                 )
@@ -1335,8 +1589,12 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 raise SavedModelError(
                     "Saved model conflicts with the linked Cloud stove"
                 )
-            if self._cloud_stoves.get(code) is not cloud_stove:
-                self._cloud_stoves[code] = cloud_stove
+            source = self.cloud_sources.get(code)
+            if source is None or source.stove is not cloud_stove:
+                if source is not None:
+                    source.retire()
+                    self._retired_sources.append(source)
+                self.cloud_sources[code] = CloudSourceRuntime(cloud_stove)
                 self._stoves[code] = _create_stove(
                     cloud_stove,
                     partial(self._has_ble_association, cloud_stove),
@@ -1348,11 +1606,11 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                     cloud_stove,
                     lambda: dt_util.DEFAULT_TIME_ZONE,
                     facts=(
-                        ble_installation_facts(state.controller.data)
+                        ble_installation_facts(state.source.controller.data)
                         if (state := self.transports.get(code)) is not None
                         and state.phase == "ble"
-                        and state.controller is not None
-                        and state.controller.is_connected
+                        and state.source.controller is not None
+                        and state.source.controller.is_connected
                         else None
                     ),
                 )
@@ -1364,7 +1622,9 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             self._stoves.keys() - cloud_stoves.keys() - self.saved_models.keys()
         ):
             del self._stoves[code]
-            self._cloud_stoves.pop(code, None)
+            if (source := self.cloud_sources.pop(code, None)) is not None:
+                source.retire()
+                self._retired_sources.append(source)
 
     def has_cloud_stove(self, unique_code: str) -> bool:
         """Whether this physical stove has a configured Cloud implementation."""
@@ -1412,7 +1672,6 @@ class MczCloudAcquisitionCoordinator(DataUpdateCoordinator[None]):
             update_interval=interval,
         )
         self._entry = config_entry
-        config_entry.async_on_unload(self.async_shutdown)
         self.stove = stove
         self._kind = kind
         self._refresh = refresh
@@ -1584,59 +1843,109 @@ class MczConsumptionCoordinator(DataUpdateCoordinator[ConsumptionData]):
         self.stove = stove
         self._time_zone: tzinfo | None = None
         self._unsub_midnight: CALLBACK_TYPE | None = None
+        self._fetch_task: asyncio.Task[object] | None = None
 
     @property
     def yesterday(self) -> date:
         """Return yesterday in the stove's local calendar, not UTC."""
         return dt_util.now(self._time_zone).date() - timedelta(days=1)
 
+    @callback
+    def async_resume(self) -> None:
+        """Resume native scheduling; retain the initial queued request with its source."""
+        if self._shutdown_requested or not self.stove.cloud_enabled:
+            return
+        was_paused = self.update_interval is None
+        self.update_interval = CONSUMPTION_UPDATE_INTERVAL
+        if (
+            self.data is None
+            and self.last_exception is None
+            and self._fetch_task is None
+        ):
+            assert self.config_entry is not None
+            self._fetch_task = self.config_entry.async_create_background_task(
+                self.hass,
+                self.async_refresh(),
+                name=f"{self.name} initial refresh",
+                eager_start=False,
+            )
+        elif was_paused:
+            self._schedule_refresh()
+
+    async def _async_refresh(
+        self,
+        log_failures: bool = True,
+        raise_on_auth_failed: bool = False,
+        scheduled: bool = False,
+        raise_on_entry_error: bool = False,
+    ) -> None:
+        """Discard inactive queued/timer work before HA changes dated cache/error state."""
+        try:
+            if not self.stove.cloud_enabled:
+                self._async_unsub_refresh()
+                self._debounced_refresh.async_cancel()
+                return
+            await super()._async_refresh(
+                log_failures=log_failures,
+                raise_on_auth_failed=raise_on_auth_failed,
+                scheduled=scheduled,
+                raise_on_entry_error=raise_on_entry_error,
+            )
+        finally:
+            if self._fetch_task is asyncio.current_task():
+                self._fetch_task = None
+
     async def _async_update_data(self) -> ConsumptionData:
         """Request only the week needed to find yesterday's exact dated bucket."""
-        if not self.stove.cloud_enabled:
-            raise UpdateFailed("Cloud history is inactive for this stove")
-        if self._time_zone is None:
-            self._time_zone = await dt_util.async_get_time_zone(
-                self.stove.time_zone_iana or self.hass.config.time_zone
-            )
-            if self._time_zone is None:
-                _LOGGER.warning(
-                    "Invalid consumption timezone for %s; using Home Assistant's timezone",
-                    self.stove.Name,
-                )
-                self._time_zone = dt_util.DEFAULT_TIME_ZONE
-            self._schedule_midnight()
-        day = self.yesterday
+        self._fetch_task = asyncio.current_task()
         try:
-            async with self.stove.cloud_operation():
-                history = await self._controller.get_consumption_for_stove(
-                    self.stove.UniqueCode, day
+            if not self.stove.cloud_enabled:
+                raise UpdateFailed("Cloud history is inactive for this stove")
+            if self._time_zone is None:
+                self._time_zone = await dt_util.async_get_time_zone(
+                    self.stove.time_zone_iana or self.hass.config.time_zone
                 )
-        except FeatureUnavailable as err:
-            raise UpdateFailed("Cloud history is inactive for this stove") from err
-        except MaestroAuthenticationException as err:
-            raise ConfigEntryAuthFailed(
-                translation_domain=DOMAIN,
-                translation_key="consumption_invalid_auth",
-            ) from err
-        except MaestroConnectionException as err:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="consumption_cannot_connect",
-                translation_placeholders={"error": str(err)},
-                retry_after=err.retry_after,
-            ) from err
-        except ValueError as err:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="consumption_invalid_response",
-            ) from err
+                if self._time_zone is None:
+                    _LOGGER.warning(
+                        "Invalid consumption timezone for %s; using Home Assistant's timezone",
+                        self.stove.Name,
+                    )
+                    self._time_zone = dt_util.DEFAULT_TIME_ZONE
+                self._schedule_midnight()
+            day = self.yesterday
+            try:
+                async with self.stove.cloud_operation():
+                    history = await self._controller.get_consumption_for_stove(
+                        self.stove.UniqueCode, day
+                    )
+            except FeatureUnavailable as err:
+                raise UpdateFailed("Cloud history is inactive for this stove") from err
+            except MaestroAuthenticationException as err:
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="consumption_invalid_auth",
+                ) from err
+            except MaestroConnectionException as err:
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="consumption_cannot_connect",
+                    translation_placeholders={"error": str(err)},
+                    retry_after=err.retry_after,
+                ) from err
+            except ValueError as err:
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="consumption_invalid_response",
+                ) from err
 
-        value = history.consumption_for_date(day)
-        return ConsumptionData(
-            date=day,
-            value=value,
-            last_updated=dt_util.utcnow(),
-        )
+            value = history.consumption_for_date(day)
+            return ConsumptionData(
+                date=day,
+                value=value,
+                last_updated=dt_util.utcnow(),
+            )
+        finally:
+            self._fetch_task = None
 
     @callback
     def _schedule_midnight(self) -> None:
@@ -1653,15 +1962,34 @@ class MczConsumptionCoordinator(DataUpdateCoordinator[ConsumptionData]):
         self._unsub_midnight = None
         self.async_update_listeners()
         self._schedule_midnight()
-        if self.config_entry is not None and not self.config_entry.pref_disable_polling:
+        if (
+            self.config_entry is not None
+            and not self.config_entry.pref_disable_polling
+            and self.stove.cloud_enabled
+        ):
             self.config_entry.async_create_background_task(
                 self.hass,
                 self.async_request_refresh(),
                 name=f"{self.name} midnight refresh",
             )
 
+    async def async_pause(self) -> None:
+        """Join optional HTTP work before source release waits for request admission."""
+        self.update_interval = None
+        self._async_unsub_refresh()
+        self._debounced_refresh.async_cancel()
+        if (task := self._fetch_task) is not None:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            if self._fetch_task is task:
+                self._fetch_task = None
+
     async def async_shutdown(self) -> None:
         """Cancel the calendar callback along with the ordinary polling timer."""
+        if self._shutdown_requested:
+            return
+        await self.async_pause()
         if self._unsub_midnight is not None:
             self._unsub_midnight()
             self._unsub_midnight = None

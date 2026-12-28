@@ -2,13 +2,14 @@
 
 from copy import deepcopy
 from datetime import UTC
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
 from homeassistant.components.climate import ClimateEntityFeature, HVACAction, HVACMode
 from homeassistant.const import EntityCategory
 
 from custom_components.maestro_mcz.climate import MczClimateEntity
+from custom_components.maestro_mcz.const import M1_BOARD_TYPES
 from custom_components.maestro_mcz.entity_description import StoveEntityDescription
 from custom_components.maestro_mcz.maestro.cloud import (
     binding_types,
@@ -35,6 +36,129 @@ def cloud_climate(stove):
     stove._model_features = None
     features = prepare_cloud_features(stove, lambda: UTC)
     return features.climates[0].operation if features.climates else None
+
+
+@pytest.mark.parametrize(
+    "generation",
+    [binding_types.StoveGeneration.M1, binding_types.StoveGeneration.M2_PLUS],
+)
+async def test_bootloader_bootstrap_waits_for_status_without_warning(
+    stove, coordinator, caplog, generation
+):
+    """Model-first startup must not warn before Status, and the same entity gains known presets."""
+    # 1. Models are prepared before the first Status, just as during normal setup.
+    status = stove.Status
+    status.sm_vs_bootloader = "1.3"
+    stove._cloud_provider._status = None
+    stove._model_features = None
+    caplog.clear()
+    with patch.object(
+        type(stove),
+        "SensorSetTypeId",
+        PropertyMock(
+            return_value=(
+                next(iter(M1_BOARD_TYPES))
+                if generation is binding_types.StoveGeneration.M1
+                else stove.SensorSetTypeId
+            )
+        ),
+    ):
+        coordinator.reconcile_features()
+        feature = coordinator.stoves[stove.UniqueCode].features.climates[0].operation
+        entity = MczClimateEntity(
+            coordinator,
+            stove.UniqueCode,
+            feature,
+            StoveEntityDescription(
+                identity_suffix="climate", name=None, translation_key="main_climate"
+            ),
+        )
+        assert entity.min_temp == 5
+        assert entity.max_temp == 35
+        assert feature.capabilities.power_control
+        if generation is binding_types.StoveGeneration.M1:
+            assert entity.preset_modes is None
+        assert "bootloader" not in caplog.text
+        assert "Model control climate_presets is deferred" not in caplog.text
+
+        # 2. First observed Status supplies compatibility without changing the model.
+        stove._cloud_provider._status = status
+        coordinator.reconcile_features()
+        entity._handle_coordinator_update_internal()
+
+        # 3. Ordinary reconciliation updates the retained entity, not a reload.
+        retained = coordinator.stoves[stove.UniqueCode].features.climates[0].operation
+        assert retained is feature
+        assert entity.preset_modes == ["manual", "auto", "comfort"]
+        assert "bootloader" not in caplog.text
+
+
+@pytest.mark.parametrize("bootloader", [None, "", "unknown", "1.2beta", 13])
+async def test_observed_missing_bootloader_warns_once_until_valid_recovery(
+    stove, coordinator, caplog, bootloader
+):
+    """Missing observed compatibility warns once per unresolved episode, never from model-only bootstrap."""
+    # 1. Startup has model support but no Status evidence yet.
+    status = stove.Status
+    status.sm_vs_bootloader = bootloader
+    stove._cloud_provider._status = None
+    stove._model_features = None
+    with patch.object(
+        type(stove),
+        "SensorSetTypeId",
+        PropertyMock(return_value=next(iter(M1_BOARD_TYPES))),
+    ):
+        coordinator.reconcile_features()
+        caplog.clear()
+
+        # 2. Repeated observations of missing/invalid compatibility retain safe controls.
+        stove._cloud_provider._status = status
+        for _ in range(3):
+            coordinator.reconcile_features()
+        feature = coordinator.stoves[stove.UniqueCode].features.climates[0].operation
+        assert feature.capabilities.presets is None
+        assert feature.capabilities.power_control
+        assert feature.capabilities.target_temperature_range == (5, 35)
+        assert caplog.text.count("Cannot determine bootloader version") == 1
+
+        stove._cloud_provider._status = None
+        coordinator.reconcile_features()
+        stove._cloud_provider._status = status
+        coordinator.reconcile_features()
+        assert caplog.text.count("Cannot determine bootloader version") == 1
+
+        # 3. Recovery clears the episode; later loss warns once and defers presets again.
+        status.sm_vs_bootloader = "1.3"
+        coordinator.reconcile_features()
+        assert feature.capabilities.presets == ("manual", "auto", "comfort")
+        status.sm_vs_bootloader = bootloader
+        for _ in range(3):
+            coordinator.reconcile_features()
+        assert feature.capabilities.presets is None
+        assert caplog.text.count("Cannot determine bootloader version") == 2
+
+
+async def test_missing_bootloader_warning_restarts_for_a_changed_model(stove, caplog):
+    """A genuinely changed model owns a fresh warning lifecycle without repeated polling warnings."""
+    # 1. Status was acquired but lacks a usable version for this M1 model.
+    stove.Status.sm_vs_bootloader = None
+    with patch.object(
+        type(stove),
+        "SensorSetTypeId",
+        PropertyMock(return_value=next(iter(M1_BOARD_TYPES))),
+    ):
+        prepare_cloud_features(stove, lambda: UTC)
+        assert caplog.text.count("Cannot determine bootloader version") == 1
+        caplog.clear()
+
+        # 2. A new model definition is reconciled while the missing evidence persists.
+        stove._model = deepcopy(stove.Model)
+        stove.Model.model_name = "Replacement synthetic model"
+        prepare_cloud_features(stove, lambda: UTC)
+        prepare_cloud_features(stove, lambda: UTC)
+
+        # 3. New metadata warrants one warning, not one on every preparation.
+        assert caplog.text.count("Cannot determine bootloader version") == 1
 
 
 async def test_platform_consumes_only_semantic_climate(coordinator, stove):

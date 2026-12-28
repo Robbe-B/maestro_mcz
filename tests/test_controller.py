@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
@@ -32,6 +33,9 @@ from custom_components.maestro_mcz.maestro.cloud.controller.controller import (
     MaestroConnectionException,
     MaestroController,
 )
+from custom_components.maestro_mcz.maestro.cloud.controller.mocked_controller import (
+    MockedController,
+)
 from custom_components.maestro_mcz.maestro.cloud.requests.activate_program import (
     ProgramCommand,
 )
@@ -39,6 +43,67 @@ from custom_components.maestro_mcz.maestro.cloud.responses.counters import Count
 from custom_components.maestro_mcz.maestro.cloud.responses.model import Model
 from custom_components.maestro_mcz.maestro.cloud.responses.state import State
 from custom_components.maestro_mcz.maestro.cloud.responses.status import Status
+from custom_components.maestro_mcz.maestro.connection import async_release_transport
+from custom_components.maestro_mcz.maestro.features.errors import FeatureUnavailable
+from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+async def test_controller_handover_drains_only_selected_stove(recorded):
+    """Real and mocked account controllers must drain one stove without disabling its neighbor."""
+    # 1. One stove has an admitted command and a queued request; both share an account.
+    session = Mock()
+    controller = (
+        MockedController(None)
+        if recorded
+        else MaestroController(session, "synthetic-user", "synthetic-password")
+    )
+    device = StoveIdentity("SERIAL-001", "Sample stove", None)
+    neighbor = StoveIdentity("SERIAL-002", "Other stove", None)
+    lifecycle = controller.lifecycle_for(device)
+    other_lifecycle = controller.lifecycle_for(neighbor)
+    entered, finish = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def command():
+        async with lifecycle.operation():
+            calls.append("command")
+            entered.set()
+            await finish.wait()
+
+    async def queued_request():
+        async with lifecycle.operation():
+            calls.append("queued")
+
+    sending = asyncio.create_task(command())
+    await entered.wait()
+    queued = asyncio.create_task(queued_request())
+    await asyncio.sleep(0)
+    # 2. The common release closes admission immediately but joins the admitted command.
+    releasing = asyncio.create_task(async_release_transport(lifecycle))
+    try:
+        await asyncio.sleep(0)
+        assert not lifecycle.release_complete
+        assert not releasing.done()
+        assert not sending.cancelled()
+        async with other_lifecycle.operation():
+            calls.append("neighbor")
+    finally:
+        finish.set()
+        await asyncio.gather(sending, queued, releasing, return_exceptions=True)
+    # 3. Queued work is rejected, the identity's metadata may change, and the account stays open.
+    await releasing
+    with pytest.raises(FeatureUnavailable):
+        await queued
+    with pytest.raises(FeatureUnavailable):
+        async with lifecycle.operation(allow_recovery_check=True):
+            pytest.fail("Release admitted a recovery request")
+    assert calls == ["command", "neighbor"]
+    assert lifecycle.release_complete
+    assert controller.lifecycle_for(replace(device, name="Renamed stove")) is lifecycle
+    async with other_lifecycle.operation():
+        calls.append("neighbor-again")
+    session.close.assert_not_called()
 
 
 def response(status=200, payload=None, error=None, headers=None):
@@ -251,6 +316,7 @@ async def test_login_connection_failure_propagates_without_retry(api, expired_to
         api._token = "expired-test-token"
         api._session.request.return_value = response(status=401)
     failure = MaestroConnectionException("login service unavailable")
+    # 2. Ask for data and preserve the original login failure.
     with (
         patch.object(
             api,
@@ -258,10 +324,9 @@ async def test_login_connection_failure_propagates_without_retry(api, expired_to
             new_callable=AsyncMock,
             side_effect=failure,
         ) as login,
+        pytest.raises(MaestroConnectionException) as raised,
     ):
-        # 2. Ask for data and preserve the original login failure.
-        with pytest.raises(MaestroConnectionException) as raised:
-            await api.make_request("GET", "https://example.test")
+        await api.make_request("GET", "https://example.test")
     # 3. No repeated login or unauthenticated data request hides the outage.
     assert raised.value is failure
     login.assert_awaited_once_with()
@@ -830,12 +895,12 @@ async def test_endpoint_routing_and_failure(
 async def test_counters_reject_malformed_responses(api, payload):
     """Expose invalid statistics rather than inventing a usable counter reading."""
     # 1. The endpoint responds, but its data cannot represent valid counters.
-    with patch.object(
-        api, "make_request", new_callable=AsyncMock, return_value=payload
+    # 2. Request counters using the real controller and response parser.
+    with (
+        patch.object(api, "make_request", new_callable=AsyncMock, return_value=payload),
+        pytest.raises((TypeError, ValueError)),
     ):
-        # 2. Request counters using the real controller and response parser.
-        with pytest.raises((TypeError, ValueError)):
-            await api.get_counters_for_stove("device-1", "Living Room")
+        await api.get_counters_for_stove("device-1", "Living Room")
 
 
 @pytest.mark.parametrize("success", [False, {}, {"accepted": True}])
@@ -1223,21 +1288,23 @@ async def test_permanent_status_is_not_retried(api, status, is_command):
     # 1. A request gets a response that short local retries should not repeat.
     api._token = "test-token"
     api._session.request.return_value = response(status=status)
-    with patch.object(
-        maestro_controller, "_wait_before_retry", new_callable=AsyncMock
-    ) as wait:
-        # 2. Return the original HTTP failure.
-        with pytest.raises(MaestroConnectionException, match=f"HTTP {status}"):
-            if is_command:
-                await api.activate_program_with_commands_for_stove(
-                    "device-1",
-                    "model-1",
-                    "config-1",
-                    "sensors-1",
-                    [ProgramCommand("power", True)],
-                )
-            else:
-                await api.get_stove_state_for_stove("device-1", "Living Room")
+    # 2. Return the original HTTP failure.
+    with (
+        patch.object(
+            maestro_controller, "_wait_before_retry", new_callable=AsyncMock
+        ) as wait,
+        pytest.raises(MaestroConnectionException, match=f"HTTP {status}"),
+    ):
+        if is_command:
+            await api.activate_program_with_commands_for_stove(
+                "device-1",
+                "model-1",
+                "config-1",
+                "sensors-1",
+                [ProgramCommand("power", True)],
+            )
+        else:
+            await api.get_stove_state_for_stove("device-1", "Living Room")
     # 3. Neither another request nor an unnecessary login follows.
     api._session.request.assert_called_once()
     api._session.post.assert_not_called()
@@ -1260,21 +1327,23 @@ async def test_invalid_response_is_not_retried(api, payload, parse_failure, is_c
     reply = response(payload=payload)
     reply.__aenter__.return_value.json.side_effect = parse_failure
     api._session.request.return_value = reply
-    with patch.object(
-        maestro_controller, "_wait_before_retry", new_callable=AsyncMock
-    ) as wait:
-        # 2. Attempt the operation through its real parsing boundary.
-        with pytest.raises(MaestroConnectionException):
-            if is_command:
-                await api.activate_program_with_commands_for_stove(
-                    "device-1",
-                    "model-1",
-                    "config-1",
-                    "sensors-1",
-                    [ProgramCommand("power", True)],
-                )
-            else:
-                await api.get_stove_state_for_stove("device-1", "Living Room")
+    # 2. Attempt the operation through its real parsing boundary.
+    with (
+        patch.object(
+            maestro_controller, "_wait_before_retry", new_callable=AsyncMock
+        ) as wait,
+        pytest.raises(MaestroConnectionException),
+    ):
+        if is_command:
+            await api.activate_program_with_commands_for_stove(
+                "device-1",
+                "model-1",
+                "config-1",
+                "sensors-1",
+                [ProgramCommand("power", True)],
+            )
+        else:
+            await api.get_stove_state_for_stove("device-1", "Living Room")
     # 3. Invalid data does not become an outage retry or an authentication prompt.
     api._session.request.assert_called_once()
     wait.assert_not_awaited()

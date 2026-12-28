@@ -10,6 +10,7 @@ import pytest
 from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 
+from custom_components.maestro_mcz.maestro.ble import binding_types
 from custom_components.maestro_mcz.maestro.ble import feature_bindings as ble_bindings
 from custom_components.maestro_mcz.maestro.ble.binding_types import BleReadingBinding
 from custom_components.maestro_mcz.maestro.ble.ble_client import (
@@ -34,6 +35,7 @@ from custom_components.maestro_mcz.maestro.ble.operations import (
     readings as ble_readings,
 )
 from custom_components.maestro_mcz.maestro.ble.operations.readings import BleReading
+from custom_components.maestro_mcz.maestro.connection import async_release_transport
 from custom_components.maestro_mcz.maestro.features.identity import StoveIdentity
 from custom_components.maestro_mcz.maestro.features.types import (
     FeatureDefinition,
@@ -351,6 +353,34 @@ async def test_temperature_replay_supports_old_single_word_and_status_blocks(
         tail = await controller.read_registers(864, 3)
         assert tail.values == tuple(words[64:])
     await controller.async_stop()
+
+
+def test_current_state_decodes_all_confirmed_values(
+    ble_current_state_case, monkeypatch, caplog
+):
+    """Keep every packed-code and precedence case without repeating HA setup for decoder decisions."""
+    # 1. One complete capture contains the actual phase, category and alarm words.
+    monkeypatch.setattr(binding_types, "_WARNED_STATE_CODES", set())
+    phase_word, alarm_word, alarm_code_word, expected = ble_current_state_case
+    captured = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    registers = BleRegisterValues(
+        800, (phase_word, 0xFFFF, alarm_word, alarm_code_word), captured, "live"
+    )
+    data = BleData((registers,))
+    # 2. Repeat decoding the same evidence, including values that remain unknown.
+    first = data.read(ble_bindings.CURRENT_STATE)
+    repeated = data.read(ble_bindings.CURRENT_STATE)
+    # 3. Display precedence never suppresses the independent alarm or repeats a warning.
+    assert first == expected
+    assert repeated == expected
+    assert data.read(ble_bindings.ALARM) is (alarm_word & 0xFF == 4)
+    warnings = [
+        record
+        for record in caplog.records
+        if record.name == binding_types.__name__
+        and "current state is unavailable" in record.message
+    ]
+    assert len(warnings) == (0 if expected is not None else 1)
 
 
 async def test_current_state_replay_retains_span_and_original_capture(
@@ -947,6 +977,54 @@ async def test_register_consumer_accepts_interchangeable_ble_controllers(
     assert not controller.is_connected
 
 
+@pytest.mark.parametrize("recorded", [False, True])
+async def test_scoped_ble_handover_rejects_other_stove_and_stops_reads(
+    mocked_payload, mocked_identity, recorded
+):
+    """Both BLE controllers must reject a foreign release scope and revoke their own read admission."""
+    # 1. The controller admits its configured stove, using no real BLE backend.
+    client = Mock(spec=MczBleClient)
+    client.is_connected = True
+    client.owns_connection = True
+    client.connect = AsyncMock()
+
+    async def disconnect():
+        client.is_connected = False
+        client.owns_connection = False
+
+    client.disconnect = AsyncMock(side_effect=disconnect)
+    with patch(
+        "custom_components.maestro_mcz.maestro.ble.controller.controller.MczBleClient",
+        return_value=client,
+    ) as create_client:
+        if recorded:
+            controller = MockedBleController(
+                parse_mocked_diagnostics(mocked_payload, identity=mocked_identity)
+            )
+        else:
+            controller = MaestroBleController(
+                mocked_identity, lambda: BLEDevice("AA:BB:CC:DD:EE:FF", "Sample", {})
+            )
+    with patch(
+        "custom_components.maestro_mcz.maestro.ble.controller.controller.async_read_serial_number",
+        AsyncMock(return_value=mocked_identity.unique_code),
+    ):
+        await controller.async_start()
+    lifecycle = controller.lifecycle_for(mocked_identity)
+    # 2. A wrong device cannot stop this source; the common release then drains its actual owner.
+    with pytest.raises(ValueError, match="different stove"):
+        controller.lifecycle_for(StoveIdentity("OTHER-STOVE", "Other", None))
+    assert not lifecycle.release_complete
+    await async_release_transport(lifecycle)
+    # 3. No recording or physical register read can bypass stopped admission.
+    assert lifecycle.release_complete
+    with pytest.raises((MockedBleControllerInactiveError, MczBleConnectionError)):
+        await controller.read_registers(0x1000, 4)
+    client.read_registers.assert_not_called()
+    assert create_client.call_count == (0 if recorded else 1)
+    assert client.disconnect.await_count == (0 if recorded else 1)
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [("captured_at", datetime(2026, 1, 2)), ("origin", "unknown")],
@@ -990,7 +1068,7 @@ async def test_real_ble_writes_require_verified_identity(mocked_identity, multip
     controller = MaestroBleController(mocked_identity, lambda: None)
     # 2. A command is rejected before reaching the underlying register client.
     method = "write_registers" if multiple else "write_register"
-    with patch.object(controller._client, method) as write:
+    with patch.object(controller._lifecycle.client, method) as write:
         with pytest.raises(MczBleConnectionError, match="identity"):
             if multiple:
                 await controller.write_registers(900, (0x0101, 2028, 0, 0x0500, 0x0101))

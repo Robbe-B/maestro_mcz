@@ -483,7 +483,7 @@ async def test_daily_metadata_and_manual_refresh_do_not_poll_live(
     _firmware_replies(controller)
     coordinator._prepare_firmware_acquisitions()
     await hass.async_block_till_done(wait_background_tasks=True)
-    acquisition = coordinator.firmware_acquisitions[stove.UniqueCode]
+    acquisition = coordinator.cloud_sources[stove.UniqueCode].firmware
     assert acquisition.update_interval.total_seconds() == 86400
     assert stove._cloud_provider.firmware_update_success
     additions = Mock()
@@ -502,8 +502,7 @@ async def test_daily_metadata_and_manual_refresh_do_not_poll_live(
     assert board.latest_version == "4.0"
 
     # 3. Transport pause stops metadata admission and joins the acquisition lifecycle.
-    await coordinator._pause_cloud_acquisitions(stove.UniqueCode)
-    stove.set_cloud_enabled(False)
+    await coordinator._release_cloud(stove.UniqueCode)
     controller.make_request.reset_mock()
     await board.async_update()
     await hass.async_block_till_done(wait_background_tasks=True)

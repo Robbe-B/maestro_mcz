@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING
 
+from ...features.errors import FeatureUnavailable
 from ...features.fan import (
     FanCapabilities,
     FanModes,
@@ -14,9 +16,10 @@ from ...features.fan import (
     select_fan_capabilities,
     validate_fan_speed,
 )
-from ...features.types import FeatureDefinition
+from ...features.types import FeatureDefinition, validate_choice_value
 from .. import binding_types
 from ..model_value_reader import get_response_value, read_response_value
+from ..requests.activate_program import ProgramCommand
 from ..responses.model import SensorConfiguration, SensorConfigurationMultipleModes
 
 if TYPE_CHECKING:
@@ -24,7 +27,11 @@ if TYPE_CHECKING:
 
 
 class CloudFan:
-    """Keep one fan's matched Cloud controls behind semantic operations."""
+    """Interpret cached fan observations and prepare admitted Cloud commands.
+
+    Normalized mode capabilities carry model permission. Cached values supply
+    display state, never permission; the stove owns connection admission.
+    """
 
     def __init__(
         self,
@@ -40,7 +47,6 @@ class CloudFan:
         self._mode_configurations = mode_configurations
         self._fixed_configuration = fixed_configuration
         self._capabilities = capabilities
-        self._current_configuration: SensorConfiguration | None = None
         self._is_on: bool | None = None
         self._speed: int | None = None
         self._speed_range: tuple[int, int] | None = None
@@ -54,36 +60,35 @@ class CloudFan:
     @property
     def reading_available(self) -> bool:
         """Silent disables fan readings without changing the model's commands."""
-        configuration = self._current_configuration
-        if (
-            configuration is None
-            or configuration.configuration is None
-            or not configuration.configuration.enabled
-            or not self._stove.is_connected
-            or not self._stove.is_feature_supported(self._binding)
-        ):
+        return self.write_available and not self._is_silent()
+
+    @property
+    def write_available(self) -> bool:
+        """Combine a selected command, model permission, connection and eligibility."""
+        return (
+            self._select_configuration() is not None
+            and self._current_capabilities().supports_commands
+            and self._stove.is_connected
+            and self._stove.is_feature_supported(self._binding)
+        )
+
+    def _current_capabilities(self) -> FanCapabilities:
+        """Select normalized capabilities; never derive limits from the observation."""
+        return select_fan_capabilities(self._capabilities(), self._current_mode())
+
+    def _is_silent(self) -> bool:
+        """Apply the existing optional Silent field's display policy, without fetching."""
+        name = self._binding.silent_enabled_get_name
+        if name is None:
             return False
-        if self._binding.silent_enabled_get_name is not None:
-            silent = get_response_value(
+        return bool(
+            get_response_value(
                 self._binding,
                 self._stove.State,
                 self._stove.Status,
                 self._stove.model_generation,
-                self._binding.silent_enabled_get_name,
+                name,
             )
-            if silent is not None and silent:
-                return False
-        return True
-
-    @property
-    def write_available(self) -> bool:
-        """Describe command availability independently of Silent readings."""
-        return (
-            self._current_configuration is not None
-            and self._current_configuration.configuration is not None
-            and bool(self._current_configuration.configuration.enabled)
-            and self._stove.is_connected
-            and self._stove.is_feature_supported(self._binding)
         )
 
     def _select_configuration(self) -> SensorConfiguration | None:
@@ -96,46 +101,24 @@ class CloudFan:
 
     def read_state(self) -> FanState:
         """Resolve mode-specific capabilities without exposing Cloud metadata."""
-        self._current_configuration = self._select_configuration()
-        configuration = self._current_configuration
-        supports_speed = False
-        speed_count = 0
-        presets: tuple[str, ...] | None = None
+        configuration = self._select_configuration()
+        capabilities = self._current_capabilities()
+        # Disabled and Silent fans retain their previous displayed state.
         if (
             configuration is not None
-            and configuration.configuration is not None
-            and configuration.configuration.enabled
+            and capabilities.supports_commands
+            and not self._is_silent()
         ):
-            capabilities = select_fan_capabilities(
-                self._capabilities(),
-                self._current_mode(),
-            )
-            supports_speed = capabilities.supports_speed
-            speed_count = capabilities.speed_count
-            presets = capabilities.presets
-
-            silent = (
-                get_response_value(
-                    self._binding,
-                    self._stove.State,
-                    self._stove.Status,
-                    self._stove.model_generation,
-                    self._binding.silent_enabled_get_name,
-                )
-                if self._binding.silent_enabled_get_name is not None
-                else None
-            )
-            # Disabled and Silent fans retain their previous displayed state.
-            if silent is None or not silent:
-                self._read_value(configuration, capabilities)
+            self._read_value(configuration, capabilities)
         return FanState(
-            supports_speed,
-            speed_count,
-            presets,
+            capabilities.supports_speed,
+            capabilities.speed_count,
+            capabilities.presets,
             self._is_on,
             self._speed,
             self._speed_range,
             self._preset,
+            supports_off=capabilities.supports_off,
         )
 
     def _read_value(
@@ -177,22 +160,30 @@ class CloudFan:
         self._stove.require_feature_support(self._binding)
 
     async def set_speed(self, speed: int) -> bool:
-        """Send a numbered fan speed through the selected mode group."""
-        self.require_write_support()
+        """Set a numbered speed using the active declaration's numeric limits."""
+        return await self._send(speed, partial(validate_fan_speed, speed))
+
+    async def _send(
+        self, value: str | int, validate: Callable[[FanCapabilities], None]
+    ) -> bool:
+        """Prepare permission, validation and encoding once at actual Cloud admission."""
         configuration = self._select_configuration()
         if configuration is None:
             return False
-        validate_fan_speed(
-            speed,
-            select_fan_capabilities(
-                self._capabilities(),
-                self._current_mode(),
-            ),
-        )
-        await self._stove.activateProgram(
-            configuration.configuration.sensor_id,
-            configuration.configuration_id,
-            speed,
+
+        def prepare() -> list[ProgramCommand]:
+            self.require_write_support()
+            # A queued request must not target an obsolete mode's command group.
+            if self._select_configuration() is not configuration:
+                raise FeatureUnavailable(
+                    "Cloud fan mode changed before command admission"
+                )
+            capabilities = self._current_capabilities()
+            validate(capabilities)
+            return [ProgramCommand(configuration.configuration.sensor_id, value)]
+
+        await self._stove.activateProgramMultipleCommands(
+            configuration.configuration_id, prepare
         )
         return True
 
@@ -206,31 +197,14 @@ class CloudFan:
         return mode if isinstance(mode, str) else None
 
     async def set_preset(self, preset: str) -> bool:
-        """Send only a preset present in this mode's reported mappings."""
-        self.require_write_support()
-        configuration = self._select_configuration()
-        if (
-            configuration is None
-            or not configuration.configuration.mappings
-            or preset not in configuration.configuration.mappings
-        ):
-            return False
-        await self._stove.activateProgram(
-            configuration.configuration.sensor_id,
-            configuration.configuration_id,
+        """Send only a preset present in the normalized mode declaration."""
+        return await self._send(
             preset,
+            lambda capabilities: validate_choice_value(
+                preset, capabilities.presets or ()
+            ),
         )
-        return True
 
     async def turn_off(self) -> bool:
         """Encode the fan's off command without exposing that value to HA."""
-        self.require_write_support()
-        configuration = self._select_configuration()
-        if configuration is None:
-            return False
-        await self._stove.activateProgram(
-            configuration.configuration.sensor_id,
-            configuration.configuration_id,
-            0,
-        )
-        return True
+        return await self.set_speed(0)

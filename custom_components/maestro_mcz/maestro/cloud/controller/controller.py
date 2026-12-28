@@ -14,6 +14,7 @@ from email.utils import parsedate_to_datetime
 
 import aiohttp
 
+from ...features.identity import StoveIdentity
 from ..const import (
     ACTIVATE_PROGRAM_URL,
     APPLIANCE_URL,
@@ -34,6 +35,7 @@ from ..responses.state import State
 from ..responses.status import Status
 from ..responses.stove_info import StoveInfo
 from .controller_interface import MaestroControllerInterface
+from .lifecycle import CloudDeviceLifecycle
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -106,6 +108,13 @@ class MaestroController(MaestroControllerInterface):
         self._authentication_lock = asyncio.Lock()
         self._session = client_session
         self._timeout = aiohttp.ClientTimeout(total=SINGLE_REQUEST_TIMEOUT)
+        self._lifecycles: dict[str, CloudDeviceLifecycle] = {}
+
+    def lifecycle_for(self, device: StoveIdentity) -> CloudDeviceLifecycle:
+        """Retain admission by physical stove, even when its model metadata changes."""
+        if device.unique_code not in self._lifecycles:
+            self._lifecycles[device.unique_code] = CloudDeviceLifecycle()
+        return self._lifecycles[device.unique_code]
 
     @property
     def is_authenticated(self) -> bool:

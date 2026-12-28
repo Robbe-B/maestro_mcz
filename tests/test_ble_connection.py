@@ -1,7 +1,7 @@
 """Explicit BLE sessions, bounded exchanges and cleanup without real hardware."""
 
 import asyncio
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
 from bleak import BleakError
@@ -274,6 +274,180 @@ async def test_cleanup_failure_does_not_mask_setup_error_or_allow_another_connec
     await client.disconnect()
     assert client._closing_client is None
     assert not client.is_connected
+
+
+@pytest.mark.parametrize("confirmation", ["callback", "backend"])
+async def test_failed_disconnect_accepts_confirmed_closed_client(
+    connected_ble_client, ble_gatt, ble_connector, confirmation, caplog
+):
+    """A failed remote request must not retain ownership after the same backend confirms release."""
+    # 1. The proxy loses its API connection, but settles its BLE state in finally.
+    disconnected = ble_connector.await_args.kwargs["disconnected_callback"]
+
+    async def disconnect():
+        try:
+            raise BleakError("Proxy transport closed")
+        finally:
+            ble_gatt.is_connected = False
+            if confirmation == "callback":
+                disconnected(ble_gatt)
+
+    ble_gatt.disconnect.side_effect = disconnect
+    # 2. Run real explicit cleanup, including the detached session's callback.
+    await connected_ble_client.disconnect()
+    # 3. Backend release, not the failed request, decides physical ownership.
+    assert not connected_ble_client.owns_connection
+    assert not connected_ble_client.is_connected
+    assert "cleanup failed" not in caplog.text
+
+
+async def test_proxy_backend_finally_confirms_release_despite_api_failure(
+    connected_ble_client, ble_gatt, ble_connector
+):
+    """The optional proxy backend's real disconnect lifecycle must not pin an already released session."""
+    backend_module = pytest.importorskip("bleak_esphome.backend.client")
+    # 1. Retain the real backend's disconnect/callback logic, replacing only its API transport.
+    backend = backend_module.ESPHomeClient.__new__(backend_module.ESPHomeClient)
+    backend._loop = asyncio.get_running_loop()
+    backend._client = Mock()
+    backend._client.bluetooth_device_disconnect = AsyncMock(
+        side_effect=backend_module.APIConnectionError("Synthetic proxy transport loss")
+    )
+    backend._is_connected = True
+    backend._notify_cancels = {}
+    backend._disconnect_callbacks = set()
+    backend._bluetooth_device = Mock()
+    backend._address_as_int = 0
+    backend._cancel_connection_state = None
+    backend._description = "Synthetic proxy"
+    disconnected = ble_connector.await_args.kwargs["disconnected_callback"]
+    backend._disconnected_callback = lambda: disconnected(ble_gatt)
+    ble_gatt.disconnect.side_effect = backend.disconnect
+
+    # 2. The actual backend settles state in finally while rethrowing its API failure.
+    with patch.object(
+        type(ble_gatt),
+        "is_connected",
+        PropertyMock(side_effect=lambda: backend.is_connected),
+        create=True,
+    ):
+        await connected_ble_client.disconnect()
+        assert not backend.is_connected
+        assert not connected_ble_client.owns_connection
+    # 3. No second request or connection was manufactured to recover ownership.
+    backend._client.bluetooth_device_disconnect.assert_awaited_once()
+    ble_gatt.disconnect.side_effect = None
+
+
+async def test_late_closing_callback_cannot_release_a_replacement_session(
+    connected_ble_client, ble_gatt, ble_connector, ble_device
+):
+    """A delayed close can settle its own failed cleanup, never a later client's ownership."""
+    # 1. Failed cleanup initially leaves a genuinely uncertain old connection.
+    disconnected = ble_connector.await_args.kwargs["disconnected_callback"]
+    ble_gatt.disconnect.side_effect = BleakError("Still connected")
+    with pytest.raises(BleakError, match="Still connected"):
+        await connected_ble_client.disconnect()
+    assert connected_ble_client.owns_connection
+
+    # 2. The old backend later reports disconnection after protocol detachment.
+    ble_gatt.is_connected = False
+    disconnected(ble_gatt)
+    assert not connected_ble_client.owns_connection
+    replacement = Mock()
+    replacement.is_connected = True
+    replacement.start_notify = AsyncMock()
+    replacement.stop_notify = AsyncMock()
+
+    async def disconnect_replacement():
+        replacement.is_connected = False
+
+    replacement.disconnect = AsyncMock(side_effect=disconnect_replacement)
+    ble_connector.return_value = replacement
+    await connected_ble_client.connect(ble_device)
+
+    # 3. A duplicate old callback cannot detach the new ready session.
+    disconnected(ble_gatt)
+    assert connected_ble_client.is_connected
+    assert connected_ble_client.owns_connection
+    replacement.disconnect.side_effect = BleakError("Replacement still connected")
+    with pytest.raises(BleakError, match="Replacement"):
+        await connected_ble_client.disconnect()
+    disconnected(ble_gatt)
+    assert connected_ble_client.owns_connection
+    replacement.disconnect.side_effect = disconnect_replacement
+    await connected_ble_client.disconnect()
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_confirmed_disconnect_still_joins_its_cleanup_task(
+    connected_ble_client, ble_gatt, ble_connector, ble_device, cancel
+):
+    """A callback may confirm release before disconnect returns; admission still waits for joined cleanup."""
+    # 1. The backend reports release but its bounded disconnect coroutine is still finishing.
+    reported, finish = asyncio.Event(), asyncio.Event()
+    disconnected = ble_connector.await_args.kwargs["disconnected_callback"]
+
+    async def disconnect():
+        ble_gatt.is_connected = False
+        disconnected(ble_gatt)
+        reported.set()
+        await finish.wait()
+        raise BleakError("Request ended after release")
+
+    ble_gatt.disconnect.side_effect = disconnect
+    stopping = asyncio.create_task(connected_ble_client.disconnect())
+    await reported.wait()
+    try:
+        # 2. Neither direct connect nor ownership consumers can overtake active cleanup.
+        assert connected_ble_client.owns_connection
+        with pytest.raises(MczBleConnectionError, match="previous"):
+            await connected_ble_client.connect(ble_device)
+        if cancel:
+            stopping.cancel()
+            await asyncio.sleep(0)
+            assert not stopping.done()
+    finally:
+        finish.set()
+        if cancel:
+            with pytest.raises(asyncio.CancelledError):
+                await stopping
+        else:
+            await stopping
+    # 3. Only completed cleanup releases admission.
+    assert not connected_ble_client.owns_connection
+
+
+@pytest.mark.parametrize("operation", ["read", "write"])
+@pytest.mark.parametrize("error", [TimeoutError, asyncio.CancelledError])
+async def test_failed_exchange_keeps_original_error_after_confirmed_cleanup(
+    connected_ble_client, ble_gatt, ble_connector, operation, error
+):
+    """Confirmed disconnection ends ownership, not the original request's uncertain outcome."""
+    # 1. The request times out and proxy cleanup reports release despite an API error.
+    disconnected = ble_connector.await_args.kwargs["disconnected_callback"]
+
+    async def disconnect():
+        ble_gatt.is_connected = False
+        disconnected(ble_gatt)
+        raise BleakError("Transport gone")
+
+    ble_gatt.disconnect.side_effect = disconnect
+    # 2. Reads and commands both fail without replaying or fabricating a response.
+    with (
+        patch.object(
+            connected_ble_client, "_exchange", AsyncMock(side_effect=error)
+        ) as exchange,
+        pytest.raises(error),
+    ):
+        if operation == "read":
+            await connected_ble_client.read_registers(800, 1)
+        else:
+            await connected_ble_client.write_register(1019, 4)
+    # 3. Cleanup cannot turn the command into success or pin a released connection.
+    exchange.assert_awaited_once()
+    assert not connected_ble_client.owns_connection
+    assert not connected_ble_client.is_connected
 
 
 async def test_disconnect_during_subscription_is_not_success(

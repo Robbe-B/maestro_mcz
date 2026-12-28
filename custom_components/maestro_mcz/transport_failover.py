@@ -38,6 +38,7 @@ class TransportFailover:
     reason: str = "cloud_only"
     retry_at: float = 0
     failures: int = 0
+    prompt_reconnect_used: bool = False
     blocked: bool = False
     cloud_check_at: float = 0
     cloud_check_deadline: float = 0
@@ -77,6 +78,7 @@ class TransportFailover:
         self.mode = mode
         self.effective = self.effective_mode(mode, eligible=eligible, enabled=enabled)
         self.failures = 0
+        self.prompt_reconnect_used = False
         self.retry_at = 0
         self.blocked = False
         self.marker = self.baseline = None
@@ -118,16 +120,35 @@ class TransportFailover:
             self.cloud_check_at = now + CLOUD_RECOVERY_CHECK_INTERVAL
             self.transition("ble", reason)
         self.failures = 0
+        self.prompt_reconnect_used = False
 
     def secondary_failed(
-        self, *, now: float, terminal: bool, reason: str | None = None
+        self,
+        *,
+        now: float,
+        terminal: bool,
+        reason: str | None = None,
+        previously_healthy: bool = False,
     ) -> bool:
-        """Back off retryable failures; caller-confirmed permanent violations block retries."""
+        """Spend one healthy BLE-only recovery before, not instead of, timed backoff."""
         self.blocked = terminal
         self.failures += 1
-        self.retry_at = now + min(
-            BLE_RETRY_MAX, BLE_RETRY_INITIAL * 2 ** min(self.failures - 1, 4)
+        prompt = (
+            previously_healthy
+            and not terminal
+            and self.effective is BleConnectionPreference.BLE_ONLY
+            and self.failures == 1
+            and not self.prompt_reconnect_used
         )
+        if prompt:
+            self.prompt_reconnect_used = True
+        backoff_rung = max(0, self.failures - 1 - int(self.prompt_reconnect_used))
+        delay = (
+            0
+            if prompt
+            else min(BLE_RETRY_MAX, BLE_RETRY_INITIAL * 2 ** min(backoff_rung, 4))
+        )
+        self.retry_at = now + delay
         cloud = self.effective is not BleConnectionPreference.BLE_ONLY
         self.transition(
             "cloud" if cloud else "unavailable",

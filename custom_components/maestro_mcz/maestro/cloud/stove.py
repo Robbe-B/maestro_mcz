@@ -1,9 +1,8 @@
 """Own one Cloud stove's model, protocol compatibility and retained identity."""
 
-import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
@@ -205,16 +204,21 @@ class CloudStove:
         self._model: Model | None = None
         self.saved_model: SavedModelDefinition | None = None
         self._model_features: CloudModelFeatures | None = None
+        self._device_metadata = MaestroStoveDeviceMetadata()
         self._cloud_provider = CloudStoveProvider(
             controller,
+            identity=self.identity,
             device_id=self.Id,
             name=self.Name,
             model_id=self.ModelId,
             sensor_set_type_id=self.SensorSetTypeId,
         )
-        self._device_metadata = MaestroStoveDeviceMetadata()
         self._warned_states: set[str] = set()
-        self._operation_lock = asyncio.Lock()
+
+    @property
+    def controller(self) -> MaestroControllerInterface:
+        """Expose the injected account controller for runtime's scoped lifecycle wiring."""
+        return self._controller
 
     async def async_init(self) -> None:
         """Load the model needed to discover controls before the first live refresh."""
@@ -253,25 +257,13 @@ class CloudStove:
     def invalidate_cloud_connection(self) -> None:
         self._cloud_provider.invalidate_connection()
 
-    @asynccontextmanager
-    async def cloud_operation(
+    def cloud_operation(
         self, *, allow_recovery_check: bool = False
-    ) -> AsyncIterator[None]:
-        """Serialize live requests and history; composition separately drains counter reads."""
-        async with self._operation_lock:
-            if not (
-                self.cloud_enabled
-                or allow_recovery_check
-                and self.cloud_polling_enabled
-            ):
-                raise FeatureUnavailable("Cloud is inactive for this stove")
-            yield
-
-    async def async_suspend_cloud(self) -> None:
-        """Close admission before waiting for already submitted requests to finish."""
-        self.set_cloud_enabled(False)
-        async with self._operation_lock:
-            pass
+    ) -> AbstractAsyncContextManager[None]:
+        """Use controller-owned admission for this stove's live requests and history."""
+        return self._cloud_provider.lifecycle.operation(
+            allow_recovery_check=allow_recovery_check
+        )
 
     @property
     def is_connected(self) -> bool:
@@ -438,13 +430,20 @@ class CloudStove:
     async def activateProgramMultipleCommands(
         self,
         configuration_id: str | None,
-        commands: list[ProgramCommand],
+        commands: list[ProgramCommand] | Callable[[], list[ProgramCommand]],
         callback_on_success: Callable[[], None] | None = None,
     ) -> None:
-        """Dispatch a Cloud command batch; the HA boundary translates failures."""
+        """Admit once, then prepare current commands without replaying a failed dispatch.
+
+        Prepared operations validate model permission and encode values here, after
+        queued requests and refreshes have finished. Fixed command batches retain
+        their existing behavior; the HA boundary still translates failures.
+        """
         async with self.cloud_operation():
             await self._cloud_provider.async_activate_program(
-                configuration_id, commands, callback_on_success
+                configuration_id,
+                commands() if callable(commands) else commands,
+                callback_on_success,
             )
 
     @property
