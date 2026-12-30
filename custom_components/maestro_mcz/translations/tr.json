@@ -12,7 +12,7 @@
   "preview_features": {
     "bluetooth_pairing": {
       "name": "Yerel Bluetooth bağlantısı",
-      "description": "M2 sobanıza doğrudan Bluetooth bağlantısını deneyin (deneysel). Etkinleştirmek eşleştirmeye izin verir ve seçtiğiniz bağlantı tercihine uyar. Kapatmak Bluetooth'u durdurur ancak eşleştirmeleri korur. Yalnızca BLE seçmediyseniz Bulut devralabilir."
+      "description": "M2 sobanıza doğrudan Bluetooth bağlantısını deneyin (deneysel). Etkinleştirmek eşleştirmeye ve bağlantı seçimine izin verir. Kapatmak, Yalnızca BLE dahil her soba için Yalnızca Bulut kaydeder ve eşleştirmeleri korur. Bulut yalnızca güvenli Bluetooth bağlantı kesilmesinden sonra devam eder. Yeniden etkinleştirmek önceki modları geri getirmez."
     }
   },
   "config": {
@@ -112,7 +112,7 @@
       },
       "ble_connection_preference": {
         "title": "{name} için bağlantı tercihi",
-        "description": "**Yalnızca Bulut** varsayılan ayardır. Diğer modlar deneyseldir ve Labs içinde **Bluetooth keşfi ve eşleştirme** gerektirir.\n\nEtkin BLE bu sobanın Bulut erişimini duraklatır; yalnızca desteklenen BLE özellikleri çalışır. Labs'ı kapatmak BLE'yi durdurur. Buluta izin veren modlar güvenli bağlantı kesilmesinden sonra geri döner; **Yalnızca BLE** modunda Bulut yedeği yoktur.",
+        "description": "**Yalnızca Bulut** varsayılan ayardır. Diğer modlar deneyseldir ve Labs içinde **Yerel Bluetooth bağlantısı** gerektirir.\n\nEtkin BLE bu sobanın Bulut erişimini duraklatır; yalnızca desteklenen BLE özellikleri çalışır. Labs'ı kapatmak, **Yalnızca BLE** dahil her soba için **Yalnızca Bulut** kaydeder. Bulut yalnızca güvenli bağlantı kesilmesinden sonra devam eder. Labs'ı yeniden etkinleştirmek önceki modları geri getirmez.",
         "data": {
           "connection_preference": "Bağlantı tercihi"
         },
@@ -152,7 +152,7 @@
     "step": {
       "init": {
         "title": "Eşleştirilmiş bir soba seçin",
-        "description": "Doğrulanmış kayıtlı Bluetooth bilgilerine sahip bir sobanın bağlantı modunu değiştirin. Bu ayarlar Labs kapalıyken de erişilebilir kalır.",
+        "description": "Labs içinde Yerel Bluetooth bağlantısı etkinken doğrulanmış kayıtlı Bluetooth bilgilerine sahip bir sobanın bağlantı modunu değiştirin.",
         "data": {
           "stove": "Soba"
         },
@@ -160,7 +160,7 @@
       },
       "connection_preference": {
         "title": "Bağlantı modu",
-        "description": "**Yalnızca Bulut** varsayılan ayardır. Diğer modlar deneyseldir ve Labs içinde **Bluetooth keşfi ve eşleştirme** gerektirir.\n\nEtkin BLE bu sobanın Bulut erişimini duraklatır; yalnızca desteklenen BLE özellikleri çalışır. Labs'ı kapatmak BLE'yi durdurur. Buluta izin veren modlar güvenli bağlantı kesilmesinden sonra geri döner; **Yalnızca BLE** modunda Bulut yedeği yoktur.",
+        "description": "**Yalnızca Bulut** varsayılan ayardır. Diğer modlar deneyseldir ve Labs içinde **Yerel Bluetooth bağlantısı** gerektirir.\n\nEtkin BLE bu sobanın Bulut erişimini duraklatır; yalnızca desteklenen BLE özellikleri çalışır. Labs'ı kapatmak, **Yalnızca BLE** dahil her soba için **Yalnızca Bulut** kaydeder. Bulut yalnızca güvenli bağlantı kesilmesinden sonra devam eder. Labs'ı yeniden etkinleştirmek önceki modları geri getirmez.",
         "data": {
           "connection_preference": "Bağlantı modu"
         },
@@ -168,6 +168,7 @@
       }
     },
     "abort": {
+      "ble_disabled": "Yerel Bluetooth bağlantısı Labs içinde devre dışı. Güvenli Bluetooth bağlantı kesilmesinden sonra tüm sobalar Yalnızca Bulut kullanır. Kayıtlı eşleştirmeler korunur.",
       "ble_no_associations": "Bu hesap için doğrulanmış kayıtlı Bluetooth eşleştirmesi yok. Önce Labs üzerinden bir M2 soba eşleştirin.",
       "ble_account_changed": "Hesap değiştirildi veya kaldırıldı. Ayarlarını tekrar açın. Hiçbir şey kaydedilmedi.",
       "ble_association_changed": "Bu sobanın Bluetooth bilgileri veya modu değişti. Ayarlarını tekrar açın. Hiçbir şey kaydedilmedi."
@@ -366,6 +367,48 @@
       }
     },
     "sensor": {
+      "ble_status": {
+        "name": "BLE durumu",
+        "state": {
+          "inactive": "Etkin değil",
+          "queued": "Başlamak için bekliyor",
+          "connecting": "Bağlanıyor ve okumalar alınıyor",
+          "connected": "Bağlı",
+          "retry_wait": "Yeniden denemek için bekliyor",
+          "blocked": "İlgilenilmesi gerekiyor",
+          "disabled": "Bağlantı kullanılamıyor",
+          "checking_recovery": "Kurtarma denetleniyor",
+          "paused": "Duraklatıldı",
+          "disconnected": "Bağlantı kesildi",
+          "authentication_required": "Oturum açılması gerekiyor"
+        },
+        "state_attributes": {
+          "transition_reason": {"name": "Geçiş nedeni"},
+          "retry_in_seconds": {"name": "Son güncellemedeki bekleme (saniye)"},
+          "last_failure_category": {"name": "Son hata kategorisi"},
+          "last_failure_stage": {"name": "Son hata aşaması"}
+        }
+      },
+      "cloud_status": {
+        "name": "Bulut durumu",
+        "state": {
+          "inactive": "Etkin değil",
+          "paused": "Duraklatıldı",
+          "connected": "Bağlı",
+          "disconnected": "Bağlantı kesildi",
+          "queued": "Başlamak için bekliyor",
+          "connecting": "Bağlanıyor ve okumalar alınıyor",
+          "disabled": "Bağlantı kullanılamıyor",
+          "retry_wait": "Yeniden denemek için bekliyor",
+          "authentication_required": "Oturum açılması gerekiyor",
+          "blocked": "İlgilenilmesi gerekiyor",
+          "checking_recovery": "Kurtarma denetleniyor"
+        },
+        "state_attributes": {
+          "transition_reason": {"name": "Geçiş nedeni"},
+          "retry_in_seconds": {"name": "Son güncellemedeki bekleme (saniye)"}
+        }
+      },
       "last_alarm": {
         "name": "Son alarm kodu"
       },

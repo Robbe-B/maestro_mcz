@@ -1,5 +1,6 @@
 """Home Assistant names, display options and entity identity suffixes."""
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
@@ -29,3 +30,5 @@ class StoveEntityDescription:
     raw_text_attribute: str | None = None
     icon: str | None = None
     requires_coordinator_success: bool = True
+    sensor_options: tuple[str, ...] | None = None
+    state_attributes: Callable[[], Mapping[str, str | int | None]] | None = None

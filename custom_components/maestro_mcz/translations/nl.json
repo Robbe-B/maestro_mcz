@@ -12,7 +12,7 @@
   "preview_features": {
     "bluetooth_pairing": {
       "name": "Lokale Bluetooth-verbinding",
-      "description": "Probeer een directe Bluetooth-verbinding met je M2-kachel (experimenteel). Inschakelen maakt koppelen mogelijk en volgt je gekozen verbindingsvoorkeur. Uitschakelen stopt Bluetooth maar bewaart koppelingen. Cloud kan het overnemen, tenzij je Alleen BLE hebt gekozen."
+      "description": "Probeer een directe Bluetooth-verbinding met je M2-kachel (experimenteel). Inschakelen maakt koppelen en verbindingskeuzes mogelijk. Uitschakelen slaat Alleen Cloud op voor elke kachel, ook bij Alleen BLE, en bewaart koppelingen. Cloud hervat pas na veilig verbreken van Bluetooth. Opnieuw inschakelen herstelt eerdere modi niet."
     }
   },
   "config": {
@@ -112,7 +112,7 @@
         },
         "ble_connection_preference": {
           "title": "Verbindingsvoorkeur voor {name}",
-          "description": "**Alleen Cloud** is standaard. Andere modi zijn experimenteel en vereisen **Bluetooth-detectie en koppeling** in Labs.\n\nActieve BLE pauzeert de Cloud-toegang van deze kachel; alleen ondersteunde BLE-functies werken. Labs uitschakelen stopt BLE. Modi met Cloud keren na veilig verbreken terug; **Alleen BLE** heeft geen Cloud-fallback.",
+          "description": "**Alleen Cloud** is standaard. Andere modi zijn experimenteel en vereisen **Lokale Bluetooth-verbinding** in Labs.\n\nActieve BLE pauzeert de Cloud-toegang van deze kachel; alleen ondersteunde BLE-functies werken. Labs uitschakelen slaat **Alleen Cloud** op voor elke kachel, ook bij **Alleen BLE**. Cloud hervat pas na veilig verbreken. Labs opnieuw inschakelen herstelt eerdere modi niet.",
           "data": {
             "connection_preference": "Verbindingsvoorkeur"
           },
@@ -152,18 +152,19 @@
     "step": {
       "init": {
         "title": "Kies een gekoppelde kachel",
-        "description": "Wijzig de verbindingsmodus van één kachel met bevestigde opgeslagen Bluetooth-gegevens. Deze instellingen blijven bereikbaar met Labs uit.",
+        "description": "Wijzig de verbindingsmodus van één kachel met bevestigde opgeslagen Bluetooth-gegevens terwijl Lokale Bluetooth-verbinding is ingeschakeld in Labs.",
         "data": {"stove": "Kachel"},
         "submit": "Doorgaan"
       },
       "connection_preference": {
         "title": "Verbindingsmodus",
-        "description": "**Alleen Cloud** is standaard. Andere modi zijn experimenteel en vereisen **Bluetooth-detectie en koppeling** in Labs.\n\nActieve BLE pauzeert de Cloud-toegang van deze kachel; alleen ondersteunde BLE-functies werken. Labs uitschakelen stopt BLE. Modi met Cloud keren na veilig verbreken terug; **Alleen BLE** heeft geen Cloud-fallback.",
+        "description": "**Alleen Cloud** is standaard. Andere modi zijn experimenteel en vereisen **Lokale Bluetooth-verbinding** in Labs.\n\nActieve BLE pauzeert de Cloud-toegang van deze kachel; alleen ondersteunde BLE-functies werken. Labs uitschakelen slaat **Alleen Cloud** op voor elke kachel, ook bij **Alleen BLE**. Cloud hervat pas na veilig verbreken. Labs opnieuw inschakelen herstelt eerdere modi niet.",
         "data": {"connection_preference": "Verbindingsmodus"},
         "submit": "Opslaan"
       }
     },
     "abort": {
+      "ble_disabled": "Lokale Bluetooth-verbinding is uitgeschakeld in Labs. Alle kachels gebruiken Alleen Cloud nadat Bluetooth veilig is verbroken. Opgeslagen koppelingen blijven behouden.",
       "ble_no_associations": "Dit account heeft geen bevestigde Bluetooth-koppelingen. Koppel eerst een M2-kachel via Labs.",
       "ble_account_changed": "Het account is gewijzigd of verwijderd. Open de instellingen opnieuw. Er is niets opgeslagen.",
       "ble_association_changed": "De Bluetooth-gegevens of modus van deze kachel zijn gewijzigd. Open de instellingen opnieuw. Er is niets opgeslagen."
@@ -334,6 +335,48 @@
       }
     },
     "sensor": {
+      "ble_status": {
+        "name": "BLE-status",
+        "state": {
+          "inactive": "Inactief",
+          "queued": "Wachten op start",
+          "connecting": "Verbinden en metingen ophalen",
+          "connected": "Verbonden",
+          "retry_wait": "Wachten op herhaalpoging",
+          "blocked": "Aandacht nodig",
+          "disabled": "Verbinding niet beschikbaar",
+          "checking_recovery": "Herstel controleren",
+          "paused": "Gepauzeerd",
+          "disconnected": "Verbinding verbroken",
+          "authentication_required": "Aanmelden vereist"
+        },
+        "state_attributes": {
+          "transition_reason": {"name": "Reden van overgang"},
+          "retry_in_seconds": {"name": "Wachttijd bij laatste update (seconden)"},
+          "last_failure_category": {"name": "Laatste foutcategorie"},
+          "last_failure_stage": {"name": "Laatste foutfase"}
+        }
+      },
+      "cloud_status": {
+        "name": "Cloud-status",
+        "state": {
+          "inactive": "Inactief",
+          "paused": "Gepauzeerd",
+          "connected": "Verbonden",
+          "disconnected": "Verbinding verbroken",
+          "queued": "Wachten op start",
+          "connecting": "Verbinden en metingen ophalen",
+          "disabled": "Verbinding niet beschikbaar",
+          "retry_wait": "Wachten op herhaalpoging",
+          "authentication_required": "Aanmelden vereist",
+          "blocked": "Aandacht nodig",
+          "checking_recovery": "Herstel controleren"
+        },
+        "state_attributes": {
+          "transition_reason": {"name": "Reden van overgang"},
+          "retry_in_seconds": {"name": "Wachttijd bij laatste update (seconden)"}
+        }
+      },
       "last_alarm": {
         "name": "Laatste alarmcode"
       },

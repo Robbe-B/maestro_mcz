@@ -12,7 +12,7 @@
   "preview_features": {
     "bluetooth_pairing": {
       "name": "Lokale Bluetooth-Verbindung",
-      "description": "Teste eine direkte Bluetooth-Verbindung zu deinem M2-Ofen (experimentell). Das Aktivieren ermöglicht die Kopplung und berücksichtigt deine gewählte Verbindungseinstellung. Das Deaktivieren beendet Bluetooth, behält aber Kopplungen. Cloud kann übernehmen, sofern du nicht „Nur BLE“ gewählt hast."
+      "description": "Teste eine direkte Bluetooth-Verbindung zu deinem M2-Ofen (experimentell). Das Aktivieren ermöglicht Kopplung und Verbindungswahl. Das Deaktivieren speichert Nur Cloud für jeden Ofen, auch bei Nur BLE, und behält Kopplungen. Cloud wird erst nach sicherer Bluetooth-Trennung fortgesetzt. Erneutes Aktivieren stellt frühere Modi nicht wieder her."
     }
   },
   "config": {
@@ -80,7 +80,7 @@
       },
       "ble_connection_preference": {
         "title": "Verbindungspräferenz für {name}",
-        "description": "**Nur Cloud** ist der Standard. Andere Modi sind experimentell und erfordern **Bluetooth-Erkennung und Kopplung** in Labs.\n\nAktives BLE pausiert den Cloud-Zugriff dieses Ofens; nur unterstützte BLE-Funktionen arbeiten. Labs auszuschalten stoppt BLE. Modi mit Cloud kehren nach sicherer Trennung zurück; **Nur BLE** hat keinen Cloud-Fallback.",
+        "description": "**Nur Cloud** ist der Standard. Andere Modi sind experimentell und erfordern **Lokale Bluetooth-Verbindung** in Labs.\n\nAktives BLE pausiert den Cloud-Zugriff dieses Ofens; nur unterstützte BLE-Funktionen arbeiten. Das Deaktivieren von Labs speichert **Nur Cloud** für jeden Ofen, auch bei **Nur BLE**. Cloud wird erst nach sicherer Trennung fortgesetzt. Erneutes Aktivieren stellt frühere Modi nicht wieder her.",
         "data": {
           "connection_preference": "Verbindungspräferenz"
         },
@@ -152,18 +152,19 @@
     "step": {
       "init": {
         "title": "Gekoppelten Ofen wählen",
-        "description": "Ändere den Verbindungsmodus eines Ofens mit bestätigten gespeicherten Bluetooth-Daten. Diese Einstellungen sind auch mit ausgeschaltetem Labs erreichbar.",
+        "description": "Ändere den Verbindungsmodus eines Ofens mit bestätigten gespeicherten Bluetooth-Daten, während Lokale Bluetooth-Verbindung in Labs aktiviert ist.",
         "data": {"stove": "Ofen"},
         "submit": "Weiter"
       },
       "connection_preference": {
         "title": "Verbindungsmodus",
-        "description": "**Nur Cloud** ist der Standard. Andere Modi sind experimentell und erfordern **Bluetooth-Erkennung und Kopplung** in Labs.\n\nAktives BLE pausiert den Cloud-Zugriff dieses Ofens; nur unterstützte BLE-Funktionen arbeiten. Labs auszuschalten stoppt BLE. Modi mit Cloud kehren nach sicherer Trennung zurück; **Nur BLE** hat keinen Cloud-Fallback.",
+        "description": "**Nur Cloud** ist der Standard. Andere Modi sind experimentell und erfordern **Lokale Bluetooth-Verbindung** in Labs.\n\nAktives BLE pausiert den Cloud-Zugriff dieses Ofens; nur unterstützte BLE-Funktionen arbeiten. Das Deaktivieren von Labs speichert **Nur Cloud** für jeden Ofen, auch bei **Nur BLE**. Cloud wird erst nach sicherer Trennung fortgesetzt. Erneutes Aktivieren stellt frühere Modi nicht wieder her.",
         "data": {"connection_preference": "Verbindungsmodus"},
         "submit": "Speichern"
       }
     },
     "abort": {
+      "ble_disabled": "Lokale Bluetooth-Verbindung ist in Labs deaktiviert. Alle Öfen verwenden Nur Cloud nach sicherer Bluetooth-Trennung. Gespeicherte Kopplungen bleiben erhalten.",
       "ble_no_associations": "Für dieses Konto sind keine bestätigten Bluetooth-Kopplungen gespeichert. Kopple zuerst einen M2-Ofen über Labs.",
       "ble_account_changed": "Das Konto wurde geändert oder entfernt. Öffne seine Einstellungen erneut. Nichts wurde gespeichert.",
       "ble_association_changed": "Bluetooth-Daten oder Modus dieses Ofens wurden geändert. Öffne seine Einstellungen erneut. Nichts wurde gespeichert."
@@ -334,6 +335,48 @@
       }
     },
     "sensor": {
+      "ble_status": {
+        "name": "BLE-Status",
+        "state": {
+          "inactive": "Inaktiv",
+          "queued": "Warten auf Start",
+          "connecting": "Verbinden und Messwerte abrufen",
+          "connected": "Verbunden",
+          "retry_wait": "Warten auf Wiederholungsversuch",
+          "blocked": "Aufmerksamkeit erforderlich",
+          "disabled": "Verbindung nicht verfügbar",
+          "checking_recovery": "Wiederherstellung prüfen",
+          "paused": "Pausiert",
+          "disconnected": "Getrennt",
+          "authentication_required": "Anmeldung erforderlich"
+        },
+        "state_attributes": {
+          "transition_reason": {"name": "Grund des Wechsels"},
+          "retry_in_seconds": {"name": "Wartezeit bei letzter Aktualisierung (Sekunden)"},
+          "last_failure_category": {"name": "Letzte Fehlerkategorie"},
+          "last_failure_stage": {"name": "Letzte Fehlerphase"}
+        }
+      },
+      "cloud_status": {
+        "name": "Cloud-Status",
+        "state": {
+          "inactive": "Inaktiv",
+          "paused": "Pausiert",
+          "connected": "Verbunden",
+          "disconnected": "Getrennt",
+          "queued": "Warten auf Start",
+          "connecting": "Verbinden und Messwerte abrufen",
+          "disabled": "Verbindung nicht verfügbar",
+          "retry_wait": "Warten auf Wiederholungsversuch",
+          "authentication_required": "Anmeldung erforderlich",
+          "blocked": "Aufmerksamkeit erforderlich",
+          "checking_recovery": "Wiederherstellung prüfen"
+        },
+        "state_attributes": {
+          "transition_reason": {"name": "Grund des Wechsels"},
+          "retry_in_seconds": {"name": "Wartezeit bei letzter Aktualisierung (Sekunden)"}
+        }
+      },
       "last_alarm": {
         "name": "Letzter Alarmcode"
       },

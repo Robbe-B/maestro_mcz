@@ -12,7 +12,7 @@
   "preview_features": {
     "bluetooth_pairing": {
       "name": "Connexion Bluetooth locale",
-      "description": "Essayez une connexion Bluetooth directe à votre poêle M2 (expérimentale). L'activation permet l'association et respecte votre préférence de connexion. La désactivation arrête le Bluetooth mais conserve les associations. Le Cloud peut prendre le relais, sauf si vous avez choisi BLE uniquement."
+      "description": "Essayez une connexion Bluetooth directe à votre poêle M2 (expérimentale). L'activation permet l'association et le choix de connexion. La désactivation enregistre Cloud uniquement pour chaque poêle, y compris BLE uniquement, et conserve les associations. Le Cloud reprend après une déconnexion Bluetooth sûre. La réactivation ne restaure pas les anciens modes."
     }
   },
   "config": {
@@ -80,7 +80,7 @@
       },
       "ble_connection_preference": {
         "title": "Préférence de connexion pour {name}",
-        "description": "**Cloud uniquement** est le mode par défaut. Les autres modes sont expérimentaux et nécessitent **Découverte et association Bluetooth** dans Labs.\n\nLe BLE actif suspend l'accès Cloud de ce poêle ; seules les fonctions BLE prises en charge fonctionnent. Désactiver Labs arrête le BLE. Les modes avec Cloud y reviennent après une déconnexion sûre ; **BLE uniquement** n'a aucun secours Cloud.",
+        "description": "**Cloud uniquement** est le mode par défaut. Les autres modes sont expérimentaux et nécessitent **Connexion Bluetooth locale** dans Labs.\n\nLe BLE actif suspend l'accès Cloud de ce poêle ; seules les fonctions BLE prises en charge fonctionnent. Désactiver Labs enregistre **Cloud uniquement** pour chaque poêle, y compris **BLE uniquement**. Le Cloud reprend après une déconnexion sûre. Réactiver Labs ne restaure pas les anciens modes.",
         "data": {
           "connection_preference": "Préférence de connexion"
         },
@@ -152,18 +152,19 @@
     "step": {
       "init": {
         "title": "Choisir un poêle associé",
-        "description": "Modifiez le mode de connexion d'un poêle dont les données Bluetooth ont été vérifiées et enregistrées. Ces réglages restent accessibles avec Labs désactivé.",
+        "description": "Modifiez le mode de connexion d'un poêle dont les données Bluetooth ont été vérifiées et enregistrées lorsque Connexion Bluetooth locale est activée dans Labs.",
         "data": {"stove": "Poêle"},
         "submit": "Continuer"
       },
       "connection_preference": {
         "title": "Mode de connexion",
-        "description": "**Cloud uniquement** est le mode par défaut. Les autres modes sont expérimentaux et nécessitent **Découverte et association Bluetooth** dans Labs.\n\nLe BLE actif suspend l'accès Cloud de ce poêle ; seules les fonctions BLE prises en charge fonctionnent. Désactiver Labs arrête le BLE. Les modes avec Cloud y reviennent après une déconnexion sûre ; **BLE uniquement** n'a aucun secours Cloud.",
+        "description": "**Cloud uniquement** est le mode par défaut. Les autres modes sont expérimentaux et nécessitent **Connexion Bluetooth locale** dans Labs.\n\nLe BLE actif suspend l'accès Cloud de ce poêle ; seules les fonctions BLE prises en charge fonctionnent. Désactiver Labs enregistre **Cloud uniquement** pour chaque poêle, y compris **BLE uniquement**. Le Cloud reprend après une déconnexion sûre. Réactiver Labs ne restaure pas les anciens modes.",
         "data": {"connection_preference": "Mode de connexion"},
         "submit": "Enregistrer"
       }
     },
     "abort": {
+      "ble_disabled": "Connexion Bluetooth locale est désactivée dans Labs. Tous les poêles utilisent Cloud uniquement après une déconnexion Bluetooth sûre. Les associations enregistrées sont conservées.",
       "ble_no_associations": "Aucune association Bluetooth vérifiée pour ce compte. Associez d'abord un poêle M2 via Labs.",
       "ble_account_changed": "Le compte a changé ou a été supprimé. Rouvrez ses réglages. Rien n'a été enregistré.",
       "ble_association_changed": "Les données Bluetooth ou le mode de ce poêle ont changé. Rouvrez ses réglages. Rien n'a été enregistré."
@@ -334,6 +335,48 @@
       }
     },
     "sensor": {
+      "ble_status": {
+        "name": "Statut BLE",
+        "state": {
+          "inactive": "Inactif",
+          "queued": "En attente de démarrage",
+          "connecting": "Connexion et acquisition des mesures",
+          "connected": "Connecté",
+          "retry_wait": "En attente d'une nouvelle tentative",
+          "blocked": "Intervention nécessaire",
+          "disabled": "Connexion indisponible",
+          "checking_recovery": "Vérification du rétablissement",
+          "paused": "Suspendu",
+          "disconnected": "Déconnecté",
+          "authentication_required": "Authentification requise"
+        },
+        "state_attributes": {
+          "transition_reason": {"name": "Motif de transition"},
+          "retry_in_seconds": {"name": "Attente à la dernière mise à jour (secondes)"},
+          "last_failure_category": {"name": "Dernière catégorie d'échec"},
+          "last_failure_stage": {"name": "Dernière étape d'échec"}
+        }
+      },
+      "cloud_status": {
+        "name": "Statut Cloud",
+        "state": {
+          "inactive": "Inactif",
+          "paused": "Suspendu",
+          "connected": "Connecté",
+          "disconnected": "Déconnecté",
+          "queued": "En attente de démarrage",
+          "connecting": "Connexion et acquisition des mesures",
+          "disabled": "Connexion indisponible",
+          "retry_wait": "En attente d'une nouvelle tentative",
+          "authentication_required": "Authentification requise",
+          "blocked": "Intervention nécessaire",
+          "checking_recovery": "Vérification du rétablissement"
+        },
+        "state_attributes": {
+          "transition_reason": {"name": "Motif de transition"},
+          "retry_in_seconds": {"name": "Attente à la dernière mise à jour (secondes)"}
+        }
+      },
       "last_alarm": {
         "name": "Code de la dernière alarme"
       },

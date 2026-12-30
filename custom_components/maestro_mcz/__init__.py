@@ -52,6 +52,7 @@ from .coordinator import (
     MczConfigEntry,
     MczConsumptionCoordinator,
     MczRuntimeData,
+    async_reset_ble_connection_preferences,
 )
 from .maestro.cloud.account import MaestroAccount
 from .maestro.cloud.binding_types import StoveGeneration
@@ -90,11 +91,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def preview_toggled(event_data: EventLabsUpdatedData) -> None:
         if event_data["enabled"]:
             _async_rediscover_ble_preview(hass)
+        else:
+            for entry in hass.config_entries.async_entries(DOMAIN):
+                async_reset_ble_connection_preferences(hass, entry)
 
     unsubscribe = async_subscribe_preview_feature(
         hass, DOMAIN, PREVIEW_BLE_PAIRING, preview_toggled
     )
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, lambda _: unsubscribe())
+    if not async_is_preview_feature_enabled(hass, DOMAIN, PREVIEW_BLE_PAIRING):
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            async_reset_ble_connection_preferences(hass, entry)
     _async_rediscover_ble_preview(hass)
 
     # create a new hub when there are mocked files
@@ -121,6 +128,9 @@ async def async_setup_entry(
     entry: MczConfigEntry,
 ) -> bool:
     """Set up maestro_mcz from a config entry."""
+
+    if not async_is_preview_feature_enabled(hass, DOMAIN, PREVIEW_BLE_PAIRING):
+        async_reset_ble_connection_preferences(hass, entry)
 
     # 1. Read the optional folder containing saved diagnostics.
     mocked_folder = entry.data.get(MOCKED_FOLDER, None)

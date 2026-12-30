@@ -17,7 +17,8 @@ owns a live Bluetooth link.
 Saving Bluetooth details, seeing a nearby stove or completing the setup check
 does not mean it is connected.
 It stays available when the cloud fails so you can still see this distinction.
-Turning Labs off keeps this indicator and its saved setup details.
+Turning Labs off keeps this indicator and its saved pairing, but resets the
+stove's connection preference to **Cloud only**.
 For pairing and what turning Labs off changes, see
 [Local Bluetooth connection in Labs](../../configuration.md#bluetooth-discovery-and-pairing-labs).
 

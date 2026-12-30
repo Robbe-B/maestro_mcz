@@ -53,6 +53,8 @@ SCALAR_FEATURES = {
         FeatureDefinition("integration_cloud_connection", ValueKind.BOOLEAN),
         FeatureDefinition("stove_cloud_connection", ValueKind.BOOLEAN),
         FeatureDefinition("integration_stove_ble_connection", ValueKind.BOOLEAN),
+        FeatureDefinition("ble_status", ValueKind.TEXT),
+        FeatureDefinition("cloud_status", ValueKind.TEXT),
         FeatureDefinition("consumption_yesterday", ValueKind.NUMBER, "kWh"),
         FeatureDefinition("motherboard_firmware", ValueKind.TEXT),
         FeatureDefinition("active_database", ValueKind.TEXT),

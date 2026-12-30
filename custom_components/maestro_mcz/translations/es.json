@@ -12,7 +12,7 @@
   "preview_features": {
     "bluetooth_pairing": {
       "name": "Conexión Bluetooth local",
-      "description": "Prueba una conexión Bluetooth directa con tu estufa M2 (experimental). Al activarla, puedes emparejarla y se respeta tu preferencia de conexión. Al desactivarla, Bluetooth se detiene, pero se conservan los emparejamientos. Cloud puede tomar el relevo, salvo si elegiste Solo BLE."
+      "description": "Prueba una conexión Bluetooth directa con tu estufa M2 (experimental). Al activarla, puedes vincularla y elegir la conexión. Al desactivarla, se guarda Solo Cloud para todas las estufas, incluso Solo BLE, y se conservan las vinculaciones. Cloud se reanuda tras una desconexión Bluetooth segura. Reactivarla no restaura los modos anteriores."
     }
   },
   "config": {
@@ -80,7 +80,7 @@
       },
       "ble_connection_preference": {
         "title": "Preferencia de conexión para {name}",
-        "description": "**Solo Cloud** es el modo predeterminado. Los demás modos son experimentales y requieren **Descubrimiento y vinculación Bluetooth** en Labs.\n\nEl BLE activo pausa el acceso Cloud de esta estufa; solo funcionan las funciones BLE compatibles. Desactivar Labs detiene el BLE. Los modos con Cloud vuelven tras una desconexión segura; **Solo BLE** no tiene respaldo Cloud.",
+        "description": "**Solo Cloud** es el modo predeterminado. Los demás modos son experimentales y requieren **Conexión Bluetooth local** en Labs.\n\nEl BLE activo pausa el acceso Cloud de esta estufa; solo funcionan las funciones BLE compatibles. Desactivar Labs guarda **Solo Cloud** para todas las estufas, incluso **Solo BLE**. Cloud se reanuda tras una desconexión segura. Reactivar Labs no restaura los modos anteriores.",
         "data": {
           "connection_preference": "Preferencia de conexión"
         },
@@ -152,18 +152,19 @@
     "step": {
       "init": {
         "title": "Elegir una estufa vinculada",
-        "description": "Cambia el modo de conexión de una estufa con datos Bluetooth verificados y guardados. Estos ajustes siguen accesibles con Labs desactivado.",
+        "description": "Cambia el modo de conexión de una estufa con datos Bluetooth verificados y guardados mientras Conexión Bluetooth local está activada en Labs.",
         "data": {"stove": "Estufa"},
         "submit": "Continuar"
       },
       "connection_preference": {
         "title": "Modo de conexión",
-        "description": "**Solo Cloud** es el modo predeterminado. Los demás modos son experimentales y requieren **Descubrimiento y vinculación Bluetooth** en Labs.\n\nEl BLE activo pausa el acceso Cloud de esta estufa; solo funcionan las funciones BLE compatibles. Desactivar Labs detiene el BLE. Los modos con Cloud vuelven tras una desconexión segura; **Solo BLE** no tiene respaldo Cloud.",
+        "description": "**Solo Cloud** es el modo predeterminado. Los demás modos son experimentales y requieren **Conexión Bluetooth local** en Labs.\n\nEl BLE activo pausa el acceso Cloud de esta estufa; solo funcionan las funciones BLE compatibles. Desactivar Labs guarda **Solo Cloud** para todas las estufas, incluso **Solo BLE**. Cloud se reanuda tras una desconexión segura. Reactivar Labs no restaura los modos anteriores.",
         "data": {"connection_preference": "Modo de conexión"},
         "submit": "Guardar"
       }
     },
     "abort": {
+      "ble_disabled": "Conexión Bluetooth local está desactivada en Labs. Todas las estufas usan Solo Cloud tras una desconexión Bluetooth segura. Se conservan las vinculaciones guardadas.",
       "ble_no_associations": "No hay vinculaciones Bluetooth verificadas para esta cuenta. Vincula primero una estufa M2 mediante Labs.",
       "ble_account_changed": "La cuenta ha cambiado o se ha eliminado. Abre sus ajustes de nuevo. No se ha guardado nada.",
       "ble_association_changed": "Los datos Bluetooth o el modo de esta estufa han cambiado. Abre sus ajustes de nuevo. No se ha guardado nada."
@@ -334,6 +335,48 @@
       }
     },
     "sensor": {
+      "ble_status": {
+        "name": "Estado BLE",
+        "state": {
+          "inactive": "Inactivo",
+          "queued": "Esperando para iniciar",
+          "connecting": "Conectando y obteniendo lecturas",
+          "connected": "Conectado",
+          "retry_wait": "Esperando para reintentar",
+          "blocked": "Requiere atención",
+          "disabled": "Conexión no disponible",
+          "checking_recovery": "Comprobando recuperación",
+          "paused": "En pausa",
+          "disconnected": "Desconectado",
+          "authentication_required": "Es necesario iniciar sesión"
+        },
+        "state_attributes": {
+          "transition_reason": {"name": "Motivo de transición"},
+          "retry_in_seconds": {"name": "Espera en la última actualización (segundos)"},
+          "last_failure_category": {"name": "Categoría del último fallo"},
+          "last_failure_stage": {"name": "Etapa del último fallo"}
+        }
+      },
+      "cloud_status": {
+        "name": "Estado de Cloud",
+        "state": {
+          "inactive": "Inactivo",
+          "paused": "En pausa",
+          "connected": "Conectado",
+          "disconnected": "Desconectado",
+          "queued": "Esperando para iniciar",
+          "connecting": "Conectando y obteniendo lecturas",
+          "disabled": "Conexión no disponible",
+          "retry_wait": "Esperando para reintentar",
+          "authentication_required": "Es necesario iniciar sesión",
+          "blocked": "Requiere atención",
+          "checking_recovery": "Comprobando recuperación"
+        },
+        "state_attributes": {
+          "transition_reason": {"name": "Motivo de transición"},
+          "retry_in_seconds": {"name": "Espera en la última actualización (segundos)"}
+        }
+      },
       "last_alarm": {
         "name": "Código de la última alarma"
       },

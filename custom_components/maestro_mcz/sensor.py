@@ -119,6 +119,8 @@ class MczSensorEntity(CoordinatorEntity[MczAccountCoordinator], SensorEntity):
         self._attr_suggested_display_precision = description.display_precision
         self._attr_device_class = description.sensor_device_class
         self._attr_state_class = description.state_class
+        if description.sensor_options is not None:
+            self._attr_options = list(description.sensor_options)
         self._attr_device_info = get_device_info(self._stove)
         self._attr_entity_registry_enabled_default = description.enabled_by_default
         self._attr_entity_category = description.category
@@ -141,6 +143,10 @@ class MczSensorEntity(CoordinatorEntity[MczAccountCoordinator], SensorEntity):
 
     def _handle_coordinator_update_internal(self) -> None:
         self._attr_native_value = self._feature.value
+        if self._description.state_attributes is not None:
+            self._attr_extra_state_attributes = dict(
+                self._description.state_attributes()
+            )
         attribute = self._description.raw_text_attribute
         if attribute is not None:
             value = self._feature.raw_text

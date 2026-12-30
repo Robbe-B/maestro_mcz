@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -75,6 +76,7 @@ from .maestro.cloud.model_metadata import SavedModelDefinition, SavedModelError
 from .maestro.cloud.operations.updates import supports_firmware_updates
 from .maestro.cloud.stove import CloudStove
 from .maestro.connection import (
+    ConnectionState,
     TransportConnectionStatus,
     TransportReleaseError,
 )
@@ -100,6 +102,39 @@ CONSUMPTION_UPDATE_INTERVAL = timedelta(hours=1)
 COUNTERS_UPDATE_INTERVAL = timedelta(hours=1)
 FIRMWARE_UPDATE_INTERVAL = timedelta(days=1)
 INFORMATION_UPDATE_INTERVAL = timedelta(hours=1)
+
+
+@callback
+def async_reset_ble_connection_preferences(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> bool:
+    """Persist Labs-off defaults without changing verified pairing or account data.
+
+    Entry listeners apply the new selection through the existing exclusive
+    handover; saving Cloud only does not itself admit any Cloud requests.
+    """
+    associations = entry.data.get(CONF_BLE_ASSOCIATIONS)
+    if not isinstance(associations, Mapping):
+        return False
+    changed = {
+        code: {
+            **association,
+            CONF_CONNECTION_PREFERENCE: BleConnectionPreference.CLOUD_ONLY.value,
+        }
+        for code, association in associations.items()
+        if isinstance(association, Mapping)
+        and association.get(
+            CONF_CONNECTION_PREFERENCE, BleConnectionPreference.CLOUD_ONLY
+        )
+        != BleConnectionPreference.CLOUD_ONLY
+    }
+    if not changed:
+        return False
+    return hass.config_entries.async_update_entry(
+        entry,
+        data={**entry.data, CONF_BLE_ASSOCIATIONS: {**associations, **changed}},
+    )
+
 
 type BleFailureCategory = Literal[
     "identity",
@@ -442,6 +477,115 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         state = self.transports.get(code)
         return state.source.operations.software_version if state is not None else None
 
+    def ble_status(self, code: str) -> ConnectionState:
+        """Project owned policy/work, not another connection state machine.
+
+        Connecting covers identity and the complete initial acquisition. The
+        existing binary connection view keeps its independent physical-link meaning.
+        """
+        state = self.transports.get(code)
+        if state is None:
+            return ConnectionState.INACTIVE
+        if state.blocked:
+            return ConnectionState.BLOCKED
+        if self._transports_stopped:
+            return ConnectionState.INACTIVE
+        if state.phase == "connecting":
+            return ConnectionState.CONNECTING
+        if state.source.task is not None and state.phase != "ble":
+            return ConnectionState.QUEUED
+        if state.phase == "ble" and self._ble_connected(code):
+            return ConnectionState.CONNECTED
+        if state.effective is BleConnectionPreference.CLOUD_ONLY:
+            return ConnectionState.INACTIVE
+        if not self._ble_eligible(code) or not async_is_preview_feature_enabled(
+            self.hass, DOMAIN, PREVIEW_BLE_PAIRING
+        ):
+            return ConnectionState.DISABLED
+        if state.phase == "checking_cloud":
+            return ConnectionState.CHECKING_RECOVERY
+        if state.failures:
+            return ConnectionState.RETRY_WAIT
+        return ConnectionState.INACTIVE
+
+    def cloud_status(self, code: str) -> ConnectionState:
+        """Distinguish intentional inactivity, account failures and the two real hops."""
+        state = self.transports.get(code)
+        if state is not None and state.reason == "ble_cleanup_failed":
+            return ConnectionState.BLOCKED
+        if self._transports_stopped or not self.has_cloud_stove(code):
+            return ConnectionState.INACTIVE
+        cloud = self.stoves[code].cloud
+        if cloud is None or not cloud.configured:
+            return ConnectionState.INACTIVE
+        if state is not None and (
+            state.source.reserved
+            or state.effective is BleConnectionPreference.BLE_ONLY
+            or state.phase not in ("cloud", "checking_cloud")
+        ):
+            return ConnectionState.PAUSED
+        if self.cloud_auth_failed or isinstance(
+            self.last_exception, ConfigEntryAuthFailed
+        ):
+            return ConnectionState.AUTHENTICATION_REQUIRED
+        if self.cloud_retry_at > self.hass.loop.time() or (
+            isinstance(self.last_exception, UpdateFailed)
+            and self.last_exception.retry_after is not None
+        ):
+            return ConnectionState.RETRY_WAIT
+        if state is not None and state.phase == "checking_cloud":
+            return ConnectionState.CHECKING_RECOVERY
+        if not self.last_update_success or cloud.service_connected is not True:
+            return ConnectionState.DISCONNECTED
+        return (
+            ConnectionState.CONNECTED
+            if cloud.stove_connected is True
+            else ConnectionState.DISCONNECTED
+        )
+
+    def connection_status_attributes(
+        self, code: str, *, source: Literal["cloud", "ble"]
+    ) -> dict[str, str | int | None]:
+        """Expose safe cached evidence; retry seconds are a publication-time snapshot."""
+        state = self.transports.get(code)
+        attributes: dict[str, str | int | None] = {}
+        phase = self.ble_status(code) if source == "ble" else self.cloud_status(code)
+        if state is not None:
+            attributes["transition_reason"] = state.reason
+            if source == "ble" and phase in ("blocked", "retry_wait"):
+                failure = state.last_failure
+                if failure is not None:
+                    attributes["last_failure_category"] = failure.category
+                    attributes["last_failure_stage"] = failure.stage
+        if source == "cloud" and phase == ConnectionState.DISCONNECTED:
+            cloud = self.stoves[code].cloud
+            attributes["transition_reason"] = (
+                "stove_disconnected"
+                if self.last_update_success
+                and cloud is not None
+                and cloud.service_connected is True
+                else "cloud_update_unavailable"
+            )
+        if phase == "retry_wait":
+            retry_at = (
+                state.retry_at
+                if source == "ble" and state is not None
+                else self.cloud_retry_at
+            )
+            if (
+                source == "cloud"
+                and not retry_at
+                and isinstance(self.last_exception, UpdateFailed)
+            ):
+                delay = self.last_exception.retry_after
+                if delay is not None:
+                    attributes["retry_in_seconds"] = max(0, math.ceil(delay))
+            else:
+                attributes["retry_in_seconds"] = max(
+                    0, math.ceil(retry_at - self.hass.loop.time())
+                )
+        return attributes
+
     def _effective_mode(self, code: str) -> BleConnectionPreference:
         return TransportFailover.effective_mode(
             self.selected_mode(code),
@@ -474,10 +618,17 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
         assert self.config_entry is not None
 
         async def labs_changed(event: EventLabsUpdatedData) -> None:
-            await self.async_reconcile_transports(reset=True)
-            await self.async_request_refresh()
+            # Disabling persists Cloud only at component scope, including unloaded
+            # entries. Its entry update owns the handover, not a second reset here.
+            if event["enabled"]:
+                await self.async_reconcile_transports(reset=True)
+                await self.async_request_refresh()
 
         async def entry_changed(hass: HomeAssistant, entry: MczConfigEntry) -> None:
+            if not async_is_preview_feature_enabled(
+                hass, DOMAIN, PREVIEW_BLE_PAIRING
+            ) and async_reset_ble_connection_preferences(hass, entry):
+                return
             if self._account is not None and entry.data.get(CONF_BLE_ASSOCIATIONS):
                 membership = {
                     code: {
@@ -807,6 +958,8 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
             name=f"{self.name} stove connection update",
             eager_start=False,
         )
+        if state.phase != "ble":
+            self.async_update_listeners()
 
     def _address_owned(self, address: str, current: StoveTransportState) -> bool:
         return ble_address_owned(self.hass, address, coordinator=self, current=current)
@@ -907,6 +1060,8 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 if state.source.information is not None:
                     await state.source.information.async_pause()
                 state.source.operations.invalidate_information()
+                state.transition("connecting", reason)
+                self.async_update_listeners()
             stage = "connection_and_identity"
             await state.source.controller.async_start()
             stage = "live_readings"
@@ -987,7 +1142,8 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                     else "established",
                 )
         except asyncio.CancelledError:
-            await self._release_ble(state)
+            if await self._release_ble(state) and state.phase == "connecting":
+                state.transition("unavailable", "ble_connection_cancelled")
             raise
         except (BleakError, TimeoutError, ValueError) as error:
             self._retain_ble_failure(state, error, stage)
