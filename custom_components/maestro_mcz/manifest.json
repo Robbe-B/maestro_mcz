@@ -9,8 +9,8 @@
   "codeowners": [
     "@Robbe-B"
   ],
-  "connectivity": ["bluetooth", "cloud"],
   "config_flow": true,
+  "connectivity": ["bluetooth", "cloud"],
   "dependencies": ["labs"],
   "documentation": "https://github.com/Robbe-B/maestro_mcz",
   "integration_type": "hub",
