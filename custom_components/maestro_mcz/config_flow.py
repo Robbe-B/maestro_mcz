@@ -49,6 +49,7 @@ from .coordinator import (
     BlePairingConnection,
     MczRuntimeData,
     async_close_ble_pairing,
+    async_reset_ble_connection_preferences,
     ble_address_owned,
     ble_pairing_connections,
 )
@@ -832,6 +833,19 @@ class MczOptionsFlow(OptionsFlow):
         self._unique_id: str | None = None
         self._stove_code: str | None = None
         self._association: dict[str, Any] | None = None
+        self._unsubscribe: Callable[[], None] | None = None
+
+    @callback
+    def async_remove(self) -> None:
+        """Release the preview subscription when either options screen closes."""
+        if self._unsubscribe is not None:
+            self._unsubscribe()
+            self._unsubscribe = None
+        super().async_remove()
+
+    async def _async_preview_toggled(self, event: EventLabsUpdatedData) -> None:
+        if not event["enabled"]:
+            self.hass.config_entries.options.async_abort(self.flow_id)
 
     @staticmethod
     def _verified_associations(entry: ConfigEntry) -> dict[str, dict[str, Any]]:
@@ -857,10 +871,17 @@ class MczOptionsFlow(OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Let the user choose a saved stove even while Labs is off."""
+        """Offer connection choices only while the Bluetooth preview is enabled."""
         entry = self.hass.config_entries.async_get_entry(self._config_entry_id)
         if entry is None:
             return self.async_abort(reason="ble_account_changed")
+        if not async_is_preview_feature_enabled(self.hass, DOMAIN, PREVIEW_BLE_PAIRING):
+            async_reset_ble_connection_preferences(self.hass, entry)
+            return self.async_abort(reason="ble_disabled")
+        if self._unsubscribe is None:
+            self._unsubscribe = async_subscribe_preview_feature(
+                self.hass, DOMAIN, PREVIEW_BLE_PAIRING, self._async_preview_toggled
+            )
         associations = self._verified_associations(entry)
         if not associations:
             return self.async_abort(reason="ble_no_associations")
@@ -903,6 +924,8 @@ class MczOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Revalidate and atomically change only the selected saved association."""
+        if not async_is_preview_feature_enabled(self.hass, DOMAIN, PREVIEW_BLE_PAIRING):
+            return self.async_abort(reason="ble_disabled")
         entry = self.hass.config_entries.async_get_entry(self._config_entry_id)
         if (
             entry is None

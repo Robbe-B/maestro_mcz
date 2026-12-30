@@ -12,7 +12,7 @@
   "preview_features": {
     "bluetooth_pairing": {
       "name": "Local Bluetooth connection",
-      "description": "Try a direct Bluetooth connection to your M2 stove (experimental). Enabling allows pairing and follows your chosen connection preference. Turning this off stops Bluetooth but keeps pairings. Cloud can take over unless you chose BLE only."
+      "description": "Try a direct Bluetooth connection to your M2 stove (experimental). Enabling allows pairing and connection choices. Turning this off saves Cloud only for every stove, including BLE only, and keeps pairings. Cloud resumes only after safe Bluetooth disconnection. Re-enabling does not restore previous modes."
     }
   },
   "config": {
@@ -80,7 +80,7 @@
       },
       "ble_connection_preference": {
         "title": "Connection preference for {name}",
-        "description": "**Cloud only** is the default. Other modes are experimental and require **Bluetooth discovery and pairing** in Labs.\n\nActive BLE pauses this stove's Cloud access; only supported BLE features work. Turning Labs off stops BLE. Modes allowing Cloud return after safe disconnection; **BLE only** has no Cloud fallback.",
+        "description": "**Cloud only** is the default. Other modes are experimental and require **Local Bluetooth connection** in Labs.\n\nActive BLE pauses this stove's Cloud access; only supported BLE features work. Turning Labs off saves **Cloud only** for every stove, including **BLE only**. Cloud resumes only after safe disconnection. Re-enabling Labs does not restore previous modes.",
         "data": {
           "connection_preference": "Connection preference"
         },
@@ -152,18 +152,19 @@
     "step": {
       "init": {
         "title": "Choose a paired stove",
-        "description": "Change the connection mode for one stove with verified saved Bluetooth details. These settings remain accessible with Labs off.",
+        "description": "Change the connection mode for one stove with verified saved Bluetooth details while Local Bluetooth connection is enabled in Labs.",
         "data": {"stove": "Stove"},
         "submit": "Continue"
       },
       "connection_preference": {
         "title": "Connection mode",
-        "description": "**Cloud only** is the default. Other modes are experimental and require **Bluetooth discovery and pairing** in Labs.\n\nActive BLE pauses this stove's Cloud access; only supported BLE features work. Turning Labs off stops BLE. Modes allowing Cloud return after safe disconnection; **BLE only** has no Cloud fallback.",
+        "description": "**Cloud only** is the default. Other modes are experimental and require **Local Bluetooth connection** in Labs.\n\nActive BLE pauses this stove's Cloud access; only supported BLE features work. Turning Labs off saves **Cloud only** for every stove, including **BLE only**. Cloud resumes only after safe disconnection. Re-enabling Labs does not restore previous modes.",
         "data": {"connection_preference": "Connection mode"},
         "submit": "Save"
       }
     },
     "abort": {
+      "ble_disabled": "Local Bluetooth connection is disabled in Labs. All stoves use Cloud only after safe Bluetooth disconnection. Saved pairings are kept.",
       "ble_no_associations": "No verified Bluetooth pairings are saved for this account. Pair an M2 stove through Labs first.",
       "ble_account_changed": "The account changed or was removed. Open its settings again. Nothing was saved.",
       "ble_association_changed": "This stove's Bluetooth details or mode changed. Open its settings again. Nothing was saved."
@@ -334,6 +335,48 @@
       }
     },
     "sensor": {
+      "ble_status": {
+        "name": "BLE status",
+        "state": {
+          "inactive": "Inactive",
+          "queued": "Waiting to start",
+          "connecting": "Connecting and acquiring readings",
+          "connected": "Connected",
+          "retry_wait": "Waiting to retry",
+          "blocked": "Needs attention",
+          "disabled": "Connection unavailable",
+          "checking_recovery": "Checking recovery",
+          "paused": "Paused",
+          "disconnected": "Disconnected",
+          "authentication_required": "Sign-in required"
+        },
+        "state_attributes": {
+          "transition_reason": {"name": "Transition reason"},
+          "retry_in_seconds": {"name": "Retry wait at last update (seconds)"},
+          "last_failure_category": {"name": "Last failure category"},
+          "last_failure_stage": {"name": "Last failure stage"}
+        }
+      },
+      "cloud_status": {
+        "name": "Cloud status",
+        "state": {
+          "inactive": "Inactive",
+          "paused": "Paused",
+          "connected": "Connected",
+          "disconnected": "Disconnected",
+          "queued": "Waiting to start",
+          "connecting": "Connecting and acquiring readings",
+          "disabled": "Connection unavailable",
+          "retry_wait": "Waiting to retry",
+          "authentication_required": "Sign-in required",
+          "blocked": "Needs attention",
+          "checking_recovery": "Checking recovery"
+        },
+        "state_attributes": {
+          "transition_reason": {"name": "Transition reason"},
+          "retry_in_seconds": {"name": "Retry wait at last update (seconds)"}
+        }
+      },
       "last_alarm": {
         "name": "Last alarm code"
       },

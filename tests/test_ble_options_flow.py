@@ -4,11 +4,16 @@ from copy import deepcopy
 from unittest.mock import patch
 
 import pytest
-from homeassistant.components.labs import async_is_preview_feature_enabled
+from homeassistant.components.labs import (
+    async_is_preview_feature_enabled,
+    async_update_preview_feature,
+)
 from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.const import EVENT_LABS_UPDATED
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.discovery_flow import DiscoveryKey
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.maestro_mcz.const import (
@@ -26,6 +31,13 @@ MODES = [
     "ble_with_cloud_failover",
     "ble_only",
 ]
+
+
+@pytest.fixture(autouse=True)
+async def enabled_preview(hass):
+    """Offer the existing mode choices only after the user enables Bluetooth in Labs."""
+    assert await async_setup_component(hass, "labs", {})
+    await async_update_preview_feature(hass, DOMAIN, PREVIEW_BLE_PAIRING, True)
 
 
 def saved_association(serial=SERIAL):
@@ -79,9 +91,9 @@ async def choose_stove(hass, entry):
 
 
 @pytest.mark.parametrize("mode", MODES)
-async def test_options_change_one_stove_with_labs_off(hass, paired_entry, mode):
-    """All four modes must be editable without Labs, preserving the rest of the account."""
-    # 1. The Labs preview is off; the paired account has two stoves and saved settings.
+async def test_options_change_one_stove_with_labs_on(hass, paired_entry, mode):
+    """All four enabled-preview modes must preserve the rest of the account."""
+    # 1. The Labs preview is on; the paired account has two stoves and saved settings.
     before_data = deepcopy(dict(paired_entry.data))
     before_options = dict(paired_entry.options)
     before_keys = paired_entry.discovery_keys
@@ -122,8 +134,67 @@ async def test_options_change_one_stove_with_labs_off(hass, paired_entry, mode):
         assert paired_entry.unique_id == "test-user"
         cloud.assert_not_called()
         ble.assert_not_called()
-    assert not async_is_preview_feature_enabled(hass, DOMAIN, PREVIEW_BLE_PAIRING)
+    assert async_is_preview_feature_enabled(hass, DOMAIN, PREVIEW_BLE_PAIRING)
     assert "bluetooth_adapters" not in hass.config.components
+
+
+async def test_labs_off_skips_options_and_persists_only_cloud_mode(hass, paired_entry):
+    """A sole Cloud-only choice needs no form and must not discard pairing or account data."""
+    # 1. Labs is off before an account with older saved BLE preferences opens options.
+    before = deepcopy(dict(paired_entry.data))
+    options = dict(paired_entry.options)
+    keys = paired_entry.discovery_keys
+    await async_update_preview_feature(hass, DOMAIN, PREVIEW_BLE_PAIRING, False)
+
+    # 2. Open the native options entrypoint without offering either selection screen.
+    result = await hass.config_entries.options.async_init(paired_entry.entry_id)
+
+    # 3. Only the explicit BLE preference changes; the default and verified details survive.
+    expected = deepcopy(before)
+    expected[CONF_BLE_ASSOCIATIONS][OTHER_SERIAL][CONF_CONNECTION_PREFERENCE] = (
+        "cloud_only"
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "ble_disabled"
+    assert dict(paired_entry.data) == expected
+    assert dict(paired_entry.options) == options
+    assert paired_entry.discovery_keys == keys
+    assert hass.config_entries.options.async_progress() == []
+
+
+@pytest.mark.parametrize("stage", ["stove", "mode"])
+async def test_disabling_labs_closes_open_options_and_does_not_restore_modes(
+    hass, paired_entry, stage
+):
+    """An old screen cannot reactivate BLE after disabling and re-enabling the preview."""
+    # 1. Leave either native options screen open while the integration owns Labs changes.
+    assert await async_setup_component(hass, DOMAIN, {})
+    listeners_before = hass.bus.async_listeners()[EVENT_LABS_UPDATED]
+    form = (
+        await choose_stove(hass, paired_entry)
+        if stage == "mode"
+        else await hass.config_entries.options.async_init(paired_entry.entry_id)
+    )
+
+    # 2. Turn the preview off, then back on without making a new mode selection.
+    await async_update_preview_feature(hass, DOMAIN, PREVIEW_BLE_PAIRING, False)
+    await hass.async_block_till_done()
+    assert hass.config_entries.options.async_progress() == []
+    await async_update_preview_feature(hass, DOMAIN, PREVIEW_BLE_PAIRING, True)
+    await hass.async_block_till_done()
+
+    # 3. The old flow stays closed; new choices start from the persisted Cloud-only mode.
+    assert hass.bus.async_listeners()[EVENT_LABS_UPDATED] == listeners_before
+    choice = await choose_stove(hass, paired_entry)
+    assert choice["flow_id"] != form["flow_id"]
+    assert choice["data_schema"]({})[CONF_CONNECTION_PREFERENCE] == "cloud_only"
+    assert (
+        paired_entry.data[CONF_BLE_ASSOCIATIONS][OTHER_SERIAL][
+            CONF_CONNECTION_PREFERENCE
+        ]
+        == "cloud_only"
+    )
+    hass.config_entries.options.async_abort(choice["flow_id"])
 
 
 @pytest.mark.parametrize("saved_mode", MODES[1:])

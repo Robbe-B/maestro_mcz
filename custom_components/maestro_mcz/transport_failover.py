@@ -19,7 +19,9 @@ CLOUD_STALE_AFTER = 60
 CLOUD_RECOVERY_ADVANCES = 2
 
 # A recovery check is temporary work, not a third transport.
-type TransportPhase = Literal["cloud", "ble", "checking_cloud", "unavailable"]
+type TransportPhase = Literal[
+    "cloud", "ble", "connecting", "checking_cloud", "unavailable"
+]
 type TransportAction = Literal["ble", "check_cloud", "cloud"]
 
 

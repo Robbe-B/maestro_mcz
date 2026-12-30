@@ -14,6 +14,7 @@ from homeassistant.const import (
 )
 
 from .entity_description import StoveEntityDescription
+from .maestro.connection import ConnectionState
 
 
 def get_entity_description(
@@ -29,6 +30,24 @@ def get_entity_description(
 
 
 ENTITY_DESCRIPTIONS = {
+    "ble_status": StoveEntityDescription(
+        identity_suffix="ble_status",
+        name=None,
+        translation_key="ble_status",
+        category=EntityCategory.DIAGNOSTIC,
+        sensor_device_class=SensorDeviceClass.ENUM,
+        sensor_options=tuple(ConnectionState),
+        requires_coordinator_success=False,
+    ),
+    "cloud_status": StoveEntityDescription(
+        identity_suffix="cloud_status",
+        name=None,
+        translation_key="cloud_status",
+        category=EntityCategory.DIAGNOSTIC,
+        sensor_device_class=SensorDeviceClass.ENUM,
+        sensor_options=tuple(ConnectionState),
+        requires_coordinator_success=False,
+    ),
     "board_update": StoveEntityDescription(
         identity_suffix="board_update",
         name=None,

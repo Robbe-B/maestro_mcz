@@ -80,6 +80,12 @@
       }
     },
     "sensor": {
+      "ble_status": {
+        "default": "mdi:bluetooth"
+      },
+      "cloud_status": {
+        "default": "mdi:cloud"
+      },
       "motherboard_firmware": {
         "default": "mdi:chip"
       },

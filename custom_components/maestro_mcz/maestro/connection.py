@@ -1,9 +1,26 @@
 """Transport connection views and the resource-release guarantee used at handover."""
 
 from collections.abc import Callable, Iterable
+from enum import StrEnum
 from typing import Protocol
 
 from .features.identity import StoveIdentity
+
+
+class ConnectionState(StrEnum):
+    """Common diagnostic meanings; transports expose only states they can establish."""
+
+    INACTIVE = "inactive"
+    QUEUED = "queued"
+    CONNECTING = "connecting"
+    CONNECTED = "connected"
+    RETRY_WAIT = "retry_wait"
+    BLOCKED = "blocked"
+    DISABLED = "disabled"
+    PAUSED = "paused"
+    DISCONNECTED = "disconnected"
+    AUTHENTICATION_REQUIRED = "authentication_required"
+    CHECKING_RECOVERY = "checking_recovery"
 
 
 class TransportLifecycle(Protocol):

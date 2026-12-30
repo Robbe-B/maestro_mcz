@@ -7,6 +7,8 @@ references and adapts cached HA diagnostics, never constructing transport featur
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING
 
 from homeassistant.core import callback
@@ -87,6 +89,38 @@ def sensor_features(
     coordinator: MczAccountCoordinator, stove: MaestroStove
 ) -> Iterator[tuple[SensorReading, StoveEntityDescription]]:
     yield from _present(stove.features.readings)
+    if stove.cloud is not None and stove.cloud.configured:
+        yield (
+            CachedReading(
+                FEATURES["cloud_status"],
+                read=partial(coordinator.cloud_status, stove.UniqueCode),
+                is_available=lambda: True,
+            ),
+            replace(
+                ENTITY_DESCRIPTIONS["cloud_status"],
+                state_attributes=partial(
+                    coordinator.connection_status_attributes,
+                    stove.UniqueCode,
+                    source="cloud",
+                ),
+            ),
+        )
+    if stove.ble is not None and stove.ble.configured:
+        yield (
+            CachedReading(
+                FEATURES["ble_status"],
+                read=partial(coordinator.ble_status, stove.UniqueCode),
+                is_available=lambda: True,
+            ),
+            replace(
+                ENTITY_DESCRIPTIONS["ble_status"],
+                state_attributes=partial(
+                    coordinator.connection_status_attributes,
+                    stove.UniqueCode,
+                    source="ble",
+                ),
+            ),
+        )
 
 
 def update_features(

@@ -571,9 +571,11 @@ Labs files. Subscriptions belong to component/flow lifecycle and must be release
   initialized only after enabled-flow M2 validation and user-requested connection,
   or eligible runtime association, non-Cloud-only choice and enabled Labs.
   Do not initialize Bluetooth for ordinary Cloud accounts or rediscovery.
-- Disabling cancels open BLE flows, including preference/review screens, and
-  awaits temporary-client cleanup without deleting associations. Cloud-capable
-  modes resume Cloud only after cleanup succeeds; BLE-only remains unavailable.
+- Disabling cancels open BLE setup/options flows and persistently resets every
+  account's explicit stove preference to Cloud-only, including BLE-only, without
+  deleting verified associations or metadata. Apply this also at startup with
+  Labs off. Cloud resumes only after confirmed physical cleanup; uncertain
+  release still blocks it. Re-enabling never restores the old modes.
 - Cloud onboarding is required first. One unambiguous cached BLE-address match
   may reuse its account/stove after confirmation; multiple accounts require manual
   choice. Matching makes no new Cloud requests or BLE connections. Revalidate
@@ -587,11 +589,13 @@ Labs files. Subscriptions belong to component/flow lifecycle and must be release
   Cloud failover, or BLE-only with Cloud for initial metadata. Keep the draft
   within the flow; validate/store `connection_preference` only on final save.
   Legacy associations need no migration; a missing preference means original
-  Cloud-only behavior with no BLE connection/fallback. Existing explicit choices
-  activate with Labs and must not be rewritten to the default.
+  Cloud-only behavior with no BLE connection/fallback. While Labs remains enabled,
+  preserve explicit choices; disabling resets them as described above.
 - Native options atomically changes only the selected stove's preference,
   preserving concurrent other-stove edits and discovery/account fields. Explain
-  activation and the limited readings/switches in all locales.
+  activation and the limited readings/switches in all locales. With Labs off,
+  show only a translated disabled explanation, not stove/mode selectors. Keep
+  the native Configure action; do not mutate HA's private options-support cache.
 - Keep discovery keys on the account entry despite username entry identity and
   address discovery identity. Permitted device removal clears only that stove's
   association/key, then requests targeted rediscovery through HA's running manager.
@@ -654,6 +658,13 @@ avoid names implying Nabu Casa. Only confirmed saved M2 associations expose the
 BLE diagnostic. All three read generic scoped views. Associations, advertisements
 and temporary flow clients are not live links; do not connect/scan/poll solely to
 populate diagnostics, including Cloud-only or Labs-off operation.
+
+Separate BLE status and Cloud status diagnostics use the shared `ConnectionState`
+vocabulary and ordinary sensor presentation. Derive their values and safe
+attributes from retained coordinator policy, acquisition ownership and connection
+views, never another state machine or timer. Sources expose only established
+evidence; BLE Connecting includes the complete initial acquisition. Keep existing
+binary connection meanings, identities and availability unchanged.
 
 # Diagnostics, privacy and recordings
 

@@ -17,10 +17,16 @@ import pytest
 from homeassistant.components.climate import ClimateEntityFeature, HVACAction, HVACMode
 from homeassistant.components.fan import FanEntityFeature
 from homeassistant.components.number import NumberMode
+from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import STATE_UNAVAILABLE, Platform, UnitOfTemperature
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 from homeassistant.helpers.entity import Entity, EntityCategory
 from homeassistant.helpers.entity_component import EntityComponent
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from custom_components.maestro_mcz import PLATFORMS
@@ -40,6 +46,7 @@ from custom_components.maestro_mcz.entity_descriptions import (
 from custom_components.maestro_mcz.entity_setup import (
     action_features,
     connection_features,
+    sensor_features,
 )
 from custom_components.maestro_mcz.maestro.ble.controller.controller_interface import (
     MaestroBleControllerInterface,
@@ -71,7 +78,10 @@ from custom_components.maestro_mcz.maestro.cloud.responses.model import (
 )
 from custom_components.maestro_mcz.maestro.cloud.responses.state import State
 from custom_components.maestro_mcz.maestro.cloud.responses.status import Status
-from custom_components.maestro_mcz.maestro.connection import TransportConnectionStatus
+from custom_components.maestro_mcz.maestro.connection import (
+    ConnectionState,
+    TransportConnectionStatus,
+)
 from custom_components.maestro_mcz.maestro.features.catalogue import (
     ResolvedFeature,
     StoveFeatures,
@@ -1132,6 +1142,12 @@ def test_translations_preserve_all_fields_and_placeholders(language):
     translated = json.loads(
         (directory / "translations" / f"{language}.json").read_text(encoding="utf-8")
     )
+    for key in ("ble_status", "cloud_status"):
+        assert set(translated["entity"]["sensor"][key]["state"]) == set(ConnectionState)
+    assert (
+        translated["entity"]["sensor"]["ble_status"]["state"]
+        == translated["entity"]["sensor"]["cloud_status"]["state"]
+    )
     pending = [((), source, translated)]
 
     # 2. Each nested section has exactly the same fields and nonempty text.
@@ -1354,8 +1370,12 @@ async def test_empty_model_does_not_invent_controls(
     if platform == "binary_sensor":
         assert len(discovered_entities) == 2
     elif platform == "sensor":
-        assert len(discovered_entities) == 1
-        firmware_sensor = discovered_entities[0]
+        assert len(discovered_entities) == 2
+        firmware_sensor = next(
+            sensor
+            for sensor in discovered_entities
+            if sensor.unique_id == "SERIAL-001-sm_vs_app"
+        )
         assert firmware_sensor.unique_id == "SERIAL-001-sm_vs_app"
         assert firmware_sensor.native_value == "DM2.AIR.01.02.003"
         assert not firmware_sensor.available
@@ -1379,7 +1399,8 @@ def test_regular_entities_require_coordinator_and_stove_connectivity(
     regular_controls = [
         control
         for control in entities[platform]
-        if control.translation_key not in {"cloud_connection", "device_connection"}
+        if control.translation_key
+        not in {"cloud_connection", "device_connection", "cloud_status", "ble_status"}
     ]
     assert regular_controls
     for item in regular_controls:
@@ -1617,7 +1638,61 @@ async def test_bluetooth_diagnostic_requires_this_stoves_confirmed_link(
         assert bluetooth[0].unique_id == f"{stove.UniqueCode}-BLE_Connection_Status"
         assert bluetooth[0].available
         assert bluetooth[0].is_on is False
+    status_readings = [
+        pair
+        for pair in sensor_features(coordinator, coordinator.stoves[stove.UniqueCode])
+        if pair[1].translation_key == "ble_status"
+    ]
+    assert len(status_readings) == len(bluetooth)
     hardware.assert_not_called()
+
+
+def test_cloud_status_reports_cached_failures_without_hiding_diagnostics(
+    coordinator, stove
+):
+    """Cloud-only failures remain distinguishable without starting a transport or hiding status."""
+    # 1. The ordinary sensor adapter presents a separate diagnostic with the common enum.
+    code = stove.UniqueCode
+    feature, description = next(
+        pair
+        for pair in sensor_features(coordinator, coordinator.stoves[code])
+        if pair[1].translation_key == "cloud_status"
+    )
+    diagnostic = MczSensorEntity(coordinator, code, feature, description)
+    assert diagnostic.unique_id == f"{code}-cloud_status"
+    assert diagnostic.device_class is SensorDeviceClass.ENUM
+    assert diagnostic.options == list(ConnectionState)
+    assert diagnostic.native_value == "connected"
+    assert diagnostic.available
+
+    # 2. Report a stove-side outage separately from an account failure, using existing caches.
+    stove._cloud_provider._is_stove_connected = False
+    diagnostic._handle_coordinator_update_internal()
+    assert diagnostic.native_value == "disconnected"
+    assert (
+        diagnostic.extra_state_attributes["transition_reason"] == "stove_disconnected"
+    )
+    coordinator.last_update_success = False
+    coordinator.last_exception = ConfigEntryAuthFailed("Sample sign-in required")
+    diagnostic._handle_coordinator_update_internal()
+    assert diagnostic.native_value == "authentication_required"
+    assert diagnostic.available
+
+    # 3. Native retry metadata is a wait snapshot, not an extra scheduler or optimistic success.
+    coordinator.last_exception = UpdateFailed("Sample server delay", retry_after=45)
+    diagnostic._handle_coordinator_update_internal()
+    assert diagnostic.native_value == "retry_wait"
+    assert diagnostic.extra_state_attributes["retry_in_seconds"] == 45
+    coordinator.last_exception = UpdateFailed("Sample outage")
+    diagnostic._handle_coordinator_update_internal()
+    assert diagnostic.native_value == "disconnected"
+    assert "retry_in_seconds" not in diagnostic.extra_state_attributes
+    coordinator.last_exception = None
+    coordinator.last_update_success = True
+    stove._cloud_provider._is_stove_connected = True
+    diagnostic._handle_coordinator_update_internal()
+    assert diagnostic.native_value == "connected"
+    assert diagnostic.extra_state_attributes == {}
 
 
 def test_bluetooth_connection_consumes_stove_facade_without_cloud_dependency(

@@ -69,10 +69,15 @@ After correcting a connection problem, try reloading the account entry from **Se
 
 Check the affected [feature's support table](entities.md) before treating an
 unsupported or equipment-dependent control as a connection fault.
+Open [BLE status](entities/ble-status/README.md) or
+[Cloud status](entities/cloud-status/README.md) to
+distinguish an initial connection, a retry wait, intentional inactivity and a
+blocked attempt. A retry wait is the value at the last update, not a live countdown.
 
 To restore normal operation, open the account's **Configure** action, select the
-stove and save **Cloud only**. This works even with Labs off. Cloud can resume
-after Bluetooth disconnects safely. For what turning Labs off changes, see
+stove and save **Cloud only**. Alternatively, turn **Local Bluetooth connection**
+off in Labs to save **Cloud only** for all paired stoves. Cloud can resume
+after Bluetooth disconnects safely. For details, see
 [the Labs setting](configuration.md#bluetooth-discovery-and-pairing-labs).
 
 If Bluetooth cannot disconnect safely, Home Assistant may be unable to unload

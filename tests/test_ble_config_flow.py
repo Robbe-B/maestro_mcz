@@ -1646,6 +1646,66 @@ async def test_labs_restores_opt_in_from_native_storage(hass, enabled_ble_previe
     assert "bluetooth_adapters" not in hass.config.components
 
 
+@pytest.mark.parametrize("already_off", [False, True])
+async def test_labs_off_resets_all_accounts_without_losing_saved_details(
+    hass, entry, enabled_ble_preview, already_off
+):
+    """Global disable and offline startup must persist defaults even for unloaded accounts."""
+    # 1. Two accounts retain pairing, model metadata, credentials and unrelated options.
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="other-user",
+        data={"username": "other-user", "password": "other-password"},
+    )
+    other.add_to_hass(hass)
+    entries = [entry, other]
+    original = []
+    for account in entries:
+        associations = {
+            f"SAMPLE-{index}": {
+                "serial_number": f"SAMPLE-{index}",
+                "address": f"AA:BB:CC:DD:EE:{index:02X}",
+                "model_id": "sample-model",
+                "sensor_set_type_id": "sample-sensors",
+                CONF_CONNECTION_PREFERENCE: mode.value,
+            }
+            for index, mode in enumerate(BleConnectionPreference)
+        }
+        associations["LEGACY"] = {"serial_number": "LEGACY", "address": ADDRESS}
+        hass.config_entries.async_update_entry(
+            account,
+            data={
+                **account.data,
+                CONF_BLE_ASSOCIATIONS: associations,
+                "stove_metadata": {"SAMPLE-3": {"name": "Sample stove"}},
+            },
+            options={"unrelated": "keep"},
+        )
+        original.append(deepcopy(dict(account.data)))
+    if already_off:
+        await async_update_preview_feature(hass, DOMAIN, PREVIEW_BLE_PAIRING, False)
+
+    # 2. Load with Labs already off, or turn it off while the integration is running.
+    assert await async_setup_component(hass, DOMAIN, {})
+    if not already_off:
+        await async_update_preview_feature(hass, DOMAIN, PREVIEW_BLE_PAIRING, False)
+    await hass.async_block_till_done()
+
+    # 3. Every explicit mode becomes Cloud only; re-enabling does not restore BLE modes.
+    expected = deepcopy(original)
+    for data in expected:
+        for code, association in data[CONF_BLE_ASSOCIATIONS].items():
+            if code != "LEGACY":
+                association[CONF_CONNECTION_PREFERENCE] = "cloud_only"
+    for account, data in zip(entries, expected, strict=True):
+        assert dict(account.data) == data
+        assert dict(account.options) == {"unrelated": "keep"}
+    await async_update_preview_feature(hass, DOMAIN, PREVIEW_BLE_PAIRING, True)
+    await hass.async_block_till_done()
+    assert [dict(account.data) for account in entries] == expected
+    assert "bluetooth_adapters" not in hass.config.components
+
+
 async def test_enabling_labs_reconsiders_already_seen_stove_without_connecting(
     hass, hass_ws_client, bluetooth_discovery
 ):

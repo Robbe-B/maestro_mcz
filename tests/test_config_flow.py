@@ -327,7 +327,7 @@ async def test_reauth_skips_saved_diagnostic_accounts(hass, source, extra_data):
 
 @pytest.mark.parametrize("polling_interval", [None, 60])
 async def test_polling_options_not_offered(hass, entry, polling_interval):
-    """Offer connection settings without reviving the removed account polling control."""
+    """Labs-off options must explain the default without reviving account polling controls."""
     # 1. Keep a new account's defaults or an interval saved by an older installation.
     if polling_interval is not None:
         hass.config_entries.async_update_entry(
@@ -339,8 +339,8 @@ async def test_polling_options_not_offered(hass, entry, polling_interval):
     supports_options = MCZConfigFlow.async_supports_options_flow(entry)
     result = await hass.config_entries.options.async_init(entry.entry_id)
 
-    # 3. Explain that pairing is needed, without offering or rewriting polling settings.
+    # 3. Explain that Labs is off, without offering or rewriting polling settings.
     assert supports_options is True
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "ble_no_associations"
+    assert result["reason"] == "ble_disabled"
     assert dict(entry.options) == before_options
