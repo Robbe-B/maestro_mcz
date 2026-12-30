@@ -97,10 +97,10 @@ unavailable until the new connection succeeds. If that attempt fails, retries
 wait **30, 60, 120, 240, then 300 seconds**, staying at **5 minutes** thereafter.
 Initial connection failures start with a **30-second** wait.
 
-Modes allowing Cloud prioritize Cloud fallback instead of that prompt reconnect;
-their BLE retries start after **30 seconds** and increase up to **5 minutes**.
+Modes allowing Cloud prioritize Cloud fallback instead of that prompt reconnect.
+Their BLE retries start after **30 seconds** and increase up to **5 minutes**.
 Invalid or incomplete replies close the connection too. Each retry opens a fresh
-connection and checks the stove's identity again; it never repeats a command.
+connection and checks the stove's identity again. It never repeats a command.
 
 If an adapter or proxy disappears, Cloud fallback waits until Home Assistant
 confirms the old Bluetooth connection is closed. A failed disconnect request

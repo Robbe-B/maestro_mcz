@@ -50,7 +50,7 @@ If a mode change leaves the previous speed outside the new range, you can still
 choose a supported setting. The speed stays unknown until the stove reports a
 valid value for that mode.
 After a restart, wait for the first current stove readings before using the fan.
-With BLE, a normal refresh keeps the last still-current reading usable; a lost
+With BLE, a normal refresh keeps the last still-current reading usable. A lost
 connection or expired reading makes the fan unavailable.
 On Cloud, the stove's Silent setting can make the fans unavailable until Silent
 is left using the stove's controls.
