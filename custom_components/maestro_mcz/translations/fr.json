@@ -80,7 +80,7 @@
       },
       "ble_connection_preference": {
         "title": "Préférence de connexion pour {name}",
-        "description": "**Cloud uniquement** est le mode par défaut. Les autres modes sont expérimentaux et nécessitent **Connexion Bluetooth locale** dans Labs.\n\nLe BLE actif suspend l'accès Cloud de ce poêle ; seules les fonctions BLE prises en charge fonctionnent. Désactiver Labs enregistre **Cloud uniquement** pour chaque poêle, y compris **BLE uniquement**. Le Cloud reprend après une déconnexion sûre. Réactiver Labs ne restaure pas les anciens modes.",
+        "description": "**Cloud uniquement** est le mode par défaut. Pour utiliser les modes Bluetooth expérimentaux, activez **Connexion Bluetooth locale** dans Labs.\n\nPendant que Bluetooth est actif, l'accès Cloud de ce poêle est suspendu. Certaines fonctions sont disponibles uniquement par Cloud.\n\nDésactiver Labs passe tous les poêles en **Cloud uniquement**, même ceux en **BLE uniquement**. Le Cloud reprend uniquement après une déconnexion Bluetooth en toute sécurité. Réactiver Labs ne restaure pas les modes précédents.",
         "data": {
           "connection_preference": "Préférence de connexion"
         },
@@ -132,7 +132,7 @@
       "ble_cannot_connect": "Maestro est injoignable. Vérifiez votre connexion internet et réessayez. Si l'application MCZ est aussi indisponible, attendez le rétablissement du service."
     },
     "create_entry": {
-      "ble_associated": "Données Bluetooth et mode enregistrés pour {name} dans {account} ({address}). Les modes BLE nécessitent Labs ; Cloud uniquement reste le mode par défaut."
+      "ble_associated": "Paramètres Bluetooth enregistrés pour {name} dans {account} ({address})."
     },
     "abort": {
       "ble_match_changed": "Les informations du poêle ou du compte ont changé. Relancez la configuration Bluetooth. Rien n'a été enregistré.",
@@ -141,7 +141,7 @@
       "ble_not_connectable": "Home Assistant ne peut pas se connecter à cet appareil Bluetooth. Vérifiez votre adaptateur ou proxy, puis relancez la détection.",
       "ble_already_associated": "Les informations Bluetooth de ce poêle sont déjà enregistrées. Aucune autre configuration n'est nécessaire.",
       "ble_account_changed": "Le compte a été modifié ou supprimé. Relancez la configuration Bluetooth. Rien n'a été enregistré.",
-      "ble_associated": "Données Bluetooth et mode enregistrés pour {name} dans {account} ({address}). Les modes BLE nécessitent Labs ; Cloud uniquement reste le mode par défaut.",
+      "ble_associated": "Paramètres Bluetooth enregistrés pour {name} dans {account} ({address}).",
       "already_configured": "Le compte est déjà configuré",
       "reauth_successful": "Réauthentification réussie",
       "unique_id_mismatch": "Connectez-vous avec le compte Maestro déjà configuré pour cette entrée.",
@@ -158,7 +158,7 @@
       },
       "connection_preference": {
         "title": "Mode de connexion",
-        "description": "**Cloud uniquement** est le mode par défaut. Les autres modes sont expérimentaux et nécessitent **Connexion Bluetooth locale** dans Labs.\n\nLe BLE actif suspend l'accès Cloud de ce poêle ; seules les fonctions BLE prises en charge fonctionnent. Désactiver Labs enregistre **Cloud uniquement** pour chaque poêle, y compris **BLE uniquement**. Le Cloud reprend après une déconnexion sûre. Réactiver Labs ne restaure pas les anciens modes.",
+        "description": "**Cloud uniquement** est le mode par défaut. Pour utiliser les modes Bluetooth expérimentaux, activez **Connexion Bluetooth locale** dans Labs.\n\nPendant que Bluetooth est actif, l'accès Cloud de ce poêle est suspendu. Certaines fonctions sont disponibles uniquement par Cloud.\n\nDésactiver Labs passe tous les poêles en **Cloud uniquement**, même ceux en **BLE uniquement**. Le Cloud reprend uniquement après une déconnexion Bluetooth en toute sécurité. Réactiver Labs ne restaure pas les modes précédents.",
         "data": {"connection_preference": "Mode de connexion"},
         "submit": "Enregistrer"
       }

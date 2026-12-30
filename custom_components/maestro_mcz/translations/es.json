@@ -80,7 +80,7 @@
       },
       "ble_connection_preference": {
         "title": "Preferencia de conexión para {name}",
-        "description": "**Solo Cloud** es el modo predeterminado. Los demás modos son experimentales y requieren **Conexión Bluetooth local** en Labs.\n\nEl BLE activo pausa el acceso Cloud de esta estufa; solo funcionan las funciones BLE compatibles. Desactivar Labs guarda **Solo Cloud** para todas las estufas, incluso **Solo BLE**. Cloud se reanuda tras una desconexión segura. Reactivar Labs no restaura los modos anteriores.",
+        "description": "**Solo Cloud** es el modo predeterminado. Para usar los modos Bluetooth experimentales, activa **Conexión Bluetooth local** en Labs.\n\nMientras Bluetooth está activo, se pausa el acceso Cloud de esta estufa. Algunas funciones solo están disponibles por Cloud.\n\nDesactivar Labs cambia todas las estufas a **Solo Cloud**, incluidas las que usan **Solo BLE**. Cloud se reanuda solo cuando Bluetooth se desconecta de forma segura. Volver a activar Labs no restaura los modos anteriores.",
         "data": {
           "connection_preference": "Preferencia de conexión"
         },
@@ -132,7 +132,7 @@
       "ble_cannot_connect": "No se pudo acceder a Maestro. Comprueba tu conexión a internet e inténtalo de nuevo. Si tampoco funciona la aplicación MCZ, espera a que se restablezca el servicio."
     },
     "create_entry": {
-      "ble_associated": "Datos Bluetooth y modo guardados para {name} en {account} ({address}). Los modos BLE requieren Labs; Solo Cloud sigue siendo el predeterminado."
+      "ble_associated": "Configuración Bluetooth guardada para {name} en {account} ({address})."
     },
     "abort": {
       "ble_match_changed": "Los datos de la estufa o de la cuenta han cambiado. Reinicia la configuración Bluetooth. No se ha guardado nada.",
@@ -141,7 +141,7 @@
       "ble_not_connectable": "Home Assistant no puede conectarse a este dispositivo Bluetooth. Comprueba tu adaptador o proxy y repite la búsqueda.",
       "ble_already_associated": "Los datos Bluetooth de esta estufa ya están guardados. No necesitas configurar nada más.",
       "ble_account_changed": "La cuenta ha cambiado o se ha eliminado. Reinicia la configuración Bluetooth. No se ha guardado nada.",
-      "ble_associated": "Datos Bluetooth y modo guardados para {name} en {account} ({address}). Los modos BLE requieren Labs; Solo Cloud sigue siendo el predeterminado.",
+      "ble_associated": "Configuración Bluetooth guardada para {name} en {account} ({address}).",
       "already_configured": "La cuenta ya está configurada",
       "reauth_successful": "La nueva autenticación se ha completado correctamente",
       "unique_id_mismatch": "Inicia sesión con la cuenta Maestro que ya está configurada para esta entrada.",
@@ -158,7 +158,7 @@
       },
       "connection_preference": {
         "title": "Modo de conexión",
-        "description": "**Solo Cloud** es el modo predeterminado. Los demás modos son experimentales y requieren **Conexión Bluetooth local** en Labs.\n\nEl BLE activo pausa el acceso Cloud de esta estufa; solo funcionan las funciones BLE compatibles. Desactivar Labs guarda **Solo Cloud** para todas las estufas, incluso **Solo BLE**. Cloud se reanuda tras una desconexión segura. Reactivar Labs no restaura los modos anteriores.",
+        "description": "**Solo Cloud** es el modo predeterminado. Para usar los modos Bluetooth experimentales, activa **Conexión Bluetooth local** en Labs.\n\nMientras Bluetooth está activo, se pausa el acceso Cloud de esta estufa. Algunas funciones solo están disponibles por Cloud.\n\nDesactivar Labs cambia todas las estufas a **Solo Cloud**, incluidas las que usan **Solo BLE**. Cloud se reanuda solo cuando Bluetooth se desconecta de forma segura. Volver a activar Labs no restaura los modos anteriores.",
         "data": {"connection_preference": "Modo de conexión"},
         "submit": "Guardar"
       }

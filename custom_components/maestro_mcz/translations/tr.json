@@ -21,7 +21,7 @@
       "ble_identify": "{name} kontrol ediliyor. Bu işlem biraz zaman alabilir. Kontrol bittiğinde Bluetooth bağlantısı kapanacaktır."
     },
     "create_entry": {
-      "ble_associated": "{account} hesabındaki {name} için Bluetooth bilgileri ve modu kaydedildi ({address}). BLE modları Labs gerektirir; Yalnızca Bulut varsayılan olarak kalır."
+      "ble_associated": "{account} hesabındaki {name} için Bluetooth ayarları kaydedildi ({address})."
     },
     "abort": {
       "ble_match_changed": "Soba veya hesap bilgileri değişti. Bluetooth kurulumunu yeniden başlatın. Hiçbir şey kaydedilmedi.",
@@ -30,7 +30,7 @@
       "ble_not_connectable": "Home Assistant bu Bluetooth cihazına bağlanamıyor. Bağdaştırıcınızı veya vekilinizi kontrol edip keşfi tekrar deneyin.",
       "ble_already_associated": "Bu soba için Bluetooth bilgileri zaten kaydedilmiş. Yapılacak başka bir kurulum yok.",
       "ble_account_changed": "Hesap değiştirildi veya kaldırıldı. Bluetooth kurulumunu yeniden başlatın. Hiçbir şey kaydedilmedi.",
-      "ble_associated": "{account} hesabındaki {name} için Bluetooth bilgileri ve modu kaydedildi ({address}). BLE modları Labs gerektirir; Yalnızca Bulut varsayılan olarak kalır.",
+      "ble_associated": "{account} hesabındaki {name} için Bluetooth ayarları kaydedildi ({address}).",
       "already_configured": "Hesap zaten yapılandırılmış",
       "reauth_successful": "Yeniden kimlik doğrulama başarılı oldu",
       "unique_id_mismatch": "Bu kayıt için zaten yapılandırılmış Maestro hesabıyla oturum açın.",
@@ -112,7 +112,7 @@
       },
       "ble_connection_preference": {
         "title": "{name} için bağlantı tercihi",
-        "description": "**Yalnızca Bulut** varsayılan ayardır. Diğer modlar deneyseldir ve Labs içinde **Yerel Bluetooth bağlantısı** gerektirir.\n\nEtkin BLE bu sobanın Bulut erişimini duraklatır; yalnızca desteklenen BLE özellikleri çalışır. Labs'ı kapatmak, **Yalnızca BLE** dahil her soba için **Yalnızca Bulut** kaydeder. Bulut yalnızca güvenli bağlantı kesilmesinden sonra devam eder. Labs'ı yeniden etkinleştirmek önceki modları geri getirmez.",
+        "description": "**Yalnızca Bulut** varsayılandır. Deneysel Bluetooth modlarını kullanmak için Labs'ta **Yerel Bluetooth bağlantısı** özelliğini açın.\n\nBluetooth etkinken bu sobanın Bulut erişimi duraklatılır. Bazı özellikler yalnızca Bulut üzerinden kullanılabilir.\n\nLabs'ı kapatmak, **Yalnızca BLE** kullananlar dahil tüm sobaları **Yalnızca Bulut** moduna geçirir. Bulut ancak Bluetooth bağlantısı güvenli bir şekilde kesildikten sonra devam eder. Labs'ı yeniden açmak önceki modları geri getirmez.",
         "data": {
           "connection_preference": "Bağlantı tercihi"
         },
@@ -160,7 +160,7 @@
       },
       "connection_preference": {
         "title": "Bağlantı modu",
-        "description": "**Yalnızca Bulut** varsayılan ayardır. Diğer modlar deneyseldir ve Labs içinde **Yerel Bluetooth bağlantısı** gerektirir.\n\nEtkin BLE bu sobanın Bulut erişimini duraklatır; yalnızca desteklenen BLE özellikleri çalışır. Labs'ı kapatmak, **Yalnızca BLE** dahil her soba için **Yalnızca Bulut** kaydeder. Bulut yalnızca güvenli bağlantı kesilmesinden sonra devam eder. Labs'ı yeniden etkinleştirmek önceki modları geri getirmez.",
+        "description": "**Yalnızca Bulut** varsayılandır. Deneysel Bluetooth modlarını kullanmak için Labs'ta **Yerel Bluetooth bağlantısı** özelliğini açın.\n\nBluetooth etkinken bu sobanın Bulut erişimi duraklatılır. Bazı özellikler yalnızca Bulut üzerinden kullanılabilir.\n\nLabs'ı kapatmak, **Yalnızca BLE** kullananlar dahil tüm sobaları **Yalnızca Bulut** moduna geçirir. Bulut ancak Bluetooth bağlantısı güvenli bir şekilde kesildikten sonra devam eder. Labs'ı yeniden açmak önceki modları geri getirmez.",
         "data": {
           "connection_preference": "Bağlantı modu"
         },

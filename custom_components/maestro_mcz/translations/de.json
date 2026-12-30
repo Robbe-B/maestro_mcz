@@ -80,7 +80,7 @@
       },
       "ble_connection_preference": {
         "title": "Verbindungspräferenz für {name}",
-        "description": "**Nur Cloud** ist der Standard. Andere Modi sind experimentell und erfordern **Lokale Bluetooth-Verbindung** in Labs.\n\nAktives BLE pausiert den Cloud-Zugriff dieses Ofens; nur unterstützte BLE-Funktionen arbeiten. Das Deaktivieren von Labs speichert **Nur Cloud** für jeden Ofen, auch bei **Nur BLE**. Cloud wird erst nach sicherer Trennung fortgesetzt. Erneutes Aktivieren stellt frühere Modi nicht wieder her.",
+        "description": "**Nur Cloud** ist der Standard. Um die experimentellen Bluetooth-Modi zu nutzen, aktiviere **Lokale Bluetooth-Verbindung** in Labs.\n\nSolange Bluetooth aktiv ist, pausiert der Cloud-Zugriff dieses Ofens. Einige Funktionen sind nur über Cloud verfügbar.\n\nDas Deaktivieren von Labs stellt jeden Ofen auf **Nur Cloud**, auch Öfen mit **Nur BLE**. Cloud wird erst fortgesetzt, wenn Bluetooth sicher getrennt ist. Das erneute Aktivieren von Labs stellt frühere Modi nicht wieder her.",
         "data": {
           "connection_preference": "Verbindungspräferenz"
         },
@@ -132,7 +132,7 @@
       "ble_cannot_connect": "Maestro ist nicht erreichbar. Prüfe deine Internetverbindung und versuche es erneut. Wenn auch die MCZ-App nicht funktioniert, warte, bis der Dienst wieder verfügbar ist."
     },
     "create_entry": {
-      "ble_associated": "Bluetooth-Angaben und Modus für {name} in {account} ({address}) gespeichert. BLE-Modi erfordern Labs; Nur Cloud bleibt der Standard."
+      "ble_associated": "Bluetooth-Einstellungen für {name} in {account} ({address}) gespeichert."
     },
     "abort": {
       "ble_match_changed": "Die Ofen- oder Kontodaten haben sich geändert. Starte die Bluetooth-Einrichtung neu. Es wurde nichts gespeichert.",
@@ -141,7 +141,7 @@
       "ble_not_connectable": "Home Assistant kann keine Verbindung zu diesem Bluetooth-Gerät herstellen. Prüfe deinen Adapter oder Proxy und starte die Erkennung erneut.",
       "ble_already_associated": "Die Bluetooth-Daten für diesen Ofen sind bereits gespeichert. Es ist keine weitere Einrichtung nötig.",
       "ble_account_changed": "Das Konto wurde geändert oder entfernt. Starte die Bluetooth-Einrichtung neu. Es wurde nichts gespeichert.",
-      "ble_associated": "Bluetooth-Angaben und Modus für {name} in {account} ({address}) gespeichert. BLE-Modi erfordern Labs; Nur Cloud bleibt der Standard.",
+      "ble_associated": "Bluetooth-Einstellungen für {name} in {account} ({address}) gespeichert.",
       "already_configured": "Das Konto ist bereits konfiguriert",
       "reauth_successful": "Erneute Authentifizierung erfolgreich",
       "unique_id_mismatch": "Melde dich mit dem Maestro-Konto an, das bereits für diesen Eintrag konfiguriert ist.",
@@ -158,7 +158,7 @@
       },
       "connection_preference": {
         "title": "Verbindungsmodus",
-        "description": "**Nur Cloud** ist der Standard. Andere Modi sind experimentell und erfordern **Lokale Bluetooth-Verbindung** in Labs.\n\nAktives BLE pausiert den Cloud-Zugriff dieses Ofens; nur unterstützte BLE-Funktionen arbeiten. Das Deaktivieren von Labs speichert **Nur Cloud** für jeden Ofen, auch bei **Nur BLE**. Cloud wird erst nach sicherer Trennung fortgesetzt. Erneutes Aktivieren stellt frühere Modi nicht wieder her.",
+        "description": "**Nur Cloud** ist der Standard. Um die experimentellen Bluetooth-Modi zu nutzen, aktiviere **Lokale Bluetooth-Verbindung** in Labs.\n\nSolange Bluetooth aktiv ist, pausiert der Cloud-Zugriff dieses Ofens. Einige Funktionen sind nur über Cloud verfügbar.\n\nDas Deaktivieren von Labs stellt jeden Ofen auf **Nur Cloud**, auch Öfen mit **Nur BLE**. Cloud wird erst fortgesetzt, wenn Bluetooth sicher getrennt ist. Das erneute Aktivieren von Labs stellt frühere Modi nicht wieder her.",
         "data": {"connection_preference": "Verbindungsmodus"},
         "submit": "Speichern"
       }

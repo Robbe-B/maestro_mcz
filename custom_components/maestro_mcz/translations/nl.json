@@ -21,7 +21,7 @@
       "ble_identify": "{name} wordt gecontroleerd. Dit kan even duren. De Bluetooth-verbinding wordt na de controle verbroken."
     },
       "create_entry": {
-        "ble_associated": "Bluetooth-gegevens en modus opgeslagen voor {name} in {account} ({address}). BLE-modi vereisen Labs; Alleen Cloud blijft standaard."
+        "ble_associated": "Bluetooth-instellingen opgeslagen voor {name} in {account} ({address})."
       },
       "abort": {
         "ble_match_changed": "De kachel- of accountgegevens zijn gewijzigd. Start de Bluetooth-instelling opnieuw. Er is niets opgeslagen.",
@@ -30,7 +30,7 @@
         "ble_not_connectable": "Home Assistant kan geen verbinding maken met dit Bluetooth-apparaat. Controleer je adapter of proxy en laat het apparaat opnieuw zoeken.",
         "ble_already_associated": "De Bluetooth-gegevens voor deze kachel zijn al opgeslagen. Je hoeft niets meer in te stellen.",
         "ble_account_changed": "Het account is gewijzigd of verwijderd. Start de Bluetooth-instelling opnieuw. Er is niets opgeslagen.",
-        "ble_associated": "Bluetooth-gegevens en modus opgeslagen voor {name} in {account} ({address}). BLE-modi vereisen Labs; Alleen Cloud blijft standaard.",
+        "ble_associated": "Bluetooth-instellingen opgeslagen voor {name} in {account} ({address}).",
         "already_configured": "Account is al geconfigureerd",
         "reauth_successful": "Opnieuw aanmelden is geslaagd",
         "unique_id_mismatch": "Meld je aan met het Maestro-account dat al voor deze integratie is ingesteld.",
@@ -112,7 +112,7 @@
         },
         "ble_connection_preference": {
           "title": "Verbindingsvoorkeur voor {name}",
-          "description": "**Alleen Cloud** is standaard. Andere modi zijn experimenteel en vereisen **Lokale Bluetooth-verbinding** in Labs.\n\nActieve BLE pauzeert de Cloud-toegang van deze kachel; alleen ondersteunde BLE-functies werken. Labs uitschakelen slaat **Alleen Cloud** op voor elke kachel, ook bij **Alleen BLE**. Cloud hervat pas na veilig verbreken. Labs opnieuw inschakelen herstelt eerdere modi niet.",
+          "description": "**Alleen Cloud** is standaard. Schakel **Lokale Bluetooth-verbinding** in Labs in om de experimentele Bluetooth-modi te gebruiken.\n\nTijdens een actieve Bluetooth-verbinding is de Cloud-toegang van deze kachel gepauzeerd. Sommige functies zijn alleen via Cloud beschikbaar.\n\nLabs uitschakelen zet alle kachels op **Alleen Cloud**, ook kachels met **Alleen BLE**. Cloud wordt pas hervat als de Bluetooth-verbinding veilig is verbroken. Labs opnieuw inschakelen herstelt de vorige modi niet.",
           "data": {
             "connection_preference": "Verbindingsvoorkeur"
           },
@@ -158,7 +158,7 @@
       },
       "connection_preference": {
         "title": "Verbindingsmodus",
-        "description": "**Alleen Cloud** is standaard. Andere modi zijn experimenteel en vereisen **Lokale Bluetooth-verbinding** in Labs.\n\nActieve BLE pauzeert de Cloud-toegang van deze kachel; alleen ondersteunde BLE-functies werken. Labs uitschakelen slaat **Alleen Cloud** op voor elke kachel, ook bij **Alleen BLE**. Cloud hervat pas na veilig verbreken. Labs opnieuw inschakelen herstelt eerdere modi niet.",
+        "description": "**Alleen Cloud** is standaard. Schakel **Lokale Bluetooth-verbinding** in Labs in om de experimentele Bluetooth-modi te gebruiken.\n\nTijdens een actieve Bluetooth-verbinding is de Cloud-toegang van deze kachel gepauzeerd. Sommige functies zijn alleen via Cloud beschikbaar.\n\nLabs uitschakelen zet alle kachels op **Alleen Cloud**, ook kachels met **Alleen BLE**. Cloud wordt pas hervat als de Bluetooth-verbinding veilig is verbroken. Labs opnieuw inschakelen herstelt de vorige modi niet.",
         "data": {"connection_preference": "Verbindingsmodus"},
         "submit": "Opslaan"
       }

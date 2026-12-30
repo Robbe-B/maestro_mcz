@@ -24,7 +24,7 @@ Bluetooth is also called **BLE** in the connection choices.
 
 Home Assistant needs a working Bluetooth adapter or proxy to discover nearby
 stoves. Turning the Labs feature on makes Bluetooth setup and connection choices
-available. Choose a BLE mode to use Bluetooth; enabling Labs alone does not
+available. Choose a BLE mode to use Bluetooth. Enabling Labs alone does not
 restore a mode reset by disabling it.
 Read the [BLE support and limits](#ble-support-and-limits) before choosing another mode.
 
@@ -62,7 +62,7 @@ be confirmed, that stove remains unavailable rather than opening a second
 connection or resuming Cloud requests.
 
 These defaults also apply when Home Assistant starts with Labs off. Turning Labs
-back on does not restore previous BLE modes; choose a mode again if needed.
+back on does not restore previous BLE modes. Choose a mode again if needed.
 
 ### BLE support and limits
 
@@ -96,7 +96,7 @@ Open **Settings > Devices & services > Maestro MCZ**, choose the account's
 **Configure** action, select the paired stove, then select a connection mode and
 **Save**. Only that stove changes. Connection choices appear only while
 **Local Bluetooth connection** is enabled in Labs. With Labs off, **Configure**
-shows a brief explanation instead of a stove or mode selector; **Cloud only** is
+shows a brief explanation instead of a stove or mode selector. **Cloud only** is
 already selected automatically.
 
 <a id="pilot-timing-and-recovery"></a>
