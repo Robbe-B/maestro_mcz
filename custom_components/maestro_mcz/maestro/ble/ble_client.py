@@ -55,7 +55,7 @@ class MczBleConfigurationError(MczBleProtocolError):
 
 
 class MczBleAuthError(MczBleProtocolError):
-    """The encrypted response does not contain the expected MCZ token."""
+    """BLE authentication was explicitly rejected, rather than a reply being malformed."""
 
 
 class MczBleModbusError(MczBleProtocolError):
@@ -179,7 +179,8 @@ class MczBleClient:
             return None
         plain = self._decrypt(ciphertext)
         if plain[4:20] != _TOKEN:
-            raise MczBleAuthError("Token mismatch: wrong stove or corrupted frame")
+            # Invalid reply content does not establish a permanent authentication rejection.
+            raise MczBleProtocolError("Unexpected token in BLE response")
         padding = plain[-1]
         if not 1 <= padding <= 16 or plain[-padding:] != bytes([padding]) * padding:
             return None
