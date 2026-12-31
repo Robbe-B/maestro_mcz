@@ -171,6 +171,8 @@ M2 Cloud stoves.
 
 For pairing or connection choices, use
 [Configuration](configuration.md#bluetooth-discovery-and-pairing-labs).
+For retry waits or a connection that needs attention, see
+[Bluetooth connection problems](troubleshooting.md#bluetooth-connection-problems).
 
 ## Stove clock
 

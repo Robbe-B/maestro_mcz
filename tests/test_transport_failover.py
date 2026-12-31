@@ -6876,7 +6876,9 @@ async def test_ble_failure_uses_only_selected_fallback(hass, controller, pilot, 
 
 
 @pytest.mark.parametrize("mode", [Mode.BLE_WITH_CLOUD_FAILOVER, Mode.BLE_ONLY])
-@pytest.mark.parametrize("failure", ["framing", "length", "information", "busy"])
+@pytest.mark.parametrize(
+    "failure", ["framing", "length", "information", "busy", "token"]
+)
 async def test_initial_malformed_acquisition_retries_automatically(
     hass, entry, controller, pilot, freezer, mode, failure
 ):
@@ -6892,6 +6894,9 @@ async def test_initial_malformed_acquisition_retries_automatically(
                 return replace(registers, values=registers.values[:-1])
             if failure == "busy":
                 raise MczBleModbusError(3, 6)
+            if failure == "token":
+                parser = MczBleClient()
+                parser._parse_frame(parser._encrypt(bytes(32)))
             raise MczBleProtocolError("Sample malformed reply")
         return registers
 
@@ -6942,6 +6947,62 @@ async def test_initial_malformed_acquisition_retries_automatically(
     clients[0].write_register.assert_not_awaited()
     if mode is Mode.BLE_ONLY:
         controller.get_stove_state_for_stove.assert_not_awaited()
+
+
+async def test_live_response_token_failure_returns_from_cloud_on_scheduled_retry(
+    hass, entry, controller, pilot, freezer
+):
+    """A malformed reply after successful BLE use must not permanently strand BLE-first on Cloud."""
+    # 1. A verified, fully acquired session subsequently receives a mismatching response token.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.BLE_WITH_CLOUD_FAILOVER)
+    state = coordinator.transports[CODE]
+    client = clients[0]
+    normal_read = client.read_registers.side_effect
+    parser = MczBleClient()
+    invalid_frame = parser._encrypt(bytes(32))
+
+    async def invalid_read(address, count):
+        if address == 800:
+            parser._parse_frame(invalid_frame)
+        return await normal_read(address, count)
+
+    client.read_registers.side_effect = invalid_read
+    await coordinator.async_refresh()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # 2. Confirmed release permits Cloud fallback and timed recovery, not a permanent block.
+    assert state.phase == "cloud"
+    assert state.reason == "ble_protocol_retry_backoff"
+    assert not state.blocked
+    assert not state.source.reserved
+    assert not client.is_connected
+    assert not client.owns_connection
+    assert state.retry_at - hass.loop.time() == 30
+    assert state.last_failure.category == "protocol"
+    assert state.last_failure.stage == "live_readings"
+    assert coordinator.cloud_stove(CODE).cloud_enabled
+    assert all(
+        not reading.available for reading in state.source.operations.iter_measurements()
+    )
+    client.disconnect.assert_awaited_once()
+    client.connect.assert_awaited_once()
+
+    # 3. Native polling opens a new connection and verifies identity before publishing readings.
+    client.read_registers.side_effect = normal_read
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass, datetime.now(UTC))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert coordinator is entry.runtime_data.coordinator
+    assert state.phase == "ble"
+    assert state.failures == 0
+    assert not state.blocked
+    assert client.connect.await_count == 2
+    assert client.read_registers.await_args_list.count(call(2780, 8)) == 2
+    assert not coordinator.cloud_stove(CODE).cloud_enabled
+    assert hass.states.get("sensor.living_room_ambient_temperature").state == "-3.2"
+    client.write_register.assert_not_awaited()
+    controller.activate_program_with_commands_for_stove.assert_not_awaited()
 
 
 async def test_last_ble_failure_is_bounded_private_and_isolated(

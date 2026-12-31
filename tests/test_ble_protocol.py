@@ -483,11 +483,50 @@ async def test_corrupted_envelopes_fail_explicitly(client, pending, damage):
         plain[4] ^= 1
     # 2. Deliver the corrupt envelope to the outstanding request.
     notify(client, client._encrypt(bytes(plain)))
-    error = MczBleAuthError if damage == "token" else MczBleProtocolError
-    with pytest.raises(error):
+    with pytest.raises(MczBleProtocolError) as failure:
         await pending
-    # 3. No partial encrypted data was retained.
+    # 3. Invalid reply content is not proof of rejected authentication.
+    assert not isinstance(failure.value, MczBleAuthError)
     assert client._fragments == []
+
+
+@pytest.mark.parametrize("operation", ["read", "write"])
+async def test_invalid_response_token_closes_session_without_replaying_request(
+    connected_ble_client, ble_gatt, ble_reply, ble_device, ble_connector, operation
+):
+    """A later invalid token must reject the reply without preventing a fresh session."""
+    # 1. The session has already exchanged a valid response before the damaged reply.
+    client = connected_ble_client
+    ble_reply(client, b"\x01\x03\x02\x00\x01")
+    assert await client.read_registers(0, 1) == [1]
+    previous_session = client._session
+    plain = bytearray(client._decrypt(client._build_frame(b"\x01\x03\x02\x00\x01")))
+    plain[4] ^= 1
+    invalid_frame = client._encrypt(bytes(plain))
+    ble_gatt.write_gatt_char.reset_mock()
+
+    async def invalid_reply(*args, **kwargs):
+        notify(client, invalid_frame)
+
+    ble_gatt.write_gatt_char.side_effect = invalid_reply
+    # 2. One explicit read or write receives the invalid token.
+    request = client.read_registers if operation == "read" else client.write_register
+    with pytest.raises(MczBleProtocolError) as failure:
+        await request(0, 1)
+    assert not isinstance(failure.value, MczBleAuthError)
+    assert not client.is_connected
+    assert not client.owns_connection
+    ble_gatt.disconnect.assert_awaited_once()
+    ble_gatt.write_gatt_char.assert_awaited_once()
+
+    # 3. Only an explicit new session can read again, without replaying the failed request.
+    await client.connect(ble_device)
+    assert client._session is not previous_session
+    ble_reply(client, b"\x01\x03\x02\x00\x02")
+    result = await client.read_registers(0, 1)
+    assert result == [2]
+    assert ble_connector.await_count == 2
+    assert ble_gatt.write_gatt_char.await_count == 2
 
 
 @pytest.mark.parametrize("ciphertext", [b"", b"x" * 16, b"x" * 31, b"x" * 33])

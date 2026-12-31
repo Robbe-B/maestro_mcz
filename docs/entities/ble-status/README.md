@@ -31,6 +31,8 @@ succeeded, not that every feature is supported.
 Open the entity for its transition reason and, when known, failure category,
 failure stage and retry wait in seconds. The wait is a snapshot at the last
 update, **not a live countdown or a promised connection time**.
+An invalid Bluetooth reply closes the connection and normally leads to
+**Waiting to retry**, not a permanent pairing failure.
 This diagnostic stays readable during outages without making other entities
 available or changing retry policy.
 

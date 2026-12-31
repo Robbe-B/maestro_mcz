@@ -101,6 +101,10 @@ Modes allowing Cloud prioritize Cloud fallback instead of that prompt reconnect.
 Their BLE retries start after **30 seconds** and increase up to **5 minutes**.
 Invalid or incomplete replies close the connection too. Each retry opens a fresh
 connection and checks the stove's identity again. It never repeats a command.
+An unexpected reply does not by itself mean your pairing has expired. After safe
+disconnection, these reply errors use the normal automatic retry schedule.
+Confirmed identity or authentication rejections still need attention rather than
+repeated automatic attempts.
 
 If an adapter or proxy disappears, Cloud fallback waits until Home Assistant
 confirms the old Bluetooth connection is closed. A failed disconnect request
