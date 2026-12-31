@@ -1,11 +1,16 @@
 """Explicit BLE sessions, bounded exchanges and cleanup without real hardware."""
 
 import asyncio
+import errno
+import os
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
 from bleak import BleakError
+from bleak.backends import BleakBackend
+from bleak.backends.bluezdbus.client import BleakClientBlueZDBus
 from bleak.backends.device import BLEDevice
+from dbus_fast import Message, MessageType
 
 from custom_components.maestro_mcz.maestro.ble import ble_client as client_module
 from custom_components.maestro_mcz.maestro.ble import feature_bindings as ble_bindings
@@ -23,6 +28,325 @@ from custom_components.maestro_mcz.maestro.features.identity import StoveIdentit
 READ_REQUEST = bytes.fromhex("010300000001")
 READ_REPLY = bytes.fromhex("010302abcd")
 WRITE_REQUEST = bytes.fromhex("010600001234")
+
+
+async def test_connection_settles_for_one_second_before_notifications_and_identity(
+    ble_device, ble_connector, ble_gatt, ble_reply, ble_setup_settle_delay, monkeypatch
+):
+    """The link must settle after capacity confirmation before any identity exchange can start."""
+    # 1. Restore the real delay and observe completion of the actual capacity preparation.
+    monkeypatch.setattr(client_module, "_SETUP_SETTLE_DELAY", ble_setup_settle_delay)
+    client = MczBleClient()
+    capacity_ready = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    confirmed_at = 0.0
+    original_prepare = client._prepare_write_capacity
+
+    async def prepare_capacity(gatt, session):
+        nonlocal confirmed_at
+        await original_prepare(gatt, session)
+        confirmed_at = loop.time()
+        capacity_ready.set()
+
+    async def subscribe(*args, **kwargs):
+        assert loop.time() - confirmed_at >= 1.0
+
+    monkeypatch.setattr(client, "_prepare_write_capacity", prepare_capacity)
+    ble_gatt.start_notify.side_effect = subscribe
+    # 2. The owned link remains unavailable and sends nothing during settling.
+    opening = asyncio.create_task(client.connect(ble_device))
+    try:
+        await capacity_ready.wait()
+        assert client.owns_connection
+        assert not client.is_connected
+        ble_gatt.start_notify.assert_not_awaited()
+        ble_gatt.write_gatt_char.assert_not_awaited()
+        await opening
+        # 3. Only the settled, subscribed connection can send an identity read.
+        ble_reply(client, READ_REPLY)
+        result = await client.read_registers(0, 1)
+        assert result == [0xABCD]
+        assert client.is_connected
+        ble_gatt.start_notify.assert_awaited_once()
+        ble_gatt.write_gatt_char.assert_awaited_once()
+    finally:
+        await client.disconnect()
+
+
+@pytest.mark.parametrize("failure", ["cancel", "disconnect", "timeout"])
+async def test_interrupted_connection_settling_releases_without_subscribing(
+    ble_device, ble_connector, ble_gatt, ble_setup_settle_delay, monkeypatch, failure
+):
+    """Stopping or losing the link during settling must not subscribe or leave physical ownership."""
+    # 1. Capacity is ready, but the actual one-second settling interval is still pending.
+    monkeypatch.setattr(client_module, "_SETUP_SETTLE_DELAY", ble_setup_settle_delay)
+    if failure == "timeout":
+        monkeypatch.setattr(client_module, "_CONNECT_TIMEOUT", 0.02)
+    client = MczBleClient()
+    capacity_ready = asyncio.Event()
+    original_prepare = client._prepare_write_capacity
+
+    async def prepare_capacity(gatt, session):
+        await original_prepare(gatt, session)
+        capacity_ready.set()
+
+    monkeypatch.setattr(client, "_prepare_write_capacity", prepare_capacity)
+    opening = asyncio.create_task(client.connect(ble_device))
+    await capacity_ready.wait()
+    # 2. Explicit stop, backend loss or the setup deadline interrupts settling.
+    if failure == "cancel":
+        await client.disconnect()
+        expected = asyncio.CancelledError
+    elif failure == "disconnect":
+        ble_gatt.is_connected = False
+        ble_connector.await_args.kwargs["disconnected_callback"](ble_gatt)
+        expected = MczBleConnectionError
+    else:
+        expected = TimeoutError
+    with pytest.raises(expected):
+        await opening
+    # 3. No notification subscription or frame escaped the failed opening.
+    ble_gatt.start_notify.assert_not_awaited()
+    ble_gatt.write_gatt_char.assert_not_awaited()
+    ble_gatt.disconnect.assert_awaited_once()
+    assert not client.is_connected
+    assert not client.owns_connection
+    assert client._acquired_write_capacity is None
+
+
+@pytest.mark.parametrize(
+    ("mtu", "calendar"),
+    [
+        (23, False),
+        (34, False),
+        (35, False),
+        (35, True),
+        (50, True),
+        (51, True),
+        (517, True),
+    ],
+)
+async def test_bluez_acquires_real_capacity_before_identity_requests(
+    ble_device, ble_connector, ble_gatt, ble_reply, mtu, calendar
+):
+    """A default characteristic limit must not hide sufficient negotiated BlueZ capacity."""
+    # 1. BlueZ keeps reporting 20 even when its acquired MTU supports larger frames.
+    characteristic = ble_gatt.services.get_characteristic.return_value
+    characteristic.max_write_without_response_size = 20
+    characteristic.uuid = client_module._CHAR_WRITE
+    characteristic.handle = 17
+    characteristic.properties = ["write-without-response"]
+    backend = Mock(spec=BleakClientBlueZDBus)
+    backend.services = ble_gatt.services
+    backend.services.characteristics = {17: characteristic}
+    backend.mtu_size = mtu
+    ble_gatt._backend = backend
+    ble_gatt.backend_id = BleakBackend.BLUEZ_DBUS
+    client = MczBleClient()
+
+    async def acquire_mtu():
+        ble_gatt.start_notify.assert_not_awaited()
+        ble_gatt.write_gatt_char.assert_not_awaited()
+
+    backend._acquire_mtu.side_effect = acquire_mtu
+    # 2. Connection setup confirms capacity before subscription and the first request.
+    try:
+        if mtu - 3 < 32:
+            with pytest.raises(
+                MczBleConfigurationError, match="Outbound fragmentation"
+            ):
+                await client.connect(ble_device)
+            assert not client.is_connected
+            assert not client.owns_connection
+            ble_gatt.start_notify.assert_not_awaited()
+            ble_gatt.write_gatt_char.assert_not_awaited()
+        else:
+            await client.connect(ble_device)
+            assert characteristic.max_write_without_response_size == 20
+            ble_reply(client, bytes.fromhex("011003840005") if calendar else READ_REPLY)
+            request = (
+                client.write_registers(900, (0x0101, 2028, 0, 0x0500, 0x0101))
+                if calendar
+                else client.read_registers(0, 1)
+            )
+            frame_size = 48 if calendar else 32
+            if mtu - 3 < frame_size:
+                with pytest.raises(MczBleConfigurationError, match="fragmentation"):
+                    await request
+                ble_gatt.write_gatt_char.assert_not_awaited()
+            else:
+                result = await request
+                assert result == (None if calendar else [0xABCD])
+                ble_gatt.write_gatt_char.assert_awaited_once()
+                assert len(ble_gatt.write_gatt_char.await_args.args[1]) == frame_size
+                assert client._acquired_write_capacity == min(mtu - 3, 512)
+        backend._acquire_mtu.assert_awaited_once()
+    finally:
+        await client.disconnect()
+    # 3. Acquired capacity belongs only to the released session.
+    assert client._acquired_write_capacity is None
+
+
+async def test_bluez_acquired_descriptor_is_closed_before_notifications(
+    ble_device, ble_connector, ble_gatt
+):
+    """Real Bleak MTU acquisition must release its write descriptor before normal GATT use."""
+    # 1. A synthetic BlueZ reply supplies an actual local descriptor, not a device connection.
+    characteristic = ble_gatt.services.get_characteristic.return_value
+    characteristic.max_write_without_response_size = 20
+    characteristic.uuid = client_module._CHAR_WRITE
+    characteristic.handle = 17
+    characteristic.properties = ["write-without-response"]
+    characteristic.obj = ("/org/bluez/hci0/dev_FAKE/service001/char001", {})
+    backend = Mock(spec=BleakClientBlueZDBus)
+    backend.services = ble_gatt.services
+    backend.services.characteristics = {17: characteristic}
+    backend.mtu_size = 517
+    ble_gatt._backend = backend
+    ble_gatt.backend_id = BleakBackend.BLUEZ_DBUS
+    read_fd, write_fd = os.pipe()
+    descriptor_closed = False
+    backend._bus = Mock()
+    backend._bus.call = AsyncMock(
+        return_value=Message(
+            message_type=MessageType.METHOD_RETURN,
+            reply_serial=1,
+            signature="hq",
+            body=[0, 517],
+            unix_fds=[read_fd],
+        )
+    )
+
+    async def acquire_mtu():
+        await BleakClientBlueZDBus._acquire_mtu(backend)
+
+    async def subscribe(*args, **kwargs):
+        nonlocal descriptor_closed
+        with pytest.raises(OSError) as closed:
+            os.fstat(read_fd)
+        assert closed.value.errno == errno.EBADF
+        descriptor_closed = True
+
+    backend._acquire_mtu.side_effect = acquire_mtu
+    ble_gatt.start_notify.side_effect = subscribe
+    client = MczBleClient()
+    try:
+        # 2. Run Bleak's actual acquisition and then the integration's subscription.
+        await client.connect(ble_device)
+        # 3. Only the exact command characteristic was acquired, and its descriptor is closed.
+        request = backend._bus.call.await_args.args[0]
+        assert request.member == "AcquireWrite"
+        assert request.path == characteristic.obj[0]
+        assert descriptor_closed
+        assert client.is_connected
+        ble_gatt.write_gatt_char.assert_not_awaited()
+    finally:
+        await client.disconnect()
+        os.close(write_fd)
+        if not descriptor_closed:
+            os.close(read_fd)
+
+
+async def test_bluez_mtu_acquisition_does_not_use_another_characteristic(
+    ble_device, ble_connector, ble_gatt
+):
+    """Bleak's first-characteristic acquisition must not validate a different command path."""
+    # 1. Another write characteristic would be chosen by Bleak's acquisition method.
+    characteristic = ble_gatt.services.get_characteristic.return_value
+    characteristic.max_write_without_response_size = 20
+    characteristic.handle = 17
+    other = Mock(uuid="0000abf3-0000-1000-8000-00805f9b34fb", handle=18)
+    other.properties = ["write-without-response"]
+    backend = Mock(spec=BleakClientBlueZDBus)
+    backend.services = ble_gatt.services
+    backend.services.characteristics = {18: other}
+    ble_gatt._backend = backend
+    ble_gatt.backend_id = BleakBackend.BLUEZ_DBUS
+    client = MczBleClient()
+    # 2. Refuse acquisition without sending anything or substituting a characteristic.
+    with pytest.raises(MczBleConfigurationError, match="MCZ write characteristic"):
+        await client.connect(ble_device)
+    # 3. The failed opening has released its physical client.
+    backend._acquire_mtu.assert_not_awaited()
+    ble_gatt.start_notify.assert_not_awaited()
+    ble_gatt.write_gatt_char.assert_not_awaited()
+    assert not client.owns_connection
+
+
+@pytest.mark.parametrize("failure", ["disconnect", "timeout", "cancel"])
+async def test_failed_mtu_acquisition_never_starts_an_exchange(
+    ble_device, ble_connector, ble_gatt, failure
+):
+    """An interrupted MTU setup must release its session before any identity or control exchange."""
+    # 1. A local BlueZ connection has not yet established its payload capacity.
+    characteristic = ble_gatt.services.get_characteristic.return_value
+    characteristic.max_write_without_response_size = 20
+    characteristic.uuid = client_module._CHAR_WRITE
+    characteristic.handle = 17
+    characteristic.properties = ["write-without-response"]
+    backend = Mock(spec=BleakClientBlueZDBus)
+    backend.services = ble_gatt.services
+    backend.services.characteristics = {17: characteristic}
+    backend.mtu_size = 517
+    ble_gatt._backend = backend
+    ble_gatt.backend_id = BleakBackend.BLUEZ_DBUS
+    client = MczBleClient()
+    started = asyncio.Event()
+
+    async def acquire_mtu():
+        started.set()
+        if failure == "disconnect":
+            ble_gatt.is_connected = False
+            return
+        await asyncio.Event().wait()
+
+    backend._acquire_mtu.side_effect = acquire_mtu
+    # 2. Disconnect, timeout or cancel before notification subscription completes.
+    with patch.object(client_module, "_CAPACITY_TIMEOUT", 0.02):
+        opening = asyncio.create_task(client.connect(ble_device))
+        await started.wait()
+        if failure == "cancel":
+            opening.cancel()
+        expected = {
+            "disconnect": MczBleConnectionError,
+            "timeout": TimeoutError,
+            "cancel": asyncio.CancelledError,
+        }[failure]
+        with pytest.raises(expected):
+            await opening
+    # 3. No frame was sent and no capacity survives failed setup.
+    ble_gatt.start_notify.assert_not_awaited()
+    ble_gatt.write_gatt_char.assert_not_awaited()
+    ble_gatt.disconnect.assert_awaited_once()
+    assert not client.owns_connection
+    assert client._acquired_write_capacity is None
+
+
+async def test_non_bluez_connection_waits_for_public_write_capacity(
+    ble_device, ble_connector, ble_gatt
+):
+    """A proxy or another platform may publish its real capacity after initial connection."""
+    # 1. No BlueZ-specific operation is available on this connection.
+    characteristic = ble_gatt.services.get_characteristic.return_value
+    characteristic.max_write_without_response_size = 20
+    backend = Mock(spec=BleakClientBlueZDBus)
+    ble_gatt._backend = backend
+    ble_gatt.backend_id = "esphome"
+    client = MczBleClient()
+    # 2. Connection setup waits while the public characteristic capacity updates.
+    opening = asyncio.create_task(client.connect(ble_device))
+    await asyncio.sleep(0.01)
+    ble_gatt.start_notify.assert_not_awaited()
+    characteristic.max_write_without_response_size = 32
+    try:
+        await opening
+        assert client.is_connected
+        assert client._acquired_write_capacity is None
+        backend._acquire_mtu.assert_not_awaited()
+        ble_gatt.start_notify.assert_awaited_once()
+        ble_gatt.write_gatt_char.assert_not_awaited()
+    finally:
+        await client.disconnect()
 
 
 @pytest.fixture
@@ -356,6 +680,7 @@ async def test_late_closing_callback_cannot_release_a_replacement_session(
     assert not connected_ble_client.owns_connection
     replacement = Mock()
     replacement.is_connected = True
+    replacement.services = ble_gatt.services
     replacement.start_notify = AsyncMock()
     replacement.stop_notify = AsyncMock()
 
@@ -551,6 +876,7 @@ async def test_connection_uses_new_gatt_client_and_newly_resolved_device_each_ti
     def initialize(client, device, **kwargs):
         devices.append(device)
         original_init(client, device, **kwargs)
+        client._backend.services = ble_gatt.services
 
     monkeypatch.setattr(
         bleak_retry_connector, "get_connected_devices", AsyncMock(return_value=[])

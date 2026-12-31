@@ -74,6 +74,13 @@ Open [BLE status](entities/ble-status/README.md) or
 distinguish an initial connection, a retry wait, intentional inactivity and a
 blocked attempt. A retry wait is the value at the last update, not a live countdown.
 
+If pairing reports that the connection only supports **20 bytes**, Bluetooth
+setup has not confirmed enough capacity to communicate with the stove. The
+integration waits for that capacity before checking the stove's identity. Local
+Linux adapters also check the negotiated connection capacity when the initial
+report stays at 20 bytes. A genuinely insufficient connection still fails safely.
+Update Home Assistant and the adapter or proxy software, then retry pairing.
+
 To restore normal operation, open the account's **Configure** action, select the
 stove and save **Cloud only**. Alternatively, turn **Local Bluetooth connection**
 off in Labs to save **Cloud only** for all paired stoves. Cloud can resume

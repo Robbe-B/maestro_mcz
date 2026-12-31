@@ -329,7 +329,17 @@ def ble_device():
 
 
 @pytest.fixture
-def ble_gatt():
+def ble_setup_settle_delay(monkeypatch):
+    """Skip idle settling in hardware-free tests while retaining its real value for timing scenarios."""
+    from custom_components.maestro_mcz.maestro.ble import ble_client
+
+    delay = ble_client._SETUP_SETTLE_DELAY
+    monkeypatch.setattr(ble_client, "_SETUP_SETTLE_DELAY", 0.0)
+    return delay
+
+
+@pytest.fixture
+def ble_gatt(ble_setup_settle_delay):
     """Stand in for GATT, including the negotiated write-without-response limit."""
     from types import SimpleNamespace
     from unittest.mock import Mock
