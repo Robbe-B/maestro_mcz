@@ -7557,7 +7557,7 @@ async def test_ble_only_offline_restart(hass, entry, controller, pilot, bounds):
     controller.get_consumption_for_stove.assert_not_awaited()
     controller.get_counters_for_stove.assert_not_awaited()
     assert all(source.counters is None for source in coordinator.cloud_sources.values())
-    assert len(coordinator.stoves[CODE].features.readings) == 15
+    assert len(coordinator.stoves[CODE].features.readings) == 17
     assert hass.states.get("sensor.living_room_ignition_count").state == "0"
     assert (
         coordinator.transports[CODE].features.readings[0].sources["ble"].value == -3.2
@@ -8009,6 +8009,8 @@ async def test_ble_update_reads_shared_blocks_and_keeps_the_temperature_operatio
         "board_temperature",
         "exhaust_fan_speed",
         "transport_screw_speed",
+        "active_actual",
+        "active_setpoint",
         "next_maintenance",
         "ignition_count",
         "total_operating_time",
@@ -8070,7 +8072,7 @@ async def test_declared_readings_share_acquisition_and_export_without_special_ca
         call(900, 11),
     ]
     assert clients[0].read_registers.await_count == before_export
-    assert len(state.features.readings) == 16
+    assert len(state.features.readings) == 18
     assert [item.operation for item in state.features.readings] == retained_operations
     assert [item.operation.value for item in state.features.readings] == [
         -3.2,
@@ -8080,6 +8082,8 @@ async def test_declared_readings_share_acquisition_and_export_without_special_ca
         38.0,
         1800,
         2,
+        13,
+        14,
         51337,
         1376276,
         36045,
@@ -8105,6 +8109,8 @@ async def test_declared_readings_share_acquisition_and_export_without_special_ca
         "board_temperature",
         "exhaust_fan_speed",
         "transport_screw_speed",
+        "active_actual",
+        "active_setpoint",
         "next_maintenance",
         "ignition_count",
         "total_operating_time",
@@ -8298,6 +8304,8 @@ async def test_exhaust_uses_existing_entity_and_its_own_capture(
             "1800",
         ),
         ("transport_screw_speed", "vel_real_coclea", "auger_screw_speed", 4, "2"),
+        ("active_actual", "pressione", "combustion_air", 324, "13"),
+        ("active_setpoint", "pressione_imp", "combustion_air_target", 365, "14"),
     ],
 )
 async def test_live_values_failover_keeps_cloud_entity_and_registry_identity(
@@ -8358,24 +8366,30 @@ async def test_live_values_failover_keeps_cloud_entity_and_registry_identity(
 @pytest.mark.parametrize(
     "words,expected",
     [
-        ((0, 0, 0), (0.0, 0, 0)),
-        ((0x1234, 0x1234, 0xABCD), (466.0, 4660, 43981)),
-        ((0x7FFF, 0x8000, 0xFFFF), (3276.7, 32768, 65535)),
-        ((0x8000, 0xFFFF, 0x8000), (-3276.8, 65535, 32768)),
-        ((0xFFFF, 2, 1800), (-0.1, 2, 1800)),
+        ((0, 0, 0, 0, 0), (0.0, 0, 0, 0, 0)),
+        ((0x1234, 0x1234, 0xABCD, 324, 365), (466.0, 4660, 43981, 324, 365)),
+        (
+            (0x7FFF, 0x8000, 0xFFFF, 0x7FFF, 0x8000),
+            (3276.7, 32768, 65535, 32767, -32768),
+        ),
+        (
+            (0x8000, 0xFFFF, 0x8000, 0x8000, 0x7FFF),
+            (-3276.8, 65535, 32768, -32768, 32767),
+        ),
+        ((0xFFFF, 2, 1800, 0xFFFF, 0x8001), (-0.1, 2, 1800, -1, -32767)),
     ],
 )
 async def test_diagnostic_readings_share_live_values_offsets_and_capture(
     hass, entry, pilot, entity_registry, words, expected
 ):
     """Diagnostic sensors must read actual values, not adjacent settings, with one shared capture."""
-    # 1. A paired stove has three diagnostics; surrounding words contain different values.
+    # 1. A paired stove has five diagnostics; surrounding words contain different values.
     start, clients, _, _ = pilot
     coordinator = await start(Mode.BLE_ONLY)
     state = coordinator.transports[CODE]
     retained = [item.operation for item in state.features.readings]
     live_words = list(range(30))
-    for offset, value in zip((5, 19, 22), words, strict=True):
+    for offset, value in zip((5, 19, 22, 13, 14), words, strict=True):
         live_words[offset] = value
     original_read = clients[0].read_registers.side_effect
 
@@ -8395,21 +8409,29 @@ async def test_diagnostic_readings_share_live_values_offsets_and_capture(
     snapshot = report["devices"]["Living Room"]["ble"]["snapshot"]
     live = state.source.controller.data.block_for(705)
 
-    # 3. All three retain their diagnostic identity, units, operation and Live values time.
+    # 3. All five retain their diagnostic identity, units, operation and Live values time.
     for binding, entity_name, value, unit in zip(
         (
             ble_bindings.BOARD_TEMPERATURE,
             ble_bindings.TRANSPORT_SCREW_SPEED,
             ble_bindings.EXHAUST_FAN_SPEED,
+            ble_bindings.COMBUSTION_AIR,
+            ble_bindings.COMBUSTION_AIR_TARGET,
         ),
-        ("board_temperature", "auger_screw_speed", "exhaust_fan_speed"),
+        (
+            "board_temperature",
+            "auger_screw_speed",
+            "exhaust_fan_speed",
+            "combustion_air",
+            "combustion_air_target",
+        ),
         expected,
-        ("°C", "rpm", "rpm"),
+        ("°C", "rpm", "rpm", None, None),
         strict=True,
     ):
         sensor = hass.states.get(f"sensor.living_room_{entity_name}")
         assert float(sensor.state) == value
-        assert sensor.attributes["unit_of_measurement"] == unit
+        assert sensor.attributes.get("unit_of_measurement") == unit
         registry_entry = entity_registry.async_get(sensor.entity_id)
         assert registry_entry.entity_category.value == "diagnostic"
         assert state.source.controller.data.block_for(binding.address) is live
@@ -8542,7 +8564,7 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
         call(1789, 2),
         call(900, 11),
     ]
-    assert len(state.features.readings) == 15
+    assert len(state.features.readings) == 17
     assert [item.operation for item in state.features.readings] == retained_operations
     assert all(
         item.sources["ble"].data is state.source.controller.data
@@ -8556,6 +8578,8 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
         38.0,
         1800,
         2,
+        13,
+        14,
         0,
         *([0] * 7),
     ]
@@ -8578,6 +8602,8 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
         "board_temperature",
         "exhaust_fan_speed",
         "transport_screw_speed",
+        "active_actual",
+        "active_setpoint",
         "next_maintenance",
         "ignition_count",
         "total_operating_time",

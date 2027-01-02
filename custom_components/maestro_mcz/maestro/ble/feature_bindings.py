@@ -38,6 +38,7 @@ from .binding_types import (
     decode_power_level,
     decode_service_hours,
     decode_signed_tenths,
+    decode_signed_word,
     decode_silent_enabled,
     decode_stored_alarm,
     decode_text,
@@ -409,6 +410,20 @@ TRANSPORT_SCREW_SPEED: BleReadingBinding[FeatureValue] = BleReadingBinding(
     decode=decode_unsigned_word,
     presentation_key="transport_screw_speed",
 )
+COMBUSTION_AIR: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["active_actual"],
+    address=713,
+    word_count=1,
+    decode=decode_signed_word,
+    presentation_key="active_actual",
+)
+COMBUSTION_AIR_TARGET: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["active_setpoint"],
+    address=714,
+    word_count=1,
+    decode=decode_signed_word,
+    presentation_key="active_setpoint",
+)
 NEXT_MAINTENANCE: BleReadingBinding[FeatureValue] = BleReadingBinding(
     feature=FEATURES["next_maintenance"],
     address=846,
@@ -442,6 +457,8 @@ SENSOR_READINGS = (
     PUFFER_TEMPERATURE,
     EXHAUST_FAN_SPEED,
     TRANSPORT_SCREW_SPEED,
+    COMBUSTION_AIR,
+    COMBUSTION_AIR_TARGET,
     NEXT_MAINTENANCE,
     IGNITION_COUNT,
     TOTAL_OPERATING_TIME,

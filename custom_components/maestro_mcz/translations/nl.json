@@ -479,6 +479,12 @@
       "transport_screw_speed": {
         "name": "Snelheid toevoerschroef"
       },
+      "active_actual": {
+        "name": "Verbrandingslucht"
+      },
+      "active_setpoint": {
+        "name": "Verbrandingslucht doelwaarde"
+      },
       "next_maintenance": {
         "name": "Volgend onderhoud"
       },

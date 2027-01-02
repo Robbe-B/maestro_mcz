@@ -305,10 +305,15 @@ def decode_timer_enabled(words: tuple[int, ...]) -> bool:
     return bool(words[0] & (1 << 6))
 
 
+def decode_signed_word(words: tuple[int, ...]) -> int:
+    """Decode an unscaled signed 16-bit register word."""
+    word = words[0]
+    return word - 0x10000 if word & 0x8000 else word
+
+
 def decode_signed_tenths(words: tuple[int, ...]) -> float:
     """Decode a signed 16-bit word in tenths of its declared unit."""
-    word = words[0]
-    return (word - 0x10000 if word & 0x8000 else word) / 10
+    return decode_signed_word(words) / 10
 
 
 def decode_water_temperature(words: tuple[int, ...]) -> float | None:

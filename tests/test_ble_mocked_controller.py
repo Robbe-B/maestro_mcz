@@ -504,6 +504,102 @@ def test_current_state_requires_complete_coherent_alarm_and_phase_span(missing):
 
 
 @pytest.mark.parametrize(
+    "words,expected",
+    [
+        ((324, 365), (324, 365)),
+        ((0, 0), (0, 0)),
+        ((0xFFFF, 0x8000), (-1, -32768)),
+        ((0x7FFF, 0x8001), (32767, -32767)),
+    ],
+)
+def test_combustion_air_reads_independent_unscaled_signed_words(words, expected):
+    """The two app values must retain zero and signed boundaries without using the Pascal field."""
+    # 1. One Live values capture has a different Pascal reading beside actual and target.
+    captured = datetime.now(UTC)
+    live_words = [0] * 30
+    live_words[12:15] = [999, *words]
+    data = BleData((BleRegisterValues(700, tuple(live_words), captured, "live"),))
+
+    # 2. Read the ordinary bindings without a request interface or physical connection.
+    actual = BleReading(ble_bindings.COMBUSTION_AIR, lambda: True)
+    target = BleReading(ble_bindings.COMBUSTION_AIR_TARGET, lambda: True)
+    actual.data = target.data = data
+
+    # 3. Actual and target remain distinct, unitless, and unscaled in live and cached decoding.
+    assert actual.available
+    assert target.available
+    assert actual.value == expected[0]
+    assert target.value == expected[1]
+    assert data.read(ble_bindings.COMBUSTION_AIR) == expected[0]
+    assert data.read(ble_bindings.COMBUSTION_AIR_TARGET) == expected[1]
+    assert actual.definition.unit is None
+    assert target.definition.unit is None
+
+
+@pytest.mark.parametrize(
+    "address,words,expected",
+    [
+        (712, (999,), (None, None)),
+        (713, (324,), (324, None)),
+        (714, (365,), (None, 365)),
+    ],
+)
+def test_combustion_air_requires_its_own_captured_word(address, words, expected):
+    """A missing value must not borrow its target, actual value or neighboring Pascal reading."""
+    # 1. Retained evidence contains only one of the three neighboring words.
+    captured = datetime.now(UTC)
+    data = BleData((BleRegisterValues(address, words, captured, "live"),))
+
+    # 2. Both operations inspect the same incomplete cached evidence.
+    actual = BleReading(ble_bindings.COMBUSTION_AIR, lambda: True)
+    target = BleReading(ble_bindings.COMBUSTION_AIR_TARGET, lambda: True)
+    actual.data = target.data = data
+
+    # 3. Each reading requires its own word, and neither fabricates a missing zero.
+    assert actual.value == expected[0]
+    assert target.value == expected[1]
+    assert actual.available is (expected[0] is not None)
+    assert target.available is (expected[1] is not None)
+
+
+@pytest.mark.parametrize(
+    "unusable", ["stale", "future", "mocked", "disconnected", "invalidated"]
+)
+def test_combustion_air_rejects_unusable_live_evidence(unusable):
+    """Recorded or expired words must not keep either combustion sensor live after ownership loss."""
+    # 1. Both sensors have a complete live capture at a fixed synthetic time.
+    now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    connected = Mock(return_value=True)
+    actual = BleReading(ble_bindings.COMBUSTION_AIR, connected)
+    target = BleReading(ble_bindings.COMBUSTION_AIR_TARGET, connected)
+    data = BleData((BleRegisterValues(713, (324, 365), now, "live"),))
+    actual.data = target.data = data
+    with patch.object(ble_readings, "datetime") as clock:
+        clock.now.return_value = now
+        assert actual.value == 324
+        assert target.value == 365
+
+        # 2. The next capture or connection is no longer usable.
+        captured = now + timedelta(
+            seconds=-31 if unusable == "stale" else 1 if unusable == "future" else 0
+        )
+        origin = "mocked_diagnostics" if unusable == "mocked" else "live"
+        data = BleData((BleRegisterValues(713, (324, 365), captured, origin),))
+        actual.data = target.data = data
+        if unusable == "disconnected":
+            connected.return_value = False
+        elif unusable == "invalidated":
+            actual.invalidate()
+            target.invalidate()
+
+        # 3. Neither sensor retains a success-shaped value after its evidence is withdrawn.
+        assert not actual.available
+        assert not target.available
+        assert actual.value is None
+        assert target.value is None
+
+
+@pytest.mark.parametrize(
     ("temperature_word", "expected"), [(0, 0), (0xFFE0, -3.2), (321, 32.1)]
 )
 def test_generic_ble_readings_share_one_cached_batch(temperature_word, expected):
@@ -545,6 +641,8 @@ def test_generic_ble_readings_share_one_cached_batch(temperature_word, expected)
         ble_bindings.BOARD_TEMPERATURE,
         ble_bindings.TRANSPORT_SCREW_SPEED,
         ble_bindings.EXHAUST_FAN_SPEED,
+        ble_bindings.COMBUSTION_AIR,
+        ble_bindings.COMBUSTION_AIR_TARGET,
     ],
 )
 @pytest.mark.parametrize("offset_seconds", [-31, 1])

@@ -510,6 +510,12 @@
       "transport_screw_speed": {
         "name": "Helezon vida hızı"
       },
+      "active_actual": {
+        "name": "Yanma havası"
+      },
+      "active_setpoint": {
+        "name": "Yanma havası hedefi"
+      },
       "next_maintenance": {
         "name": "Sonraki bakım"
       },

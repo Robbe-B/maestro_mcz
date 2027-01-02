@@ -479,6 +479,12 @@
       "transport_screw_speed": {
         "name": "Förderschneckendrehzahl"
       },
+      "active_actual": {
+        "name": "Verbrennungsluft"
+      },
+      "active_setpoint": {
+        "name": "Verbrennungsluft Sollwert"
+      },
       "next_maintenance": {
         "name": "Nächste Wartung"
       },
