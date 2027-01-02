@@ -108,6 +108,20 @@ TRANSPORT_SCREW_SPEED = CloudSensorReadingBinding(
     feature=FEATURES["transport_screw_speed"],
     binding_id="transport_screw_speed",
 )
+# Docs: docs/entities/exhaust-fan-speed-target/README.md
+EXHAUST_FAN_SPEED_TARGET = CloudSensorReadingBinding(
+    sensor_get_name="vel_imp_ventola_fumi",
+    value_response_source=CloudResponseSource.STATE,
+    feature=FEATURES["exhaust_fan_speed_target"],
+    binding_id="exhaust_fan_speed_target",
+)
+# Docs: docs/entities/auger-screw-speed-target/README.md
+TRANSPORT_SCREW_SPEED_TARGET = CloudSensorReadingBinding(
+    sensor_get_name="vel_imp_coclea",
+    value_response_source=CloudResponseSource.STATE,
+    feature=FEATURES["transport_screw_speed_target"],
+    binding_id="transport_screw_speed_target",
+)
 # Docs: docs/entities/next-maintenance/README.md
 NEXT_MAINTENANCE = CloudSensorReadingBinding(
     sensor_get_name="ore_prox_manut",
@@ -944,6 +958,10 @@ SENSOR_READINGS: list[CloudSensorReadingBinding] = [
     EXHAUST_FAN_SPEED,
     # Docs: docs/entities/auger-screw-speed/README.md
     TRANSPORT_SCREW_SPEED,
+    # Docs: docs/entities/exhaust-fan-speed-target/README.md
+    EXHAUST_FAN_SPEED_TARGET,
+    # Docs: docs/entities/auger-screw-speed-target/README.md
+    TRANSPORT_SCREW_SPEED_TARGET,
     # Docs: docs/entities/combustion-air/README.md
     CloudSensorReadingBinding(
         sensor_get_name="pressione",

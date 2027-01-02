@@ -7,6 +7,8 @@
 **Auger screw speed** shows the reported speed of the screw that feeds pellets in
 revolutions per minute. It does not let you directly command the pellet-feed motor.
 
+Compare it with [Auger screw speed target](../auger-screw-speed-target/README.md).
+
 ![Home Assistant dark-theme Auger screw speed entity with sample data](overview.png)
 
 *Home Assistant dark-theme example with sample data.*

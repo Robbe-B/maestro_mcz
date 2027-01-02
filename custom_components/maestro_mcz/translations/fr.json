@@ -479,6 +479,12 @@
       "transport_screw_speed": {
         "name": "Vitesse de la vis sans fin"
       },
+      "exhaust_fan_speed_target": {
+        "name": "Vitesse cible de l'extracteur de fumées"
+      },
+      "transport_screw_speed_target": {
+        "name": "Vitesse cible de la vis sans fin"
+      },
       "active_actual": {
         "name": "Air de combustion"
       },

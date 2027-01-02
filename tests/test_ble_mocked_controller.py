@@ -599,6 +599,63 @@ def test_combustion_air_rejects_unusable_live_evidence(unusable):
         assert target.value is None
 
 
+@pytest.mark.parametrize("targets", [(2800, 1500), (0, 0), (0x8000, 0xFFFF)])
+def test_motor_speed_targets_read_unscaled_unsigned_rpm(targets):
+    """Requested speeds must stay separate from actual speeds and motor outputs, including high bits."""
+    # 1. One live capture contains different requested, actual and output values.
+    captured = datetime.now(UTC)
+    words = [0] * 30
+    exhaust_target, auger_target = targets
+    words[18:24] = [auger_target, 1400, 45, exhaust_target, 2700, 65]
+    data = BleData((BleRegisterValues(700, tuple(words), captured, "live"),))
+    connected = Mock(return_value=True)
+    exhaust = BleReading(ble_bindings.EXHAUST_FAN_SPEED_TARGET, connected)
+    auger = BleReading(ble_bindings.TRANSPORT_SCREW_SPEED_TARGET, connected)
+    exhaust.data = auger.data = data
+
+    # 2. Read the exact target bindings without extra acquisition or a command interface.
+    assert exhaust.available
+    assert auger.available
+    assert exhaust.value == exhaust_target
+    assert auger.value == auger_target
+    assert data.read(ble_bindings.EXHAUST_FAN_SPEED_TARGET) == exhaust_target
+    assert data.read(ble_bindings.TRANSPORT_SCREW_SPEED_TARGET) == auger_target
+    assert exhaust.definition.unit == "rpm"
+    assert auger.definition.unit == "rpm"
+
+    # 3. Retained words cannot keep a live reading after the owned connection is lost.
+    connected.return_value = False
+    assert not exhaust.available
+    assert not auger.available
+    assert exhaust.value is None
+    assert auger.value is None
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [ble_bindings.EXHAUST_FAN_SPEED_TARGET, ble_bindings.TRANSPORT_SCREW_SPEED_TARGET],
+)
+@pytest.mark.parametrize("neighbor", [1, 2])
+def test_motor_speed_targets_do_not_borrow_actual_or_output_words(binding, neighbor):
+    """A missing target stays unavailable even when adjacent actual speed or motor output exists."""
+    # 1. Only a neighboring actual-speed or output register was captured.
+    captured = datetime.now(UTC)
+    data = BleData(
+        (BleRegisterValues(binding.address + neighbor, (1200,), captured, "live"),)
+    )
+    target = BleReading(binding, lambda: True)
+    target.data = data
+
+    # 2. Observe cached decoding and the ordinary live operation.
+    decoded = data.read(binding)
+    value = target.value
+
+    # 3. The target does not invent a zero or select another register.
+    assert decoded is None
+    assert value is None
+    assert not target.available
+
+
 @pytest.mark.parametrize(
     ("temperature_word", "expected"), [(0, 0), (0xFFE0, -3.2), (321, 32.1)]
 )
@@ -641,6 +698,8 @@ def test_generic_ble_readings_share_one_cached_batch(temperature_word, expected)
         ble_bindings.BOARD_TEMPERATURE,
         ble_bindings.TRANSPORT_SCREW_SPEED,
         ble_bindings.EXHAUST_FAN_SPEED,
+        ble_bindings.EXHAUST_FAN_SPEED_TARGET,
+        ble_bindings.TRANSPORT_SCREW_SPEED_TARGET,
         ble_bindings.COMBUSTION_AIR,
         ble_bindings.COMBUSTION_AIR_TARGET,
     ],

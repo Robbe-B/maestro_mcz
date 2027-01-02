@@ -1308,24 +1308,56 @@ async def test_operating_sensors_are_regular_entities(
 
 
 @pytest.mark.parametrize(
-    "key,field,value",
+    "key,field,value,identity_suffix,unit",
     [
-        ("active_actual", "pressione", 324),
-        ("active_setpoint", "pressione_imp", 365),
-        ("active_actual", "pressione", 0),
-        ("active_setpoint", "pressione_imp", 0),
+        ("active_actual", "pressione", 324, "active_actual", None),
+        ("active_setpoint", "pressione_imp", 365, "active_setpoint", None),
+        ("active_actual", "pressione", 0, "active_actual", None),
+        ("active_setpoint", "pressione_imp", 0, "active_setpoint", None),
+        (
+            "exhaust_fan_speed_target",
+            "vel_imp_ventola_fumi",
+            2800,
+            "vel_imp_ventola_fumi",
+            "rpm",
+        ),
+        (
+            "transport_screw_speed_target",
+            "vel_imp_coclea",
+            1500,
+            "vel_imp_coclea",
+            "rpm",
+        ),
+        (
+            "exhaust_fan_speed_target",
+            "vel_imp_ventola_fumi",
+            0,
+            "vel_imp_ventola_fumi",
+            "rpm",
+        ),
+        ("transport_screw_speed_target", "vel_imp_coclea", 0, "vel_imp_coclea", "rpm"),
     ],
 )
-async def test_active_diagnostics_discover_independently_and_retain_missing_readings(
-    hass, entry, coordinator, stove, key, field, value
+async def test_state_diagnostics_discover_independently_and_retain_missing_readings(
+    hass, entry, coordinator, stove, key, field, value, identity_suffix, unit
 ):
-    """Record each reported Active value without guessed units or fabricated missing values."""
+    """Discover each diagnostic from its own State value, preserving units and identity through gaps."""
     # 1. Status values alone must not substitute for the app's State readings.
     stove.State.pressione = None
     stove.State.pressione_imp = None
+    stove.State.vel_imp_ventola_fumi = None
+    stove.State.vel_imp_coclea = None
     stove.Status.pressione = 999
     stove.Status.pressione_imp = 888
     stove.Status.pressione_pascal = 777
+    stove.Status.vel_imp_ventola_fumi = 666
+    stove.Status.vel_imp_coclea = 555
+    keys = {
+        "active_actual",
+        "active_setpoint",
+        "exhaust_fan_speed_target",
+        "transport_screw_speed_target",
+    }
     coordinator.reconcile_features()
     module = importlib.import_module("custom_components.maestro_mcz.sensor")
     added = Mock()
@@ -1334,7 +1366,7 @@ async def test_active_diagnostics_discover_independently_and_retain_missing_read
         sensor
         for batch in added.call_args_list
         for sensor in batch.args[0]
-        if sensor.translation_key in {"active_actual", "active_setpoint"}
+        if sensor.translation_key in keys
     ]
     assert initial == []
     added.reset_mock()
@@ -1347,14 +1379,14 @@ async def test_active_diagnostics_discover_independently_and_retain_missing_read
         sensor
         for batch in added.call_args_list
         for sensor in batch.args[0]
-        if sensor.translation_key in {"active_actual", "active_setpoint"}
+        if sensor.translation_key in keys
     ]
     assert len(discovered) == 1
     sensor = discovered[0]
     assert sensor.translation_key == key
-    assert sensor.unique_id == f"{stove.UniqueCode}-{key}"
+    assert sensor.unique_id == f"{stove.UniqueCode}-{identity_suffix}"
     assert sensor.native_value == value
-    assert sensor.native_unit_of_measurement is None
+    assert sensor.native_unit_of_measurement == unit
     assert sensor.device_class is None
     assert sensor.state_class is SensorStateClass.MEASUREMENT
     assert sensor.entity_category is EntityCategory.DIAGNOSTIC

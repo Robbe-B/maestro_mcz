@@ -410,6 +410,20 @@ TRANSPORT_SCREW_SPEED: BleReadingBinding[FeatureValue] = BleReadingBinding(
     decode=decode_unsigned_word,
     presentation_key="transport_screw_speed",
 )
+EXHAUST_FAN_SPEED_TARGET: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["exhaust_fan_speed_target"],
+    address=721,
+    word_count=1,
+    decode=decode_unsigned_word,
+    presentation_key="exhaust_fan_speed_target",
+)
+TRANSPORT_SCREW_SPEED_TARGET: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["transport_screw_speed_target"],
+    address=718,
+    word_count=1,
+    decode=decode_unsigned_word,
+    presentation_key="transport_screw_speed_target",
+)
 COMBUSTION_AIR: BleReadingBinding[FeatureValue] = BleReadingBinding(
     feature=FEATURES["active_actual"],
     address=713,
@@ -457,6 +471,8 @@ SENSOR_READINGS = (
     PUFFER_TEMPERATURE,
     EXHAUST_FAN_SPEED,
     TRANSPORT_SCREW_SPEED,
+    EXHAUST_FAN_SPEED_TARGET,
+    TRANSPORT_SCREW_SPEED_TARGET,
     COMBUSTION_AIR,
     COMBUSTION_AIR_TARGET,
     NEXT_MAINTENANCE,

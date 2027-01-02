@@ -7,6 +7,8 @@
 **Exhaust fan speed** shows the reported speed of the flue-gas fan in revolutions per
 minute. This is not one of the adjustable [room-air fans](../fans/README.md).
 
+Compare it with [Exhaust fan speed target](../exhaust-fan-speed-target/README.md).
+
 ![Home Assistant dark-theme Exhaust fan speed entity with sample data](overview.png)
 
 *Home Assistant dark-theme example with sample data.*
