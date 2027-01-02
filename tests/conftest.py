@@ -6,7 +6,7 @@ No fixture contacts a real stove or cloud account.
 """
 
 from copy import deepcopy
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -344,14 +344,15 @@ def ble_gatt(ble_setup_settle_delay):
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    from bleak_retry_connector import BleakClientWithServiceCache
+    from habluetooth import HaBleakClientWrapper
 
-    gatt = Mock(spec=BleakClientWithServiceCache)
+    gatt = Mock(spec=HaBleakClientWrapper)
     gatt.is_connected = True
     gatt.services.get_characteristic.return_value = SimpleNamespace(
         max_write_without_response_size=244
     )
-    return gatt
+    with patch("habluetooth.wrappers.get_manager", return_value=Mock()):
+        yield gatt
 
 
 @pytest.fixture

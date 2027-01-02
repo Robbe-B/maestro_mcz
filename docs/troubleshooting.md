@@ -81,6 +81,20 @@ Linux adapters also check the negotiated connection capacity when the initial
 report stays at 20 bytes. A genuinely insufficient connection still fails safely.
 Update Home Assistant and the adapter or proxy software, then retry pairing.
 
+If setup fails while enabling Bluetooth notifications, download the logs from
+**Settings → System → Logs**. The warning beginning **BLE notification setup
+failed** includes the original exception and traceback without requiring debug
+logging; a later cleanup message is not necessarily its cause.
+For additional connection details, enable **debug logging** from the integration's
+menu and reproduce one failed attempt. Review logs for private details before sharing them.
+
+Home Assistant's Bluetooth map shows received advertisements and their source,
+not proof of an active stove connection. A confirmed pairing identifies the
+stove by its Bluetooth address in the device registry; Home Assistant still
+chooses the adapter or proxy. A stove that stops advertising while connected may
+not appear in the map. Use **BLE status** and the Bluetooth **connection monitor**
+to check connection progress and actual adapter/proxy allocations.
+
 To restore normal operation, open the account's **Configure** action, select the
 stove and save **Cloud only**. Alternatively, turn **Local Bluetooth connection**
 off in Labs to save **Cloud only** for all paired stoves. Cloud can resume

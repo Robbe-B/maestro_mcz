@@ -161,7 +161,7 @@ M2 Cloud stoves.
 |---|---|
 | [Integration to cloud connection](entities/cloud-connection-status/README.md) | Latest integration-to-Maestro-cloud update for this stove |
 | [Stove to cloud connection](entities/device-connection-status/README.md) | Stove-to-cloud connection reported by Maestro |
-| [Integration to stove BLE connection](entities/bluetooth-connection/README.md) | Actual direct Bluetooth link to the verified M2 stove |
+| [Integration to stove BLE connection](entities/bluetooth-connection/README.md) | Actual Bluetooth link to the verified M2 stove through HA's adapter or proxy |
 | [BLE status](entities/ble-status/README.md) | Bluetooth setup and connection progress, blocked attempts and retry waits |
 | [Cloud status](entities/cloud-status/README.md) | Cloud connection health, pauses and retry waits |
 | [Alarm](entities/alarm/README.md) | Current error indication |

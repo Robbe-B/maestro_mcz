@@ -16,6 +16,9 @@ The screenshot shows an inactive connection. **Connected** means the integration
 owns a live Bluetooth link.
 Saving Bluetooth details, seeing a nearby stove or completing the setup check
 does not mean it is connected.
+Home Assistant's Bluetooth map shows received advertisements, not this live
+connection state. Use its connection monitor to inspect active adapter or proxy
+allocations; the integration does not pin the stove to a particular proxy.
 It stays available when the cloud fails so you can still see this distinction.
 Turning Labs off keeps this indicator and its saved pairing, but resets the
 stove's connection preference to **Cloud only**.

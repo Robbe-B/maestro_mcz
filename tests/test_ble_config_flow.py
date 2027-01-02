@@ -157,7 +157,7 @@ def failed_pairing_disconnect(ble_flow, monkeypatch):
     async def connect(client, device):
         opened.append(client)
         client._client = raw
-        client._ready = True
+        client._notifying_client = raw
 
     raw_serial = SERIAL.encode().ljust(16, b"\0")
     words = [
