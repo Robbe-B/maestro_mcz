@@ -19,8 +19,9 @@ from bleak.backends import BleakBackend
 from bleak.backends.characteristic import BleakGATTCharacteristic
 from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
-from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
+from bleak_retry_connector import establish_connection
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from habluetooth import HaBleakClientWrapper
 
 if TYPE_CHECKING:
     from bleak.backends.bluezdbus.client import BleakClientBlueZDBus
@@ -76,8 +77,8 @@ class MczBleModbusError(MczBleProtocolError):
         )
 
 
-class _OwnedBleakClient(BleakClientWithServiceCache):
-    """Retain the underlying client even if connection establishment is cancelled."""
+class _OwnedBleakClient(HaBleakClientWrapper):
+    """Use HA route/allocation ownership and retain its client during interrupted setup."""
 
     def __init__(
         self,
@@ -138,13 +139,13 @@ class MczBleClient:
     ) -> None:
         self._client: BleakClient | None = None
         self._session: object | None = None
-        self._ready = False
         self._counter = _COUNTER_START
         self._pending: asyncio.Future[bytes] | None = None
         self._request_lock = asyncio.Lock()
         self._connect_task: asyncio.Task[None] | None = None
         self._cleanup_task: asyncio.Task[None] | None = None
         self._closing_client: BleakClient | None = None
+        self._notifying_client: BleakClient | None = None
         self._disconnected_callback = disconnected_callback
         self._fragment_count = 0
         self._fragments: list[bytes] = []
@@ -304,12 +305,7 @@ class MczBleClient:
                     characteristic.max_write_without_response_size,
                     self._acquired_write_capacity or 0,
                 )
-                if len(frame) > capacity:
-                    raise MczBleConfigurationError(
-                        f"MCZ requires a {len(frame)}-byte GATT write; this connection "
-                        f"supports {capacity}. "
-                        "Outbound fragmentation is not implemented"
-                    )
+                self._validate_write_capacity(capacity, len(frame))
                 # Bound GATT submission too: its failure does not prove a write was not executed.
                 async with asyncio.timeout(timeout):
                     response = await self._exchange(
@@ -458,13 +454,22 @@ class MczBleClient:
                     raise MczBleConnectionError(
                         "BLE stove disconnected during connection settling"
                     )
-                async with asyncio.timeout(_SUBSCRIBE_TIMEOUT):
-                    await client.start_notify(_CHAR_NOTIFY, notified)
+                try:
+                    async with asyncio.timeout(_SUBSCRIBE_TIMEOUT):
+                        await client.start_notify(_CHAR_NOTIFY, notified)
+                except (BleakError, TimeoutError):
+                    _LOGGER.warning(
+                        "BLE notification setup failed using backend %s",
+                        client.backend_id,
+                        exc_info=True,
+                    )
+                    raise
+                self._notifying_client = client
                 if not client.is_connected or self._session is not session:
                     raise MczBleConnectionError(
                         "BLE stove disconnected during notification setup"
                     )
-                self._ready = subscribed = True
+                subscribed = True
         finally:
             if not subscribed:
                 await self._close_after_failure(created_client, session)
@@ -478,46 +483,9 @@ class MczBleClient:
             raise MczBleConfigurationError("MCZ write characteristic is missing")
         capacity = characteristic.max_write_without_response_size
         if capacity == 20 and client.backend_id == BleakBackend.BLUEZ_DBUS:
-            backend = cast("BleakClientBlueZDBus", client._backend)
-            # BlueZ's characteristic property can stay at 20 after MTU acquisition.
-            # Bleak acquires the first writable characteristic and closes its FD.
-            services = backend.services
-            if services is None:
-                raise MczBleConfigurationError(
-                    "BlueZ service discovery has not completed"
-                )
-            selected = next(
-                (
-                    candidate
-                    for candidate in services.characteristics.values()
-                    if "write-without-response" in candidate.properties
-                ),
-                None,
+            capacity = await self._acquire_bluez_write_capacity(
+                client, characteristic, session
             )
-            if (
-                selected is None
-                or selected.uuid != _CHAR_WRITE
-                or selected.handle != characteristic.handle
-            ):
-                raise MczBleConfigurationError(
-                    "Cannot acquire BlueZ MTU through the MCZ write characteristic"
-                )
-            async with asyncio.timeout(_CAPACITY_TIMEOUT):
-                await backend._acquire_mtu()
-            if (
-                not client.is_connected
-                or self._session is not session
-                or client._backend is not backend
-            ):
-                raise MczBleConnectionError(
-                    "BLE session changed during MTU acquisition"
-                )
-            mtu = backend.mtu_size
-            if type(mtu) is not int or mtu < 23:
-                raise MczBleConfigurationError(
-                    "BlueZ returned an invalid negotiated MTU"
-                )
-            capacity = min(mtu - 3, 512)
             if capacity >= _MIN_FRAME_BYTES:
                 self._acquired_write_capacity = capacity
         elif capacity < _MIN_FRAME_BYTES:
@@ -536,11 +504,61 @@ class MczBleClient:
                     f"connection still reports {capacity}. "
                     "Outbound fragmentation is not implemented"
                 ) from error
-        if capacity < _MIN_FRAME_BYTES:
+        self._validate_write_capacity(capacity, _MIN_FRAME_BYTES)
+
+    @staticmethod
+    def _validate_write_capacity(capacity: int, required: int) -> None:
+        """Setup and each complete command enforce the same negotiated-size limit."""
+        if capacity < required:
             raise MczBleConfigurationError(
-                f"MCZ requires a {_MIN_FRAME_BYTES}-byte GATT write; this "
+                f"MCZ requires a {required}-byte GATT write; this "
                 f"connection supports {capacity}. Outbound fragmentation is not implemented"
             )
+
+    async def _acquire_bluez_write_capacity(
+        self,
+        client: BleakClient,
+        characteristic: BleakGATTCharacteristic,
+        session: object,
+    ) -> int:
+        """Contain BlueZ's stale public capacity workaround at the selected backend.
+
+        Bleak acquires the first writable characteristic and closes its descriptor.
+        Verify that this is the MCZ command path before using its negotiated MTU;
+        the characteristic's public capacity can remain 20 afterward.
+        """
+        backend = cast("BleakClientBlueZDBus", client._backend)
+        services = backend.services
+        if services is None:
+            raise MczBleConfigurationError("BlueZ service discovery has not completed")
+        selected = next(
+            (
+                candidate
+                for candidate in services.characteristics.values()
+                if "write-without-response" in candidate.properties
+            ),
+            None,
+        )
+        if (
+            selected is None
+            or selected.uuid != _CHAR_WRITE
+            or selected.handle != characteristic.handle
+        ):
+            raise MczBleConfigurationError(
+                "Cannot acquire BlueZ MTU through the MCZ write characteristic"
+            )
+        async with asyncio.timeout(_CAPACITY_TIMEOUT):
+            await backend._acquire_mtu()
+        if (
+            not client.is_connected
+            or self._session is not session
+            or client._backend is not backend
+        ):
+            raise MczBleConnectionError("BLE session changed during MTU acquisition")
+        mtu = backend.mtu_size
+        if type(mtu) is not int or mtu < 23:
+            raise MczBleConfigurationError("BlueZ returned an invalid negotiated MTU")
+        return min(mtu - 3, 512)
 
     def _on_disconnected(self, session: object, client: BleakClient) -> None:
         # Protocol detachment stops notifications immediately; the same backend
@@ -558,7 +576,6 @@ class MczBleClient:
             return
         self._session = None
         self._client = None
-        self._ready = False
         self._acquired_write_capacity = None
         self._reset_fragments()
         if self._pending is not None and not self._pending.done():
@@ -568,13 +585,17 @@ class MczBleClient:
 
     async def _close_client(self, client: BleakClient) -> None:
         try:
-            if client.is_connected:
+            # Failed subscription setup owns a connection, not a notify session.
+            # Disconnect still releases any partially established subscription.
+            if client.is_connected and self._notifying_client is client:
                 try:
                     async with asyncio.timeout(_DISCONNECT_TIMEOUT):
                         await client.stop_notify(_CHAR_NOTIFY)
                 except (BleakError, TimeoutError) as error:
                     _LOGGER.debug("BLE unsubscribe failed; disconnecting: %s", error)
         finally:
+            if self._notifying_client is client:
+                self._notifying_client = None
             try:
                 async with asyncio.timeout(_DISCONNECT_TIMEOUT):
                     await client.disconnect()
@@ -653,4 +674,9 @@ class MczBleClient:
     @property
     def is_connected(self) -> bool:
         """Require a complete notification subscription for an exchange-ready session."""
-        return self._ready and self._client is not None and self._client.is_connected
+        client = self._client
+        return (
+            client is not None
+            and self._notifying_client is client
+            and client.is_connected
+        )

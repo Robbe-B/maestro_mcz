@@ -762,6 +762,7 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 )
                 self._cloud_permission(code, use_cloud)
                 self._wire_readings(code, stove, state)
+            self._update_devices()
 
     async def _async_cancel_connection_updates(self) -> None:
         """Cancel acquisitions before taking admission, allowing their owned cleanup to finish.
@@ -1555,17 +1556,38 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
 
     @callback
     def _update_devices(self) -> None:
-        """Publish prepared physical metadata after live or session-information updates."""
+        """Publish physical metadata and confirmed Bluetooth identity, never a proxy route."""
         assert self.config_entry is not None
         registry = dr.async_get(self.hass)
-        for stove in self.stoves.values():
+        for code, stove in self.stoves.items():
+            device_info = get_device_info(stove)
+            address = (
+                self.config_entry.data[CONF_BLE_ASSOCIATIONS][code]["address"]
+                if self._ble_eligible(code)
+                else None
+            )
             device = registry.async_get_device_by_identifier(
                 (DOMAIN, stove.UniqueCode), self.config_entry.entry_id
             )
+            if device is None and address is not None:
+                device = registry.async_get_or_create(
+                    config_entry_id=self.config_entry.entry_id,
+                    identifiers=device_info.identifiers,
+                    name=device_info.name,
+                    manufacturer=device_info.manufacturer,
+                    model=device_info.model,
+                )
             if device is not None:
-                device_info = get_device_info(stove)
+                connections = {
+                    connection
+                    for connection in device.connections
+                    if connection[0] != dr.CONNECTION_BLUETOOTH
+                }
+                if address is not None:
+                    connections.add((dr.CONNECTION_BLUETOOTH, address))
                 registry.async_update_device(
                     device.id,
+                    new_connections=connections,
                     serial_number=device_info.serial_number,
                     sw_version=device_info.sw_version,
                 )

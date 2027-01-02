@@ -24,7 +24,7 @@ Maestro cloud is the default connection. Optional experimental M2 Bluetooth
 
 You need **Home Assistant 2026.11.0 or newer**, a Maestro account, and a stove already linked to that account and working in the official app.
 
-1. Download **Maestro MCZ (cloud)** and restart Home Assistant.
+1. Download **Maestro MCZ (cloud + BLE)** and restart Home Assistant.
 2. Go to **Settings > Devices & services > Add integration**, search for **Maestro MCZ**, and sign in with your Maestro credentials.
 
 **Button not working?** Use [Marketplace, HACS, or manual installation](docs/installation.md). Home Assistant 2026.11 or newer uses Marketplace instead of the separate HACS integration.

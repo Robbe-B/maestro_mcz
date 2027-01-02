@@ -21,6 +21,7 @@ from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.const import EVENT_STATE_CHANGED, UnitOfTemperature, UnitOfTime
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.setup import async_setup_component
@@ -107,6 +108,85 @@ from custom_components.maestro_mcz.runtime.ble import BleSourceRuntime
 from custom_components.maestro_mcz.transport_failover import TransportFailover
 
 CODE = "SERIAL-001"
+
+
+async def test_confirmed_ble_address_identifies_existing_stove_without_pinning_proxy(
+    hass, entry, pilot, device_registry
+):
+    """HA must match a verified Bluetooth address to the existing stove while owning route selection."""
+    # 1. A paired stove stays Cloud-only; exposing its identity must not connect or scan.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.CLOUD_ONLY)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, CODE), entry.entry_id
+    )
+    assert device is not None
+    assert device.connections == {(dr.CONNECTION_BLUETOOTH, "AA:BB:CC:DD:EE:FF")}
+    assert device.via_device_id is None
+    assert not clients
+    original_id = device.id
+    device_registry.async_update_device(
+        original_id,
+        name_by_user="Sample stove",
+        new_connections={
+            *device.connections,
+            (dr.CONNECTION_NETWORK_MAC, "00:11:22:33:44:55"),
+        },
+    )
+    # 2. A changed confirmed address updates only identity, preserving other registry data.
+    association = {
+        **entry.data[CONF_BLE_ASSOCIATIONS][CODE],
+        "address": "AA:BB:CC:DD:EE:01",
+    }
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_BLE_ASSOCIATIONS: {CODE: association}}
+    )
+    await coordinator.async_reconcile_transports(reset=True)
+    device = device_registry.async_get(original_id)
+    assert device is not None
+    assert device.connections == {
+        (dr.CONNECTION_BLUETOOTH, "AA:BB:CC:DD:EE:01"),
+        (dr.CONNECTION_NETWORK_MAC, "00:11:22:33:44:55"),
+    }
+    assert device.name_by_user == "Sample stove"
+    assert device.via_device_id is None
+    assert not clients
+    # 3. Revoked association removes only Bluetooth identity, not the stove or other connections.
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_BLE_ASSOCIATIONS: {}}
+    )
+    await coordinator.async_reconcile_transports(reset=True)
+    device = device_registry.async_get(original_id)
+    assert device is not None
+    assert device.connections == {(dr.CONNECTION_NETWORK_MAC, "00:11:22:33:44:55")}
+    assert device.name_by_user == "Sample stove"
+
+
+async def test_unconfirmed_ble_association_does_not_publish_bluetooth_identity(
+    hass, entry, pilot, device_registry
+):
+    """An address alone must not identify a stove whose physical serial confirmation does not match."""
+    # 1. Existing ordinary entities share one registered physical stove.
+    start, clients, _, _ = pilot
+    coordinator = await start(Mode.CLOUD_ONLY)
+    original = device_registry.async_get_device_by_identifier(
+        (DOMAIN, CODE), entry.entry_id
+    )
+    assert original is not None
+    # 2. Invalidate the serial confirmation while leaving the address in configuration.
+    association = {
+        **entry.data[CONF_BLE_ASSOCIATIONS][CODE],
+        "serial_number": "ANOTHER-STOVE",
+    }
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_BLE_ASSOCIATIONS: {CODE: association}}
+    )
+    await coordinator.async_reconcile_transports(reset=True)
+    # 3. No Bluetooth match or physical connection is fabricated from that unconfirmed address.
+    device = device_registry.async_get(original.id)
+    assert device is not None
+    assert not device.connections
+    assert not clients
 
 
 @pytest.fixture
@@ -7111,7 +7191,7 @@ async def test_proxy_loss_resumes_policy_only_after_confirmed_release(
     session = object()
     client._client = ble_gatt
     client._session = session
-    client._ready = True
+    client._notifying_client = ble_gatt
     state.source.controller._lifecycle.client = client
     controller.get_stove_status_for_stove.return_value.is_connected = True
     controller.reset_mock()

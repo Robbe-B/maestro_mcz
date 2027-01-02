@@ -79,6 +79,11 @@ Bluetooth never resends an uncertain command or falls back to Cloud to repeat it
 Only one connection is active for a stove. While Bluetooth is active, its Cloud
 requests and remote Cloud status/control pause. Other stoves are unaffected.
 
+Home Assistant chooses an available local adapter or Bluetooth proxy for each
+connection. Pairing identifies the existing stove in HA's Bluetooth tools; it
+does not pin that stove to one proxy. The Bluetooth map shows advertisements,
+while the connection monitor shows active connection allocations.
+
 | Limit | What to expect |
 |---|---|
 | M1 stoves | Cloud-only. They do not have the required Bluetooth hardware. |

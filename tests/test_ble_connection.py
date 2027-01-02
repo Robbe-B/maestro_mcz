@@ -2,6 +2,7 @@
 
 import asyncio
 import errno
+import logging
 import os
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
@@ -9,8 +10,15 @@ import pytest
 from bleak import BleakError
 from bleak.backends import BleakBackend
 from bleak.backends.bluezdbus.client import BleakClientBlueZDBus
+from bleak.backends.client import BaseBleakClient
 from bleak.backends.device import BLEDevice
 from dbus_fast import Message, MessageType
+from habluetooth import (
+    BaseHaRemoteScanner,
+    BluetoothScannerDevice,
+    HaBluetoothConnector,
+    wrappers,
+)
 
 from custom_components.maestro_mcz.maestro.ble import ble_client as client_module
 from custom_components.maestro_mcz.maestro.ble import feature_bindings as ble_bindings
@@ -28,6 +36,120 @@ from custom_components.maestro_mcz.maestro.features.identity import StoveIdentit
 READ_REQUEST = bytes.fromhex("010300000001")
 READ_REPLY = bytes.fromhex("010302abcd")
 WRITE_REQUEST = bytes.fromhex("010600001234")
+
+
+async def test_native_ha_wrapper_routes_and_tracks_proxy_connection(
+    ble_device, ble_gatt
+):
+    """The real HA wrapper must select a proxy backend and track its owned link through release."""
+    # 1. HA knows a proxy path, although the caller's initial device has no proxy details.
+    proxy_device = BLEDevice(
+        ble_device.address, "Sample stove", {"source": "sample-proxy"}
+    )
+    backend = Mock(spec=BaseBleakClient)
+    backend.services = ble_gatt.services
+    backend.is_connected = False
+    selected_devices = []
+
+    class ProxyBackend:
+        """Replace only physical GATT construction, leaving HA route selection real."""
+
+        def __new__(cls, device, **kwargs):
+            selected_devices.append(device)
+            return backend
+
+    async def connected(*args, **kwargs):
+        backend.is_connected = True
+
+    async def disconnected():
+        backend.is_connected = False
+
+    backend.connect.side_effect = connected
+    backend.disconnect.side_effect = disconnected
+    scanner = Mock(spec=BaseHaRemoteScanner)
+    scanner.name = "Sample proxy"
+    scanner.source = "sample-proxy"
+    scanner.adapter_idx = None
+    scanner._clients = set()
+    scanner.connector = HaBluetoothConnector(
+        client=ProxyBackend, source=scanner.source, can_connect=lambda: True
+    )
+    scanner.get_allocations.return_value = None
+    advertisement = Mock(rssi=-50)
+    scanner.get_discovered_device_advertisement_data.return_value = (
+        proxy_device,
+        advertisement,
+    )
+    path = Mock(
+        spec=BluetoothScannerDevice,
+        ble_device=proxy_device,
+        advertisement=advertisement,
+        scanner=scanner,
+    )
+    path.score_connection_path.return_value = 50
+    busy_scanner = Mock(spec=BaseHaRemoteScanner)
+    busy_scanner.name = "Sample busy proxy"
+    busy_scanner.connector = HaBluetoothConnector(
+        client=ProxyBackend, source="sample-busy-proxy", can_connect=lambda: False
+    )
+    busy_scanner.get_allocations.return_value = None
+    busy_path = Mock(
+        spec=BluetoothScannerDevice,
+        ble_device=BLEDevice(
+            ble_device.address, "Sample stove", {"source": "sample-busy-proxy"}
+        ),
+        advertisement=Mock(rssi=-30),
+        scanner=busy_scanner,
+    )
+    busy_path.score_connection_path.return_value = 100
+    manager = Mock()
+    manager.shutdown = False
+    manager.async_scanner_devices_by_address.return_value = [busy_path, path]
+    manager.async_scanner_by_source.return_value = scanner
+    client = MczBleClient()
+    with (
+        patch.object(wrappers, "get_manager", return_value=manager),
+        patch(
+            "bleak.get_platform_client_backend_type",
+            side_effect=AssertionError(
+                "Proxy route bypassed by local client construction"
+            ),
+        ),
+        patch(
+            "bleak_retry_connector.get_connected_devices",
+            new=AsyncMock(return_value=[]),
+        ),
+    ):
+        try:
+            # 2. Use the real connector, wrapper, subscription and encrypted request path.
+            await client.connect(ble_device)
+            assert selected_devices == [proxy_device]
+            assert client._client in scanner._clients
+            assert client.is_connected
+            assert client._client._backend is backend
+            manager.async_allocate_connection_slot.assert_not_called()
+            scanner._add_connecting.assert_called_once_with(ble_device.address)
+            scanner._finished_connecting.assert_called_once_with(
+                ble_device.address, True
+            )
+            busy_scanner._add_connecting.assert_not_called()
+
+            async def reply(characteristic, frame, response):
+                assert response is False
+                callback = backend.start_notify.await_args.args[1]
+                callback(bytearray(client._build_frame(READ_REPLY)))
+
+            backend.write_gatt_char.side_effect = reply
+            result = await client.read_registers(0, 1)
+            assert result == [0xABCD]
+            backend.write_gatt_char.assert_awaited_once()
+        finally:
+            await client.disconnect()
+    # 3. HA no longer tracks a released link and no parallel local client was constructed.
+    assert not scanner._clients
+    assert not client.owns_connection
+    backend.stop_notify.assert_awaited_once()
+    backend.disconnect.assert_awaited_once()
 
 
 async def test_connection_settles_for_one_second_before_notifications_and_identity(
@@ -577,6 +699,40 @@ async def test_partial_subscription_failure_releases_client(
     # 3. Explicit cleanup ran and nothing claims a live exchange-ready session.
     assert not client.is_connected
     ble_gatt.disconnect.assert_awaited_once()
+    ble_gatt.stop_notify.assert_not_awaited()
+
+
+async def test_notification_failure_logs_original_backend_exception_before_cleanup(
+    ble_device, ble_gatt, ble_connector, caplog
+):
+    """Normal warning logs must expose StartNotify's cause without requiring debug logging."""
+    # 1. BlueZ rejects subscription; stopping a nonexistent session would add a misleading error.
+    original = BleakError("[org.bluez.Error.Failed] Subscription rejected")
+    ble_gatt.backend_id = "bluez"
+    ble_gatt.start_notify.side_effect = original
+    ble_gatt.stop_notify.side_effect = BleakError("No notify session started")
+    client = MczBleClient()
+    # 2. Normal logging captures the originating exception without changing its type or identity.
+    with (
+        caplog.at_level(logging.WARNING, logger=client_module.__name__),
+        pytest.raises(BleakError) as raised,
+    ):
+        await client.connect(ble_device)
+    # 3. Cleanup disconnects exactly once without an invalid StopNotify or any exchange.
+    assert raised.value is original
+    record = next(
+        record
+        for record in caplog.records
+        if "BLE notification setup failed" in record.getMessage()
+    )
+    assert record.exc_info is not None
+    assert record.levelno == logging.WARNING
+    assert record.exc_info[1] is original
+    assert "No notify session started" not in caplog.text
+    ble_gatt.stop_notify.assert_not_awaited()
+    ble_gatt.disconnect.assert_awaited_once()
+    ble_gatt.write_gatt_char.assert_not_awaited()
+    assert not client.owns_connection
 
 
 async def test_cleanup_failure_does_not_mask_setup_error_or_allow_another_connection(
@@ -876,7 +1032,6 @@ async def test_connection_uses_new_gatt_client_and_newly_resolved_device_each_ti
     def initialize(client, device, **kwargs):
         devices.append(device)
         original_init(client, device, **kwargs)
-        client._backend.services = ble_gatt.services
 
     monkeypatch.setattr(
         bleak_retry_connector, "get_connected_devices", AsyncMock(return_value=[])
@@ -891,6 +1046,11 @@ async def test_connection_uses_new_gatt_client_and_newly_resolved_device_each_ti
     )
     monkeypatch.setattr(client_module._OwnedBleakClient, "start_notify", AsyncMock())
     monkeypatch.setattr(client_module._OwnedBleakClient, "stop_notify", AsyncMock())
+    monkeypatch.setattr(
+        client_module._OwnedBleakClient,
+        "services",
+        property(lambda client: ble_gatt.services),
+    )
     monkeypatch.setattr(
         bleak_retry_connector,
         "_has_valid_services_in_cache",
