@@ -122,6 +122,12 @@
       "transport_screw_speed": {
         "default": "mdi:screw-lag"
       },
+      "exhaust_fan_speed_target": {
+        "default": "mdi:fan-chevron-up"
+      },
+      "transport_screw_speed_target": {
+        "default": "mdi:screw-lag"
+      },
       "active_actual": {
         "default": "mdi:gauge"
       },

@@ -479,6 +479,12 @@
       "transport_screw_speed": {
         "name": "Förderschneckendrehzahl"
       },
+      "exhaust_fan_speed_target": {
+        "name": "Abgasventilatordrehzahl Sollwert"
+      },
+      "transport_screw_speed_target": {
+        "name": "Förderschneckendrehzahl Sollwert"
+      },
       "active_actual": {
         "name": "Verbrennungsluft"
       },

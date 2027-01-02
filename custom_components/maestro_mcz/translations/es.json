@@ -479,6 +479,12 @@
       "transport_screw_speed": {
         "name": "Velocidad del sinfín"
       },
+      "exhaust_fan_speed_target": {
+        "name": "Velocidad objetivo del ventilador de humos"
+      },
+      "transport_screw_speed_target": {
+        "name": "Velocidad objetivo del sinfín"
+      },
       "active_actual": {
         "name": "Aire de combustión"
       },

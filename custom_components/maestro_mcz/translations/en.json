@@ -479,6 +479,12 @@
         "transport_screw_speed": {
           "name": "Auger screw speed"
         },
+        "exhaust_fan_speed_target": {
+          "name": "Exhaust fan speed target"
+        },
+        "transport_screw_speed_target": {
+          "name": "Auger screw speed target"
+        },
         "active_actual": {
           "name": "Combustion air"
         },

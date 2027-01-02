@@ -73,6 +73,8 @@ SCALAR_FEATURES = {
         FeatureDefinition("board_temperature", ValueKind.NUMBER, "celsius"),
         FeatureDefinition("exhaust_fan_speed", ValueKind.NUMBER, "rpm"),
         FeatureDefinition("transport_screw_speed", ValueKind.NUMBER, "rpm"),
+        FeatureDefinition("exhaust_fan_speed_target", ValueKind.NUMBER, "rpm"),
+        FeatureDefinition("transport_screw_speed_target", ValueKind.NUMBER, "rpm"),
         FeatureDefinition("active_actual", ValueKind.NUMBER),
         FeatureDefinition("active_setpoint", ValueKind.NUMBER),
         FeatureDefinition("next_maintenance", ValueKind.NUMBER, "hours"),

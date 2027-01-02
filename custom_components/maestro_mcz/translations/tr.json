@@ -510,6 +510,12 @@
       "transport_screw_speed": {
         "name": "Helezon vida hızı"
       },
+      "exhaust_fan_speed_target": {
+        "name": "Egzoz fanı hızı hedefi"
+      },
+      "transport_screw_speed_target": {
+        "name": "Helezon vida hızı hedefi"
+      },
       "active_actual": {
         "name": "Yanma havası"
       },

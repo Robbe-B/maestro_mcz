@@ -479,6 +479,12 @@
       "transport_screw_speed": {
         "name": "Velocità coclea"
       },
+      "exhaust_fan_speed_target": {
+        "name": "Velocità impostata ventilatore fumi"
+      },
+      "transport_screw_speed_target": {
+        "name": "Velocità impostata coclea"
+      },
       "active_actual": {
         "name": "Aria di combustione"
       },
