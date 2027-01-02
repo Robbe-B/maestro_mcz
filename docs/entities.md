@@ -116,7 +116,7 @@ is a different feature: a temperature threshold, not an on/off switch.
 | Internal temperatures | [Exhaust temperature](entities/exhaust-temperature/README.md), [Board temperature](entities/board-temperature/README.md) |
 | Operating information | [Current state](entities/current-state/README.md), [Current mode](entities/current-mode/README.md) |
 | Mechanical information | [Exhaust fan speed](entities/exhaust-fan-speed/README.md), [Auger screw speed](entities/auger-screw-speed/README.md) |
-| Mechanical targets | [Exhaust fan speed target](entities/exhaust-fan-speed-target/README.md), [Auger screw speed target](entities/auger-screw-speed-target/README.md) |
+| Mechanical targets | [Exhaust fan speed target](entities/exhaust-fan-speed-target/README.md) (M1 requires Active disabled), [Auger screw speed target](entities/auger-screw-speed-target/README.md) |
 | Combustion air diagnostics | [Combustion air](entities/combustion-air/README.md), [Combustion air target](entities/combustion-air-target/README.md) |
 | Maintenance | [Next maintenance](entities/next-maintenance/README.md) |
 

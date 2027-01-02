@@ -1419,6 +1419,123 @@ async def test_state_diagnostics_discover_independently_and_retain_missing_readi
     assert sensor.available is False
 
 
+@pytest.mark.parametrize("active", [True, False])
+@pytest.mark.parametrize("value", [241, 0])
+async def test_m1_active_status_disambiguates_target_sensors(
+    hass, entry, coordinator, stove, controller, active, value
+):
+    """Show M1's reused target as combustion or RPM only with explicit Active evidence, preserving IDs through gaps."""
+    # 1. M1 reports Active status, but only Status has a requested target.
+    ping_group = stove.find_group("cod_for_spe_mqtt")
+    ping_group.configuration_name = "PING STOVE"
+    ping_group.configurations[0].sensor_name = "m1_cod_for_spe_mqtt"
+    assert stove.model_generation is binding_types.StoveGeneration.M1
+    stove.State.vel_imp_ventola_fumi = None
+    stove.State.pressione_imp = None
+    stove.Status.vel_imp_ventola_fumi = 2800
+    stove.Status.act = active
+    keys = {"active_setpoint", "exhaust_fan_speed_target"}
+    module = importlib.import_module("custom_components.maestro_mcz.sensor")
+    added = Mock()
+    requests = list(controller.mock_calls)
+    coordinator.reconcile_features()
+    await module.async_setup_entry(hass, entry, added)
+    assert [
+        sensor
+        for batch in added.call_args_list
+        for sensor in batch.args[0]
+        if sensor.translation_key in keys
+    ] == []
+    added.reset_mock()
+
+    # 2. A later target, including zero, creates exactly the sensor with the reported meaning.
+    stove.State.vel_imp_ventola_fumi = value
+    coordinator.reconcile_features()
+    coordinator.async_update_listeners()
+    targets = [
+        sensor
+        for batch in added.call_args_list
+        for sensor in batch.args[0]
+        if sensor.translation_key in keys
+    ]
+    assert len(targets) == 1
+    sensor = targets[0]
+    expected_key = "active_setpoint" if active else "exhaust_fan_speed_target"
+    expected_suffix = "active_setpoint" if active else "vel_imp_ventola_fumi"
+    assert sensor.translation_key == expected_key
+    assert sensor.unique_id == f"{stove.UniqueCode}-{expected_suffix}"
+    assert sensor.native_value == value
+    assert sensor.native_unit_of_measurement == (None if active else "rpm")
+    assert sensor.state_class is SensorStateClass.MEASUREMENT
+    assert sensor.entity_registry_enabled_default is True
+    operation = sensor._feature
+
+    # 3. Missing or malformed Active status never assigns a meaning or substitutes another target.
+    stove.State.pressione_imp = 365
+    for unknown_active in (None, 1, 0):
+        stove.Status.act = unknown_active
+        coordinator.reconcile_features()
+        sensor._handle_coordinator_update_internal()
+        coordinator.async_update_listeners()
+        assert sensor.native_value is None
+        assert sensor.available is True
+        assert sensor._feature is operation
+    stove.Status.act = active
+    stove.State.vel_imp_ventola_fumi = None
+    coordinator.reconcile_features()
+    sensor._handle_coordinator_update_internal()
+    assert sensor.native_value is None
+    stove.State.vel_imp_ventola_fumi = value
+    coordinator.reconcile_features()
+    sensor._handle_coordinator_update_internal()
+    assert sensor.native_value == value
+
+    # 4. Switching Active changes the value's meaning without duplicating or replacing existing entities.
+    stove.Status.act = not active
+    coordinator.reconcile_features()
+    sensor._handle_coordinator_update_internal()
+    coordinator.async_update_listeners()
+    assert sensor.native_value is None
+    assert sensor._feature is operation
+    targets = [
+        entity
+        for batch in added.call_args_list
+        for entity in batch.args[0]
+        if entity.translation_key in keys
+    ]
+    assert len(targets) == 2
+    other = next(entity for entity in targets if entity is not sensor)
+    assert other.translation_key != expected_key
+    other_suffix = "vel_imp_ventola_fumi" if active else "active_setpoint"
+    assert other.unique_id == f"{stove.UniqueCode}-{other_suffix}"
+    assert other.native_value == value
+    assert other.native_unit_of_measurement == ("rpm" if active else None)
+    assert controller.mock_calls == requests
+
+
+@pytest.mark.parametrize("active", [True, False, None])
+def test_m2_targets_use_independent_fields_regardless_of_active_status(stove, active):
+    """Keep both M2 targets independent of Active status rather than applying M1's reused-field interpretation."""
+    # 1. M2 reports distinct combustion and fan targets with any Active status.
+    assert stove.model_generation is binding_types.StoveGeneration.M2_PLUS
+    stove.Status.act = active
+    stove.State.pressione_imp = 365
+    stove.State.vel_imp_ventola_fumi = 2800
+
+    # 2. Prepare ordinary cached readings without replacing either target with the other.
+    features = prepare_cloud_features(stove, lambda: UTC)
+    targets = {
+        feature.operation.definition.key: feature.operation
+        for feature in features.readings
+        if feature.operation.definition.key
+        in {"active_setpoint", "exhaust_fan_speed_target"}
+    }
+
+    # 3. Both targets remain readable with their own reported values.
+    assert targets["active_setpoint"].value == 365
+    assert targets["exhaust_fan_speed_target"].value == 2800
+
+
 @pytest.mark.parametrize("command_name", ["com_reset_allarm", "m1_com_reset_allarm"])
 async def test_alarm_reset_is_a_configuration_button(
     hass, entry, coordinator, stove, controller, configuration, command_name

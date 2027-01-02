@@ -26,6 +26,10 @@ Appears after a reported reading, including zero or on a later update.
 Missing Cloud readings show as unknown. Connection loss, missing BLE readings
 or stale BLE data makes it unavailable.
 
+On M1, the stove must report Active as disabled. Active-enabled M1 stoves
+report a [Combustion air target](../combustion-air-target/README.md) instead.
+If Active status is missing, no RPM target is inferred.
+
 The expected speed depends on the stove's operating phase. Use your manual or
 installer to interpret unusual readings.
 

@@ -208,12 +208,18 @@ class CloudBinaryReadingBinding(CloudFeatureBinding):
 
 @dataclass(kw_only=True)
 class CloudSensorReadingBinding(CloudFeatureBinding):
-    """Declare sensor fields and canonical value aliases."""
+    """Declare sensor fields and canonical value aliases.
+
+    M1 may reuse a State field for a different meaning depending on an explicit
+    Status boolean. Keep that condition separate from the field's wire name.
+    """
 
     value_response_source: (
         CloudResponseSource | dict[StoveGeneration, CloudResponseSource]
     ) = CloudResponseSource.STATE
     api_value_renames: dict[str, str] | None = None
+    sensor_get_name_m1: str | None = None
+    status_condition_m1: tuple[str, bool] | None = None
 
 
 @dataclass(kw_only=True)
