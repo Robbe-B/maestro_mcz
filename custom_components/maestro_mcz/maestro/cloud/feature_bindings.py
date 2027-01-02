@@ -111,6 +111,7 @@ TRANSPORT_SCREW_SPEED = CloudSensorReadingBinding(
 # Docs: docs/entities/exhaust-fan-speed-target/README.md
 EXHAUST_FAN_SPEED_TARGET = CloudSensorReadingBinding(
     sensor_get_name="vel_imp_ventola_fumi",
+    status_condition_m1=("act", False),
     value_response_source=CloudResponseSource.STATE,
     feature=FEATURES["exhaust_fan_speed_target"],
     binding_id="exhaust_fan_speed_target",
@@ -972,6 +973,8 @@ SENSOR_READINGS: list[CloudSensorReadingBinding] = [
     # Docs: docs/entities/combustion-air-target/README.md
     CloudSensorReadingBinding(
         sensor_get_name="pressione_imp",
+        sensor_get_name_m1="vel_imp_ventola_fumi",
+        status_condition_m1=("act", True),
         value_response_source=CloudResponseSource.STATE,
         feature=FEATURES["active_setpoint"],
         binding_id="active_setpoint",

@@ -89,6 +89,21 @@ def get_response_value(
                 return value if divisor == 1 else value / divisor
         return None
     name = sensor_get_name or config.sensor_get_name
+    if (
+        isinstance(config, CloudSensorReadingBinding)
+        and model_generation is StoveGeneration.M1
+    ):
+        if sensor_get_name is None and config.sensor_get_name_m1 is not None:
+            name = config.sensor_get_name_m1
+        if config.status_condition_m1 is not None:
+            status_name, expected = config.status_condition_m1
+            if (
+                read_response_value(
+                    CloudResponseSource.STATUS, state, status, status_name
+                )
+                is not expected
+            ):
+                return None
     if name is None:
         raise ValueError("A response reading requires a sensor name")
     return read_response_value(source, state, status, name, counters=counters)

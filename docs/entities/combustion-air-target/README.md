@@ -26,6 +26,11 @@ Appears after a reported reading, including zero or on a later update.
 Missing Cloud readings show as unknown. Connection loss, missing BLE readings
 or stale BLE data makes it unavailable.
 
+Active is the stove's automatic combustion regulation. On M1, the stove must
+report Active as enabled. This target is reported instead
+of a separate [Exhaust fan speed target](../exhaust-fan-speed-target/README.md).
+If Active status is missing or disabled, no combustion target is inferred.
+
 Values are shown as reported, without scaling or a physical unit. Ask your
 installer to interpret unusual readings; this sensor does not diagnose faults.
 
