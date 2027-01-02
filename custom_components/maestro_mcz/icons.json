@@ -122,6 +122,12 @@
       "transport_screw_speed": {
         "default": "mdi:screw-lag"
       },
+      "active_actual": {
+        "default": "mdi:gauge"
+      },
+      "active_setpoint": {
+        "default": "mdi:gauge"
+      },
       "next_maintenance": {
         "default": "mdi:wrench-clock"
       },

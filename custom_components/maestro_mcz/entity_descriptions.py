@@ -626,6 +626,22 @@ ENTITY_DESCRIPTIONS = {
         state_class=SensorStateClass.MEASUREMENT,
         enabled_by_default=True,
     ),
+    "active_actual": StoveEntityDescription(
+        identity_suffix="active_actual",
+        name="Combustion air",
+        translation_key="active_actual",
+        category=EntityCategory.DIAGNOSTIC,
+        state_class=SensorStateClass.MEASUREMENT,
+        enabled_by_default=True,
+    ),
+    "active_setpoint": StoveEntityDescription(
+        identity_suffix="active_setpoint",
+        name="Combustion air target",
+        translation_key="active_setpoint",
+        category=EntityCategory.DIAGNOSTIC,
+        state_class=SensorStateClass.MEASUREMENT,
+        enabled_by_default=True,
+    ),
     "next_maintenance": StoveEntityDescription(
         identity_suffix="ore_prox_manut",
         name="Next maintenance",

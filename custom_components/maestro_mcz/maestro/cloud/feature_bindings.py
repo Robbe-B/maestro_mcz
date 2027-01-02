@@ -944,6 +944,20 @@ SENSOR_READINGS: list[CloudSensorReadingBinding] = [
     EXHAUST_FAN_SPEED,
     # Docs: docs/entities/auger-screw-speed/README.md
     TRANSPORT_SCREW_SPEED,
+    # Docs: docs/entities/combustion-air/README.md
+    CloudSensorReadingBinding(
+        sensor_get_name="pressione",
+        value_response_source=CloudResponseSource.STATE,
+        feature=FEATURES["active_actual"],
+        binding_id="active_actual",
+    ),
+    # Docs: docs/entities/combustion-air-target/README.md
+    CloudSensorReadingBinding(
+        sensor_get_name="pressione_imp",
+        value_response_source=CloudResponseSource.STATE,
+        feature=FEATURES["active_setpoint"],
+        binding_id="active_setpoint",
+    ),
     # Docs: docs/entities/next-maintenance/README.md
     NEXT_MAINTENANCE,
     # Docs: docs/entities/ignition-count/README.md

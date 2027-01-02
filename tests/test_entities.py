@@ -17,7 +17,7 @@ import pytest
 from homeassistant.components.climate import ClimateEntityFeature, HVACAction, HVACMode
 from homeassistant.components.fan import FanEntityFeature
 from homeassistant.components.number import NumberMode
-from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.const import STATE_UNAVAILABLE, Platform, UnitOfTemperature
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
@@ -1305,6 +1305,86 @@ async def test_operating_sensors_are_regular_entities(
     assert operating_sensor.unique_id == f"SERIAL-001-{prop}"
     assert operating_sensor.entity_registry_enabled_default is True
     assert operating_sensor.native_value == value
+
+
+@pytest.mark.parametrize(
+    "key,field,value",
+    [
+        ("active_actual", "pressione", 324),
+        ("active_setpoint", "pressione_imp", 365),
+        ("active_actual", "pressione", 0),
+        ("active_setpoint", "pressione_imp", 0),
+    ],
+)
+async def test_active_diagnostics_discover_independently_and_retain_missing_readings(
+    hass, entry, coordinator, stove, key, field, value
+):
+    """Record each reported Active value without guessed units or fabricated missing values."""
+    # 1. Status values alone must not substitute for the app's State readings.
+    stove.State.pressione = None
+    stove.State.pressione_imp = None
+    stove.Status.pressione = 999
+    stove.Status.pressione_imp = 888
+    stove.Status.pressione_pascal = 777
+    coordinator.reconcile_features()
+    module = importlib.import_module("custom_components.maestro_mcz.sensor")
+    added = Mock()
+    await module.async_setup_entry(hass, entry, added)
+    initial = [
+        sensor
+        for batch in added.call_args_list
+        for sensor in batch.args[0]
+        if sensor.translation_key in {"active_actual", "active_setpoint"}
+    ]
+    assert initial == []
+    added.reset_mock()
+
+    # 2. A later single reading, including zero, discovers exactly its own diagnostic.
+    setattr(stove.State, field, value)
+    coordinator.reconcile_features()
+    coordinator.async_update_listeners()
+    discovered = [
+        sensor
+        for batch in added.call_args_list
+        for sensor in batch.args[0]
+        if sensor.translation_key in {"active_actual", "active_setpoint"}
+    ]
+    assert len(discovered) == 1
+    sensor = discovered[0]
+    assert sensor.translation_key == key
+    assert sensor.unique_id == f"{stove.UniqueCode}-{key}"
+    assert sensor.native_value == value
+    assert sensor.native_unit_of_measurement is None
+    assert sensor.device_class is None
+    assert sensor.state_class is SensorStateClass.MEASUREMENT
+    assert sensor.entity_category is EntityCategory.DIAGNOSTIC
+    assert sensor.entity_registry_enabled_default is True
+    assert sensor.available is True
+    operation = sensor._feature
+
+    # 3. Missing data stays unknown; recovery reuses the operation and never duplicates it.
+    setattr(stove.State, field, None)
+    coordinator.reconcile_features()
+    sensor._handle_coordinator_update_internal()
+    assert sensor.native_value is None
+    assert sensor.available is True
+    setattr(stove.State, field, value)
+    coordinator.reconcile_features()
+    sensor._handle_coordinator_update_internal()
+    coordinator.async_update_listeners()
+    assert sensor._feature is operation
+    assert sensor.native_value == value
+    assert sensor.available is True
+    assert (
+        sum(
+            entity.translation_key == key
+            for batch in added.call_args_list
+            for entity in batch.args[0]
+        )
+        == 1
+    )
+    coordinator.last_update_success = False
+    assert sensor.available is False
 
 
 @pytest.mark.parametrize("command_name", ["com_reset_allarm", "m1_com_reset_allarm"])

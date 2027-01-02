@@ -479,6 +479,12 @@
         "transport_screw_speed": {
           "name": "Auger screw speed"
         },
+        "active_actual": {
+          "name": "Combustion air"
+        },
+        "active_setpoint": {
+          "name": "Combustion air target"
+        },
         "next_maintenance": {
           "name": "Next maintenance"
         },

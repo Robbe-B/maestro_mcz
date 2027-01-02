@@ -479,6 +479,12 @@
       "transport_screw_speed": {
         "name": "Vitesse de la vis sans fin"
       },
+      "active_actual": {
+        "name": "Air de combustion"
+      },
+      "active_setpoint": {
+        "name": "Consigne d'air de combustion"
+      },
       "next_maintenance": {
         "name": "Prochain entretien"
       },

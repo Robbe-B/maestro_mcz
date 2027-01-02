@@ -479,6 +479,12 @@
       "transport_screw_speed": {
         "name": "Velocidad del sinfín"
       },
+      "active_actual": {
+        "name": "Aire de combustión"
+      },
+      "active_setpoint": {
+        "name": "Consigna de aire de combustión"
+      },
       "next_maintenance": {
         "name": "Próximo mantenimiento"
       },
