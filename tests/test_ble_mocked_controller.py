@@ -599,6 +599,72 @@ def test_combustion_air_rejects_unusable_live_evidence(unusable):
         assert target.value is None
 
 
+@pytest.mark.parametrize(
+    "word,expected",
+    [(0x0304, 3), (0x0004, 0), (0x0500, 5), (0x8001, 128), (0xFFFF, 255)],
+)
+def test_power_level_reads_only_the_active_high_byte(word, expected):
+    """Read the app's active power independently of alarm type and Manual power, preserving zero and the unsigned byte."""
+    # 1. A complete Status batch has an alarm byte and a different requested level.
+    captured = datetime.now(UTC)
+    words = [0] * 67
+    words[3] = word
+    data = BleData(
+        (
+            BleRegisterValues(800, tuple(words), captured, "live"),
+            BleRegisterValues(1003, (2,), captured, "live"),
+        )
+    )
+    connected = Mock(return_value=True)
+    power = BleReading(ble_bindings.POWER_LEVEL, connected)
+    power.data = data
+
+    # 2. Existing cached decoding exposes the high byte without scaling or commands.
+    assert power.available
+    assert power.value == expected
+    assert data.read(ble_bindings.POWER_LEVEL) == expected
+    assert power.definition.key == "power_level"
+    assert power.definition.unit is None
+
+    # 3. Loss of connection withdraws the observation rather than guessing zero.
+    connected.return_value = False
+    assert not power.available
+    assert power.value is None
+
+
+@pytest.mark.parametrize(
+    "capture", ["missing", "stale", "future", "mocked", "invalidated"]
+)
+def test_power_level_requires_its_own_current_live_capture(capture):
+    """Neighboring readings and retained recordings cannot make an absent or expired power observation live."""
+    # 1. The exact power word is missing or lacks usable live evidence.
+    now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    captured = now + timedelta(
+        seconds=-31 if capture == "stale" else 1 if capture == "future" else 0
+    )
+    origin = "mocked_diagnostics" if capture == "mocked" else "live"
+    address = 802 if capture == "missing" else 803
+    reading = BleReading(ble_bindings.POWER_LEVEL, lambda: True)
+    reading.data = BleData(
+        (
+            BleRegisterValues(address, (0x0304,), captured, origin),
+            BleRegisterValues(1003, (2,), now, "live"),
+        )
+    )
+    if capture == "invalidated":
+        reading.invalidate()
+
+    # 2. Read through the ordinary freshness and ownership contract.
+    with patch.object(ble_readings, "datetime") as clock:
+        clock.now.return_value = now
+        available = reading.available
+        value = reading.value
+
+    # 3. No unavailable capture is replaced by an adjacent word or Manual setting.
+    assert not available
+    assert value is None
+
+
 @pytest.mark.parametrize("targets", [(2800, 1500), (0, 0), (0x8000, 0xFFFF)])
 def test_motor_speed_targets_read_unscaled_unsigned_rpm(targets):
     """Requested speeds must stay separate from actual speeds and motor outputs, including high bits."""

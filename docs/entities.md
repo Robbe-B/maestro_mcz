@@ -114,7 +114,7 @@ is a different feature: a temperature threshold, not an on/off switch.
 | Room temperatures | [Ambient temperature](entities/ambient-temperature/README.md), [Wi-Fi probe temperature](entities/wifi-probe-temperature/README.md) |
 | Water temperatures | [Heating water temperature](entities/heating-water-temperature/README.md), [Domestic hot water temperature](entities/domestic-hot-water-temperature/README.md), [Buffer tank temperature](entities/buffer-tank-temperature/README.md) |
 | Internal temperatures | [Exhaust temperature](entities/exhaust-temperature/README.md), [Board temperature](entities/board-temperature/README.md) |
-| Operating information | [Current state](entities/current-state/README.md), [Current mode](entities/current-mode/README.md) |
+| Operating information | [Current state](entities/current-state/README.md), [Current mode](entities/current-mode/README.md), [Power level](entities/power-level/README.md) |
 | Mechanical information | [Exhaust fan speed](entities/exhaust-fan-speed/README.md), [Auger screw speed](entities/auger-screw-speed/README.md) |
 | Mechanical targets | [Exhaust fan speed target](entities/exhaust-fan-speed-target/README.md) (M1 requires Active disabled), [Auger screw speed target](entities/auger-screw-speed-target/README.md) |
 | Combustion air diagnostics | [Combustion air](entities/combustion-air/README.md), [Combustion air target](entities/combustion-air-target/README.md) |

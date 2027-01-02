@@ -519,6 +519,9 @@
       "active_actual": {
         "name": "Yanma havası"
       },
+      "power_level": {
+        "name": "Güç seviyesi"
+      },
       "active_setpoint": {
         "name": "Yanma havası hedefi"
       },

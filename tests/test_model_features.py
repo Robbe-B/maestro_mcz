@@ -685,6 +685,72 @@ async def test_ble_setting_rejects_invalid_encoder_word_before_dispatch(encoded)
     assert operation.value == "3"
 
 
+def test_power_level_keeps_one_instance_across_cloud_and_ble(stove, controller):
+    """The same app reading must retain its identity through source changes without borrowing the inactive value."""
+    # 1. Both owners prepare the same semantic reading with different observations.
+    stove.State.potenza_att = 4
+    requests = list(controller.mock_calls)
+    catalogue = StoveFeatures()
+    resources = ConfiguredFeatures()
+    active = "cloud"
+    cloud = prepare_cloud_features(stove, lambda: UTC)
+    join_prepared_features(
+        catalogue,
+        cloud,
+        resources,
+        source="cloud",
+        active_source=lambda: active,
+    )
+    operations = BleOperations()
+    captured = datetime.now(UTC)
+    data = BleData((BleRegisterValues(803, (0x0301,), captured, "live"),))
+    ble = operations.prepare(
+        catalogue, connected=lambda: True, write=AsyncMock(), data=data
+    )
+    join_prepared_features(
+        catalogue, ble, resources, source="ble", active_source=lambda: active
+    )
+    entries = [
+        entry
+        for entry in catalogue.readings
+        if entry.operation.definition.key == "power_level"
+    ]
+    assert len(entries) == 1
+    entry = entries[0]
+    operation = entry.operation
+    assert entry.presentation_key == "power_level"
+    assert operation.definition is FEATURES["power_level"]
+    assert operation.value == 4
+
+    # 2. Explicit source selection changes the value, never the instance or identity.
+    active = "ble"
+    assert operation.available
+    assert operation.value == 3
+    operations.invalidate_measurements()
+    assert not operation.available
+    assert operation.value is None
+    operations.publish_measurements(
+        BleData((BleRegisterValues(803, (1,), captured, "live"),))
+    )
+    assert operation.available
+    assert operation.value == 0
+    join_prepared_features(
+        catalogue, ble, resources, source="ble", active_source=lambda: active
+    )
+    assert entry.operation is operation
+    power_instances = sum(
+        item.operation.definition.key == "power_level" for item in catalogue.readings
+    )
+    assert power_instances == 1
+
+    # 3. Missing Cloud data also remains unknown instead of silently using BLE.
+    active = "cloud"
+    assert operation.value == 4
+    stove.State.potenza_att = None
+    assert operation.value is None
+    assert controller.mock_calls == requests
+
+
 def test_ble_removed_reading_loses_its_capture_before_support_returns():
     """Support loss must revoke an old source, not leave its last capture readable."""
     # 1. Confirm a model-dependent reading from its own fresh BLE observation.

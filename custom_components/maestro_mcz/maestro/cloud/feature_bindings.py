@@ -951,6 +951,13 @@ SENSOR_READINGS: list[CloudSensorReadingBinding] = [
     ),
     # Docs: docs/entities/current-mode/README.md
     CURRENT_MODE,
+    # Docs: docs/entities/power-level/README.md
+    CloudSensorReadingBinding(
+        sensor_get_name="potenza_att",
+        value_response_source=CloudResponseSource.STATE,
+        feature=FEATURES["power_level"],
+        binding_id="power_level",
+    ),
     # Docs: docs/entities/exhaust-temperature/README.md
     EXHAUST_TEMPERATURE,
     # Docs: docs/entities/board-temperature/README.md

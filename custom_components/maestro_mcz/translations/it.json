@@ -488,6 +488,9 @@
       "active_actual": {
         "name": "Aria di combustione"
       },
+      "power_level": {
+        "name": "Livello di potenza"
+      },
       "active_setpoint": {
         "name": "Valore impostato dell'aria di combustione"
       },

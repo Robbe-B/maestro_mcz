@@ -21,6 +21,7 @@ from .binding_types import (
     BleReadingBinding,
     BleSettingBinding,
     BleWaterHeaterBinding,
+    decode_actual_power_level,
     decode_alarm,
     decode_alarm_history_offset,
     decode_binary_word,
@@ -211,6 +212,13 @@ CURRENT_MODE: BleReadingBinding[FeatureValue] = BleReadingBinding(
     word_count=1,
     decode=decode_current_mode,
     presentation_key="current_mode",
+)
+POWER_LEVEL: BleReadingBinding[FeatureValue] = BleReadingBinding(
+    feature=FEATURES["power_level"],
+    address=803,
+    word_count=1,
+    decode=decode_actual_power_level,
+    presentation_key="power_level",
 )
 CLIMATES = (
     BleClimateBinding(
@@ -463,6 +471,7 @@ TOTAL_OPERATING_TIME: BleReadingBinding[FeatureValue] = BleReadingBinding(
 SENSOR_READINGS = (
     ROOM_TEMPERATURE,
     CURRENT_MODE,
+    POWER_LEVEL,
     CURRENT_STATE,
     EXHAUST_TEMPERATURE,
     BOARD_TEMPERATURE,

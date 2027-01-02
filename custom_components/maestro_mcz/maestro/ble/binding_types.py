@@ -336,6 +336,11 @@ def decode_unsigned_word(words: tuple[int, ...]) -> int:
     return words[0]
 
 
+def decode_actual_power_level(words: tuple[int, ...]) -> int:
+    """Read the active power byte without including the low-byte alarm type."""
+    return words[0] >> 8
+
+
 def encode_unsigned_word(value: float) -> int:
     """Preserve whole unscaled values without truncation or word overflow."""
     if (

@@ -116,6 +116,9 @@
       "current_mode": {
         "default": "mdi:tune"
       },
+      "power_level": {
+        "default": "mdi:fire"
+      },
       "exhaust_fan_speed": {
         "default": "mdi:fan-chevron-up"
       },

@@ -1419,6 +1419,79 @@ async def test_state_diagnostics_discover_independently_and_retain_missing_readi
     assert sensor.available is False
 
 
+@pytest.mark.parametrize("generation", list(binding_types.StoveGeneration))
+@pytest.mark.parametrize("value", [0, 3, 5])
+async def test_power_level_discovers_the_app_reading_and_retains_it_through_gaps(
+    hass, entry, coordinator, stove, controller, generation, value
+):
+    """Show the app's operating level on both generations without substituting a requested level or duplicating sensors."""
+    # 1. Only Status and unrelated State fields have values before discovery.
+    if generation is binding_types.StoveGeneration.M1:
+        ping_group = stove.find_group("cod_for_spe_mqtt")
+        ping_group.configuration_name = "PING STOVE"
+        ping_group.configurations[0].sensor_name = "m1_cod_for_spe_mqtt"
+    assert stove.model_generation is generation
+    stove.State.potenza_att = None
+    stove.State.potenza_counter = 123
+    stove.Status.potenza_att = 4
+    stove.Status.set_pot_man = 2
+    requests = list(controller.mock_calls)
+    module = importlib.import_module("custom_components.maestro_mcz.sensor")
+    added = Mock()
+    coordinator.reconcile_features()
+    await module.async_setup_entry(hass, entry, added)
+    assert [
+        entity
+        for batch in added.call_args_list
+        for entity in batch.args[0]
+        if entity.translation_key == "power_level"
+    ] == []
+    added.reset_mock()
+
+    # 2. The first State reading, including zero, adds a regular unitless sensor.
+    stove.State.potenza_att = value
+    coordinator.reconcile_features()
+    coordinator.async_update_listeners()
+    sensors = [
+        entity
+        for batch in added.call_args_list
+        for entity in batch.args[0]
+        if entity.translation_key == "power_level"
+    ]
+    assert len(sensors) == 1
+    sensor = sensors[0]
+    assert sensor.unique_id == f"{stove.UniqueCode}-power_level"
+    assert sensor.native_value == value
+    assert sensor.native_unit_of_measurement is None
+    assert sensor.device_class is None
+    assert sensor.state_class is SensorStateClass.MEASUREMENT
+    assert sensor.entity_category is None
+    assert sensor.entity_registry_enabled_default is True
+    operation = sensor._feature
+
+    # 3. Missing data is unknown; recovery keeps the same operation and entity.
+    stove.State.potenza_att = None
+    coordinator.reconcile_features()
+    sensor._handle_coordinator_update_internal()
+    assert sensor.native_value is None
+    assert sensor.available is True
+    stove.State.potenza_att = value
+    coordinator.reconcile_features()
+    sensor._handle_coordinator_update_internal()
+    coordinator.async_update_listeners()
+    assert sensor.native_value == value
+    assert sensor._feature is operation
+    discoveries = sum(
+        entity.translation_key == "power_level"
+        for batch in added.call_args_list
+        for entity in batch.args[0]
+    )
+    assert discoveries == 1
+    assert controller.mock_calls == requests
+    coordinator.last_update_success = False
+    assert sensor.available is False
+
+
 @pytest.mark.parametrize("active", [True, False])
 @pytest.mark.parametrize("value", [241, 0])
 async def test_m1_active_status_disambiguates_target_sensors(
