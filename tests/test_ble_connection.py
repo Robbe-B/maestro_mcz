@@ -12,6 +12,7 @@ from bleak.backends import BleakBackend
 from bleak.backends.bluezdbus.client import BleakClientBlueZDBus
 from bleak.backends.client import BaseBleakClient
 from bleak.backends.device import BLEDevice
+from bleak.exc import BleakDBusError
 from dbus_fast import Message, MessageType
 from habluetooth import (
     BaseHaRemoteScanner,
@@ -152,33 +153,32 @@ async def test_native_ha_wrapper_routes_and_tracks_proxy_connection(
     backend.disconnect.assert_awaited_once()
 
 
-async def test_connection_settles_for_one_second_before_notifications_and_identity(
+async def test_connection_settles_for_two_seconds_before_notifications_and_identity(
     ble_device, ble_connector, ble_gatt, ble_reply, ble_setup_settle_delay, monkeypatch
 ):
-    """The link must settle after capacity confirmation before any identity exchange can start."""
-    # 1. Restore the real delay and observe completion of the actual capacity preparation.
+    """Allow the link to settle before subscription and confirm capacity before any exchange."""
+    # 1. Restore the real delay and observe connection establishment.
     monkeypatch.setattr(client_module, "_SETUP_SETTLE_DELAY", ble_setup_settle_delay)
     client = MczBleClient()
-    capacity_ready = asyncio.Event()
+    link_ready = asyncio.Event()
     loop = asyncio.get_running_loop()
-    confirmed_at = 0.0
-    original_prepare = client._prepare_write_capacity
+    established_at = 0.0
 
-    async def prepare_capacity(gatt, session):
-        nonlocal confirmed_at
-        await original_prepare(gatt, session)
-        confirmed_at = loop.time()
-        capacity_ready.set()
+    async def establish(*args, **kwargs):
+        nonlocal established_at
+        established_at = loop.time()
+        link_ready.set()
+        return ble_gatt
 
     async def subscribe(*args, **kwargs):
-        assert loop.time() - confirmed_at >= 1.0
+        assert loop.time() - established_at >= 2.0
 
-    monkeypatch.setattr(client, "_prepare_write_capacity", prepare_capacity)
+    ble_connector.side_effect = establish
     ble_gatt.start_notify.side_effect = subscribe
     # 2. The owned link remains unavailable and sends nothing during settling.
     opening = asyncio.create_task(client.connect(ble_device))
     try:
-        await capacity_ready.wait()
+        await link_ready.wait()
         assert client.owns_connection
         assert not client.is_connected
         ble_gatt.start_notify.assert_not_awaited()
@@ -200,21 +200,20 @@ async def test_interrupted_connection_settling_releases_without_subscribing(
     ble_device, ble_connector, ble_gatt, ble_setup_settle_delay, monkeypatch, failure
 ):
     """Stopping or losing the link during settling must not subscribe or leave physical ownership."""
-    # 1. Capacity is ready, but the actual one-second settling interval is still pending.
+    # 1. GATT is established, but the actual two-second settling interval is still pending.
     monkeypatch.setattr(client_module, "_SETUP_SETTLE_DELAY", ble_setup_settle_delay)
     if failure == "timeout":
         monkeypatch.setattr(client_module, "_CONNECT_TIMEOUT", 0.02)
     client = MczBleClient()
-    capacity_ready = asyncio.Event()
-    original_prepare = client._prepare_write_capacity
+    link_ready = asyncio.Event()
 
-    async def prepare_capacity(gatt, session):
-        await original_prepare(gatt, session)
-        capacity_ready.set()
+    async def establish(*args, **kwargs):
+        link_ready.set()
+        return ble_gatt
 
-    monkeypatch.setattr(client, "_prepare_write_capacity", prepare_capacity)
+    ble_connector.side_effect = establish
     opening = asyncio.create_task(client.connect(ble_device))
-    await capacity_ready.wait()
+    await link_ready.wait()
     # 2. Explicit stop, backend loss or the setup deadline interrupts settling.
     if failure == "cancel":
         await client.disconnect()
@@ -251,7 +250,7 @@ async def test_interrupted_connection_settling_releases_without_subscribing(
 async def test_bluez_acquires_real_capacity_before_identity_requests(
     ble_device, ble_connector, ble_gatt, ble_reply, mtu, calendar
 ):
-    """A default characteristic limit must not hide sufficient negotiated BlueZ capacity."""
+    """Subscribe before probing BlueZ MTU, keeping the session unready until capacity is confirmed."""
     # 1. BlueZ keeps reporting 20 even when its acquired MTU supports larger frames.
     characteristic = ble_gatt.services.get_characteristic.return_value
     characteristic.max_write_without_response_size = 20
@@ -267,11 +266,12 @@ async def test_bluez_acquires_real_capacity_before_identity_requests(
     client = MczBleClient()
 
     async def acquire_mtu():
-        ble_gatt.start_notify.assert_not_awaited()
+        ble_gatt.start_notify.assert_awaited_once()
         ble_gatt.write_gatt_char.assert_not_awaited()
+        assert not client.is_connected
 
     backend._acquire_mtu.side_effect = acquire_mtu
-    # 2. Connection setup confirms capacity before subscription and the first request.
+    # 2. Setup subscribes first and confirms capacity before the first request.
     try:
         if mtu - 3 < 32:
             with pytest.raises(
@@ -280,7 +280,8 @@ async def test_bluez_acquires_real_capacity_before_identity_requests(
                 await client.connect(ble_device)
             assert not client.is_connected
             assert not client.owns_connection
-            ble_gatt.start_notify.assert_not_awaited()
+            ble_gatt.start_notify.assert_awaited_once()
+            ble_gatt.stop_notify.assert_awaited_once()
             ble_gatt.write_gatt_char.assert_not_awaited()
         else:
             await client.connect(ble_device)
@@ -309,10 +310,10 @@ async def test_bluez_acquires_real_capacity_before_identity_requests(
     assert client._acquired_write_capacity is None
 
 
-async def test_bluez_acquired_descriptor_is_closed_before_notifications(
+async def test_bluez_acquired_descriptor_is_closed_after_subscription_before_exchanges(
     ble_device, ble_connector, ble_gatt
 ):
-    """Real Bleak MTU acquisition must release its write descriptor before normal GATT use."""
+    """Probe BlueZ only after subscription and release its temporary descriptor before any exchange."""
     # 1. A synthetic BlueZ reply supplies an actual local descriptor, not a device connection.
     characteristic = ble_gatt.services.get_characteristic.return_value
     characteristic.max_write_without_response_size = 20
@@ -340,20 +341,18 @@ async def test_bluez_acquired_descriptor_is_closed_before_notifications(
     )
 
     async def acquire_mtu():
-        await BleakClientBlueZDBus._acquire_mtu(backend)
-
-    async def subscribe(*args, **kwargs):
         nonlocal descriptor_closed
+        ble_gatt.start_notify.assert_awaited_once()
+        await BleakClientBlueZDBus._acquire_mtu(backend)
         with pytest.raises(OSError) as closed:
             os.fstat(read_fd)
         assert closed.value.errno == errno.EBADF
         descriptor_closed = True
 
     backend._acquire_mtu.side_effect = acquire_mtu
-    ble_gatt.start_notify.side_effect = subscribe
     client = MczBleClient()
     try:
-        # 2. Run Bleak's actual acquisition and then the integration's subscription.
+        # 2. Subscribe and then run Bleak's actual acquisition.
         await client.connect(ble_device)
         # 3. Only the exact command characteristic was acquired, and its descriptor is closed.
         request = backend._bus.call.await_args.args[0]
@@ -390,17 +389,19 @@ async def test_bluez_mtu_acquisition_does_not_use_another_characteristic(
         await client.connect(ble_device)
     # 3. The failed opening has released its physical client.
     backend._acquire_mtu.assert_not_awaited()
-    ble_gatt.start_notify.assert_not_awaited()
+    ble_gatt.start_notify.assert_awaited_once()
+    ble_gatt.stop_notify.assert_awaited_once()
     ble_gatt.write_gatt_char.assert_not_awaited()
     assert not client.owns_connection
 
 
 @pytest.mark.parametrize("failure", ["disconnect", "timeout", "cancel"])
 async def test_failed_mtu_acquisition_never_starts_an_exchange(
-    ble_device, ble_connector, ble_gatt, failure
+    ble_device, ble_connector, ble_gatt, failure, caplog
 ):
     """An interrupted MTU setup must release its session before any identity or control exchange."""
     # 1. A local BlueZ connection has not yet established its payload capacity.
+    caplog.set_level(logging.DEBUG, logger=client_module.__name__)
     characteristic = ble_gatt.services.get_characteristic.return_value
     characteristic.max_write_without_response_size = 20
     characteristic.uuid = client_module._CHAR_WRITE
@@ -423,10 +424,11 @@ async def test_failed_mtu_acquisition_never_starts_an_exchange(
         await asyncio.Event().wait()
 
     backend._acquire_mtu.side_effect = acquire_mtu
-    # 2. Disconnect, timeout or cancel before notification subscription completes.
+    # 2. Disconnect, timeout or cancel after subscription while capacity is still pending.
     with patch.object(client_module, "_CAPACITY_TIMEOUT", 0.02):
         opening = asyncio.create_task(client.connect(ble_device))
         await started.wait()
+        assert not client.is_connected
         if failure == "cancel":
             opening.cancel()
         expected = {
@@ -437,11 +439,18 @@ async def test_failed_mtu_acquisition_never_starts_an_exchange(
         with pytest.raises(expected):
             await opening
     # 3. No frame was sent and no capacity survives failed setup.
-    ble_gatt.start_notify.assert_not_awaited()
+    ble_gatt.start_notify.assert_awaited_once()
+    if failure == "disconnect":
+        ble_gatt.stop_notify.assert_not_awaited()
+    else:
+        ble_gatt.stop_notify.assert_awaited_once()
     ble_gatt.write_gatt_char.assert_not_awaited()
     ble_gatt.disconnect.assert_awaited_once()
     assert not client.owns_connection
     assert client._acquired_write_capacity is None
+    assert "phase=write_capacity" in caplog.text
+    assert "subscribed=True" in caplog.text
+    assert ble_device.address not in caplog.text
 
 
 async def test_non_bluez_connection_waits_for_public_write_capacity(
@@ -458,7 +467,8 @@ async def test_non_bluez_connection_waits_for_public_write_capacity(
     # 2. Connection setup waits while the public characteristic capacity updates.
     opening = asyncio.create_task(client.connect(ble_device))
     await asyncio.sleep(0.01)
-    ble_gatt.start_notify.assert_not_awaited()
+    ble_gatt.start_notify.assert_awaited_once()
+    assert not client.is_connected
     characteristic.max_write_without_response_size = 32
     try:
         await opening
@@ -702,13 +712,23 @@ async def test_partial_subscription_failure_releases_client(
     ble_gatt.stop_notify.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    "original",
+    [
+        BleakError("[org.bluez.Error.Failed] Subscription rejected"),
+        BleakDBusError(
+            "org.bluez.Error.NotConnected",
+            ["Not Connected: private device identifier"],
+        ),
+        BleakDBusError("org.example.private_identifier", ["private device identifier"]),
+    ],
+)
 async def test_notification_failure_logs_original_backend_exception_before_cleanup(
-    ble_device, ble_gatt, ble_connector, caplog
+    ble_device, ble_gatt, ble_connector, caplog, original
 ):
-    """Normal warning logs must expose StartNotify's cause without requiring debug logging."""
+    """Preserve subscription errors and safe D-Bus names without logging private backend bodies."""
     # 1. BlueZ rejects subscription; stopping a nonexistent session would add a misleading error.
-    original = BleakError("[org.bluez.Error.Failed] Subscription rejected")
-    ble_gatt.backend_id = "bluez"
+    ble_gatt.backend_id = BleakBackend.BLUEZ_DBUS
     ble_gatt.start_notify.side_effect = original
     ble_gatt.stop_notify.side_effect = BleakError("No notify session started")
     client = MczBleClient()
@@ -716,6 +736,7 @@ async def test_notification_failure_logs_original_backend_exception_before_clean
     with (
         caplog.at_level(logging.WARNING, logger=client_module.__name__),
         pytest.raises(BleakError) as raised,
+        patch.object(client, "_prepare_write_capacity", AsyncMock()) as prepare,
     ):
         await client.connect(ble_device)
     # 3. Cleanup disconnects exactly once without an invalid StopNotify or any exchange.
@@ -725,14 +746,139 @@ async def test_notification_failure_logs_original_backend_exception_before_clean
         for record in caplog.records
         if "BLE notification setup failed" in record.getMessage()
     )
-    assert record.exc_info is not None
+    assert record.exc_info is None
     assert record.levelno == logging.WARNING
-    assert record.exc_info[1] is original
+    if (
+        isinstance(original, BleakDBusError)
+        and original.dbus_error == "org.bluez.Error.NotConnected"
+    ):
+        assert "org.bluez.Error.NotConnected" in record.getMessage()
+    assert "private_identifier" not in caplog.text
+    assert "private device identifier" not in caplog.text
+    prepare.assert_not_awaited()
     assert "No notify session started" not in caplog.text
     ble_gatt.stop_notify.assert_not_awaited()
     ble_gatt.disconnect.assert_awaited_once()
     ble_gatt.write_gatt_char.assert_not_awaited()
     assert not client.owns_connection
+
+
+@pytest.mark.parametrize("phase", ["submitting", "waiting_for_reply", "partial_reply"])
+async def test_request_failure_logs_safe_operation_and_exchange_context(
+    connected_ble_client, ble_gatt, ble_connector, caplog, phase
+):
+    """A timeout must identify stalled submission or incomplete replies without revealing data."""
+    # 1. One owned read either stalls during submission or never receives a complete reply.
+    caplog.set_level(logging.DEBUG, logger=client_module.__name__)
+    ble_gatt.backend_id = BleakBackend.BLUEZ_DBUS
+
+    async def exchange(*args, **kwargs):
+        if phase == "submitting":
+            await asyncio.Event().wait()
+        elif phase == "partial_reply":
+            callback = ble_gatt.start_notify.await_args.args[1]
+            callback(None, bytearray(b"##\x02\x01" + b"private-payload!"))
+
+    ble_gatt.write_gatt_char.side_effect = exchange
+    # 2. The bounded read fails once and closes its session.
+    with pytest.raises(TimeoutError):
+        await connected_ble_client._request(READ_REQUEST, timeout=0.01)
+    # 3. Failure context retains useful state but no identity, frame or fragment contents.
+    request_record = next(
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("BLE request failed:")
+    )
+    exchange_record = next(
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("BLE exchange failed:")
+    )
+    assert "backend=BLUEZ_DBUS" in request_record
+    assert "function=3; register=0; word_count=1" in request_record
+    assert "write_capacity=244" in request_record
+    assert "elapsed=" in request_record
+    expected_phase = "submitting" if phase == "submitting" else "waiting_for_reply"
+    assert f"phase={expected_phase}" in exchange_record
+    assert f"submission_completed={phase != 'submitting'}" in exchange_record
+    if phase == "partial_reply":
+        assert "fragments=1/2" in exchange_record
+        assert "fragment_bytes=16" in exchange_record
+    assert ble_connector.await_args.args[1].address not in caplog.text
+    assert "private-payload" not in caplog.text
+    assert b"private-payload!".hex() not in caplog.text
+    ble_gatt.write_gatt_char.assert_awaited_once()
+    ble_gatt.disconnect.assert_awaited_once()
+    assert not connected_ble_client.owns_connection
+
+
+async def test_successful_request_has_no_failure_context(
+    connected_ble_client, ble_reply, caplog
+):
+    """Successful polling must not produce failure-only debug noise."""
+    # 1. Normal debug logging is enabled for a valid cached session.
+    caplog.set_level(logging.DEBUG, logger=client_module.__name__)
+    ble_reply(connected_ble_client, READ_REPLY)
+    # 2. Complete one acknowledged read.
+    result = await connected_ble_client.read_registers(0, 1)
+    # 3. Ordinary success emits none of the added failure diagnostics.
+    assert result == [0xABCD]
+    assert "BLE request failed:" not in caplog.text
+    assert "BLE exchange failed:" not in caplog.text
+    assert "BLE response validation failed:" not in caplog.text
+
+
+@pytest.mark.parametrize("rejection", ["encrypted_length", "modbus_function", "crc"])
+async def test_invalid_reply_logs_validation_reason_without_private_contents(
+    connected_ble_client, ble_gatt, caplog, rejection
+):
+    """A rejected reply must retain its safe reason and original error without exposing bytes."""
+    # 1. A notification contains synthetic data with one invalid frame or response field.
+    caplog.set_level(logging.DEBUG, logger=client_module.__name__)
+    private_reply = b"private-payload!"
+    notification = private_reply
+    if rejection != "encrypted_length":
+        reply = (
+            bytes.fromhex("010402abcd")
+            if rejection == "modbus_function"
+            else READ_REPLY
+        )
+        notification = connected_ble_client._build_frame(reply)
+    if rejection == "crc":
+        # Corrupt only the checksum, preserving the token and padding.
+        plaintext = bytearray(connected_ble_client._decrypt(notification))
+        plaintext[20 + len(READ_REPLY)] ^= 1
+        notification = connected_ble_client._encrypt(bytes(plaintext))
+
+    async def invalid_reply(*args, **kwargs):
+        callback = ble_gatt.start_notify.await_args.args[1]
+        callback(None, bytearray(notification))
+
+    ble_gatt.write_gatt_char.side_effect = invalid_reply
+    # 2. The same protocol rejection reaches the caller after confirmed cleanup.
+    with pytest.raises(MczBleProtocolError) as raised:
+        await connected_ble_client.read_registers(0, 1)
+    # 3. Only the fixed reason and response size are recorded, never contents.
+    expected_reason = (
+        "Unexpected Modbus response function"
+        if rejection == "modbus_function"
+        else "Invalid encrypted BLE response frame"
+    )
+    assert str(raised.value) == expected_reason
+    assert raised.value.diagnostic_reason == str(raised.value)
+    assert f"reason={expected_reason}" in caplog.text
+    if rejection == "modbus_function":
+        assert "phase=response_validation" in caplog.text
+    elif rejection == "crc":
+        assert "BLE frame rejected: CRC mismatch" in caplog.text
+    else:
+        assert "notification_bytes=16" in caplog.text
+        assert "BLE frame rejected: invalid encrypted length" in caplog.text
+    assert private_reply.decode() not in caplog.text
+    assert private_reply.hex() not in caplog.text
+    ble_gatt.write_gatt_char.assert_awaited_once()
+    ble_gatt.disconnect.assert_awaited_once()
+    assert not connected_ble_client.owns_connection
 
 
 async def test_cleanup_failure_does_not_mask_setup_error_or_allow_another_connection(

@@ -37,14 +37,18 @@ async def async_read_serial_number(client: MczBleClient) -> str:
     if len(words) != SERIAL_WORD_COUNT or any(
         type(word) is not int or not 0 <= word <= 0xFFFF for word in words
     ):
-        raise MczBleProtocolError("Invalid BLE serial-number register block")
+        raise MczBleProtocolError(
+            "Invalid BLE serial-number register block", safe_to_log=True
+        )
     raw = b"".join(struct.pack("<H", word) for word in words)
     try:
         serial = raw.split(b"\x00", 1)[0].decode("ascii").strip()
     except UnicodeDecodeError as error:
-        raise MczBleProtocolError("Invalid ASCII BLE serial number") from error
+        raise MczBleProtocolError(
+            "Invalid ASCII BLE serial number", safe_to_log=True
+        ) from error
     if not serial or any(not character.isprintable() for character in serial):
-        raise MczBleProtocolError("Invalid BLE serial number")
+        raise MczBleProtocolError("Invalid BLE serial number", safe_to_log=True)
     return serial
 
 
@@ -115,7 +119,9 @@ class MaestroBleController(MaestroBleControllerInterface):
                 await async_read_serial_number(self._lifecycle.client)
                 != self.identity.unique_code
             ):
-                raise MczBleIdentityError("BLE serial does not match the paired stove")
+                raise MczBleIdentityError(
+                    "BLE serial does not match the paired stove", safe_to_log=True
+                )
             if not self._lifecycle.client.is_connected:
                 raise MczBleConnectionError("BLE disconnected during identification")
             self._lifecycle.admitted = True
@@ -150,7 +156,9 @@ class MaestroBleController(MaestroBleControllerInterface):
             raise MczBleConnectionError("BLE identity has not been verified")
         words = await self._lifecycle.client.read_registers(address, count)
         if len(words) != count:
-            raise MczBleProtocolError("Invalid BLE register reply length")
+            raise MczBleProtocolError(
+                "Invalid BLE register reply length", safe_to_log=True
+            )
         return BleRegisterValues(address, tuple(words), datetime.now(UTC), "live")
 
     async def async_refresh_information(self) -> None:

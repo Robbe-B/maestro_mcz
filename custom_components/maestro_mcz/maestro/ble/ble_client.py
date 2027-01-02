@@ -18,7 +18,7 @@ from bleak import BleakClient
 from bleak.backends import BleakBackend
 from bleak.backends.characteristic import BleakGATTCharacteristic
 from bleak.backends.device import BLEDevice
-from bleak.exc import BleakError
+from bleak.exc import BleakDBusError, BleakError
 from bleak_retry_connector import establish_connection
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from habluetooth import HaBleakClientWrapper
@@ -42,7 +42,7 @@ _SUBSCRIBE_TIMEOUT = 10.0
 _DISCONNECT_TIMEOUT = 10.0
 _REQUEST_TIMEOUT = 8.0
 _CAPACITY_TIMEOUT = 8.0
-_SETUP_SETTLE_DELAY = 1.0
+_SETUP_SETTLE_DELAY = 2.0
 _MIN_FRAME_BYTES = 32
 
 
@@ -51,7 +51,15 @@ class MczBleConnectionError(BleakError):
 
 
 class MczBleProtocolError(BleakError):
-    """A BLE response cannot satisfy the pending request."""
+    """A BLE response cannot satisfy the pending request.
+
+    Only transport-owned validation messages explicitly opt into diagnostic logs;
+    arbitrary exception text can contain private identifiers or reply contents.
+    """
+
+    def __init__(self, *args: object, safe_to_log: bool = False) -> None:
+        super().__init__(*args)
+        self.diagnostic_reason = str(self) if safe_to_log else None
 
 
 class MczBleIdentityError(MczBleProtocolError):
@@ -73,8 +81,34 @@ class MczBleModbusError(MczBleProtocolError):
         self.function = function
         self.exception_code = exception_code
         super().__init__(
-            f"Modbus exception {exception_code:#04x} for function {function:#04x}"
+            f"Modbus exception {exception_code:#04x} for function {function:#04x}",
+            safe_to_log=True,
         )
+
+
+def ble_failure_reason(error: BaseException) -> str | None:
+    """Expose opted-in validation text or recognized D-Bus names, never backend bodies."""
+    if isinstance(error, MczBleProtocolError):
+        return error.diagnostic_reason
+    if isinstance(error, BleakDBusError) and error.dbus_error in (
+        "org.bluez.Error.NotConnected",
+        "org.bluez.Error.Failed",
+        "org.bluez.Error.InProgress",
+        "org.bluez.Error.NotPermitted",
+        "org.bluez.Error.NotSupported",
+        "org.freedesktop.DBus.Error.NoReply",
+        "org.freedesktop.DBus.Error.Timeout",
+    ):
+        return error.dbus_error
+    return None
+
+
+def _backend_name(client: BleakClient | None) -> str:
+    """Keep backend identification useful without exporting custom identifiers."""
+    if client is None:
+        return "unavailable"
+    backend = client.backend_id
+    return backend.name if isinstance(backend, BleakBackend) else "custom"
 
 
 class _OwnedBleakClient(HaBleakClientWrapper):
@@ -185,19 +219,28 @@ class MczBleClient:
     def _parse_frame(self, ciphertext: bytes) -> bytes | None:
         """Validate padding, token and CRC without assuming a firmware counter echo."""
         if len(ciphertext) < 32 or len(ciphertext) % 16:
+            _LOGGER.debug(
+                "BLE frame rejected: invalid encrypted length (%s bytes)",
+                len(ciphertext),
+            )
             return None
         plain = self._decrypt(ciphertext)
         if plain[4:20] != _TOKEN:
             # Invalid reply content does not establish a permanent authentication rejection.
-            raise MczBleProtocolError("Unexpected token in BLE response")
+            raise MczBleProtocolError(
+                "Unexpected token in BLE response", safe_to_log=True
+            )
         padding = plain[-1]
         if not 1 <= padding <= 16 or plain[-padding:] != bytes([padding]) * padding:
+            _LOGGER.debug("BLE frame rejected: invalid padding")
             return None
         body = plain[20:-padding]
         if len(body) < 4:
+            _LOGGER.debug("BLE frame rejected: truncated plaintext")
             return None
         pdu, crc = body[:-2], body[-2:]
         if self._crc16(pdu) != struct.unpack("<H", crc)[0]:
+            _LOGGER.debug("BLE frame rejected: CRC mismatch")
             return None
         return pdu
 
@@ -209,25 +252,39 @@ class MczBleClient:
         """Retain the verified ##, total-count, one-based-index fragment format."""
         if not raw.startswith(b"##"):
             if self._fragments:
-                raise MczBleProtocolError("Unframed response interrupted BLE fragments")
+                raise MczBleProtocolError(
+                    "Unframed response interrupted BLE fragments", safe_to_log=True
+                )
             if len(raw) > _MAX_RESPONSE_BYTES:
-                raise MczBleProtocolError("BLE response exceeds Modbus frame limit")
+                raise MczBleProtocolError(
+                    "BLE response exceeds Modbus frame limit", safe_to_log=True
+                )
             return raw
         if len(raw) <= 4:
-            raise MczBleProtocolError("Incomplete BLE fragment header or payload")
+            raise MczBleProtocolError(
+                "Incomplete BLE fragment header or payload", safe_to_log=True
+            )
         count, index = raw[2:4]
         if not count or not 1 <= index <= count:
-            raise MczBleProtocolError("Invalid BLE fragment count or index")
+            raise MczBleProtocolError(
+                "Invalid BLE fragment count or index", safe_to_log=True
+            )
         if self._fragments:
             if count != self._fragment_count or index != len(self._fragments) + 1:
-                raise MczBleProtocolError("Inconsistent or out-of-order BLE fragments")
+                raise MczBleProtocolError(
+                    "Inconsistent or out-of-order BLE fragments", safe_to_log=True
+                )
         elif index != 1:
-            raise MczBleProtocolError("BLE response did not start with fragment one")
+            raise MczBleProtocolError(
+                "BLE response did not start with fragment one", safe_to_log=True
+            )
         else:
             self._fragment_count = count
         self._fragments.append(raw[4:])
         if sum(map(len, self._fragments)) > _MAX_RESPONSE_BYTES:
-            raise MczBleProtocolError("BLE fragments exceed Modbus frame limit")
+            raise MczBleProtocolError(
+                "BLE fragments exceed Modbus frame limit", safe_to_log=True
+            )
         if index != count:
             return None
         frame = b"".join(self._fragments)
@@ -247,38 +304,61 @@ class MczBleClient:
                 return
             pdu = self._parse_frame(frame)
             if pdu is None:
-                raise MczBleProtocolError("Invalid encrypted BLE response frame")
+                raise MczBleProtocolError(
+                    "Invalid encrypted BLE response frame", safe_to_log=True
+                )
             pending.set_result(pdu)
         except MczBleProtocolError as error:
+            _LOGGER.debug(
+                "BLE response validation failed: reason=%s; notification_bytes=%s; "
+                "fragments=%s/%s",
+                ble_failure_reason(error) or "unavailable",
+                len(raw),
+                len(self._fragments),
+                self._fragment_count,
+            )
             self._reset_fragments()
             pending.set_exception(error)
 
     @staticmethod
     def _validate_response(request: bytes, response: bytes) -> None:
         if len(response) < 2:
-            raise MczBleProtocolError("Truncated Modbus response")
+            raise MczBleProtocolError("Truncated Modbus response", safe_to_log=True)
         if response[0] != _MODBUS_SLAVE:
-            raise MczBleProtocolError("Unexpected Modbus response slave")
+            raise MczBleProtocolError(
+                "Unexpected Modbus response slave", safe_to_log=True
+            )
         function = request[1]
         if response[1] == function | 0x80:
             if len(response) != 3:
-                raise MczBleProtocolError("Malformed Modbus exception response")
+                raise MczBleProtocolError(
+                    "Malformed Modbus exception response", safe_to_log=True
+                )
             raise MczBleModbusError(function, response[2])
         if response[1] != function:
-            raise MczBleProtocolError("Unexpected Modbus response function")
+            raise MczBleProtocolError(
+                "Unexpected Modbus response function", safe_to_log=True
+            )
         if function == 0x06:
             if response != request:
-                raise MczBleProtocolError("Modbus write address or value echo mismatch")
+                raise MczBleProtocolError(
+                    "Modbus write address or value echo mismatch", safe_to_log=True
+                )
         elif function == 0x10:
             if response != request[:6]:
-                raise MczBleProtocolError("Modbus write address or count echo mismatch")
+                raise MczBleProtocolError(
+                    "Modbus write address or count echo mismatch", safe_to_log=True
+                )
         else:
             if len(response) < 3:
-                raise MczBleProtocolError("Missing Modbus response byte count")
+                raise MczBleProtocolError(
+                    "Missing Modbus response byte count", safe_to_log=True
+                )
             expected = int.from_bytes(request[4:6], "big") * 2
             if response[2] != expected or len(response) != expected + 3:
                 raise MczBleProtocolError(
-                    "Modbus response register count or length mismatch"
+                    "Modbus response register count or length mismatch",
+                    safe_to_log=True,
                 )
 
     async def _request(self, pdu: bytes, timeout: float = _REQUEST_TIMEOUT) -> bytes:
@@ -294,31 +374,65 @@ class MczBleClient:
             self._pending = pending
             self._reset_fragments()
             answered = False
+            started = asyncio.get_running_loop().time()
+            phase = "preparing"
+            capacity: int | None = None
+            failure: BaseException | None = None
             try:
                 frame = self._build_frame(pdu)
                 characteristic = client.services.get_characteristic(_CHAR_WRITE)
                 if characteristic is None:
                     raise MczBleConfigurationError(
-                        "MCZ write characteristic is missing"
+                        "MCZ write characteristic is missing", safe_to_log=True
                     )
                 capacity = max(
                     characteristic.max_write_without_response_size,
                     self._acquired_write_capacity or 0,
                 )
                 self._validate_write_capacity(capacity, len(frame))
+                phase = "exchange"
                 # Bound GATT submission too: its failure does not prove a write was not executed.
                 async with asyncio.timeout(timeout):
                     response = await self._exchange(
                         client, characteristic, frame, pending
                     )
                 try:
+                    phase = "response_validation"
                     self._validate_response(pdu, response)
                 except MczBleModbusError:
                     answered = True
                     raise
                 answered = True
                 return response
+            except (BleakError, TimeoutError, asyncio.CancelledError) as error:
+                failure = error
+                raise
             finally:
+                if not answered:
+                    function = pdu[1] if len(pdu) >= 2 else None
+                    register = None
+                    word_count = None
+                    if len(pdu) >= 6:
+                        register = int.from_bytes(pdu[2:4], "big")
+                        word_count = (
+                            1 if function == 0x06 else int.from_bytes(pdu[4:6], "big")
+                        )
+                    _LOGGER.debug(
+                        "BLE request failed: backend=%s; phase=%s; function=%s; "
+                        "register=%s; word_count=%s; elapsed=%.3fs; write_capacity=%s; "
+                        "error_type=%s; reason=%s",
+                        _backend_name(client),
+                        phase,
+                        function,
+                        register,
+                        word_count,
+                        asyncio.get_running_loop().time() - started,
+                        capacity,
+                        type(failure).__name__
+                        if failure is not None
+                        else "unavailable",
+                        ble_failure_reason(failure) if failure is not None else None,
+                    )
                 self._pending = None
                 self._reset_fragments()
                 if not pending.done():
@@ -340,6 +454,9 @@ class MczBleClient:
         write = asyncio.create_task(
             client.write_gatt_char(characteristic, frame, response=False)
         )
+        started = asyncio.get_running_loop().time()
+        phase = "submitting"
+        complete = False
         try:
             await asyncio.wait((write, pending), return_when=asyncio.FIRST_COMPLETED)
             if (
@@ -350,8 +467,26 @@ class MczBleClient:
             ):
                 return pending.result()
             await write
-            return await pending
+            phase = "waiting_for_reply"
+            response = await pending
+            complete = True
+            return response
         finally:
+            if not complete:
+                _LOGGER.debug(
+                    "BLE exchange failed: phase=%s; elapsed=%.3fs; "
+                    "submission_completed=%s; reply_done=%s; reply_cancelled=%s; "
+                    "fragments=%s/%s; "
+                    "fragment_bytes=%s",
+                    phase,
+                    asyncio.get_running_loop().time() - started,
+                    phase == "waiting_for_reply",
+                    pending.done(),
+                    pending.cancelled(),
+                    len(self._fragments),
+                    self._fragment_count,
+                    sum(map(len, self._fragments)),
+                )
             if not write.done():
                 write.cancel()
                 await asyncio.gather(write, return_exceptions=True)
@@ -423,7 +558,9 @@ class MczBleClient:
         session = object()
         self._session = session
         created_client: BleakClient | None = None
-        subscribed = False
+        setup_complete = False
+        phase = "connection"
+        started = asyncio.get_running_loop().time()
 
         def remember_client(client: BleakClient) -> None:
             nonlocal created_client
@@ -448,39 +585,52 @@ class MczBleClient:
                 )
                 created_client = client
                 self._client = client
-                await self._prepare_write_capacity(client, session)
+                phase = "settling"
                 await asyncio.sleep(_SETUP_SETTLE_DELAY)
                 if not client.is_connected or self._session is not session:
                     raise MczBleConnectionError(
                         "BLE stove disconnected during connection settling"
                     )
-                try:
-                    async with asyncio.timeout(_SUBSCRIBE_TIMEOUT):
-                        await client.start_notify(_CHAR_NOTIFY, notified)
-                except (BleakError, TimeoutError):
-                    _LOGGER.warning(
-                        "BLE notification setup failed using backend %s",
-                        client.backend_id,
-                        exc_info=True,
-                    )
-                    raise
+                phase = "notification"
+                async with asyncio.timeout(_SUBSCRIBE_TIMEOUT):
+                    await client.start_notify(_CHAR_NOTIFY, notified)
                 self._notifying_client = client
                 if not client.is_connected or self._session is not session:
                     raise MczBleConnectionError(
                         "BLE stove disconnected during notification setup"
                     )
-                subscribed = True
+                phase = "write_capacity"
+                await self._prepare_write_capacity(client, session)
+                setup_complete = True
+        except (BleakError, TimeoutError) as error:
+            _LOGGER.warning(
+                "BLE %s setup failed using backend %s (%s; reason=%s)",
+                phase.replace("_", " "),
+                _backend_name(created_client),
+                type(error).__name__,
+                ble_failure_reason(error) or "unavailable",
+            )
+            raise
         finally:
-            if not subscribed:
+            if not setup_complete:
+                _LOGGER.debug(
+                    "BLE setup failure context: phase=%s; elapsed=%.3fs; subscribed=%s",
+                    phase,
+                    asyncio.get_running_loop().time() - started,
+                    created_client is not None
+                    and self._notifying_client is created_client,
+                )
                 await self._close_after_failure(created_client, session)
 
     async def _prepare_write_capacity(
         self, client: BleakClient, session: object
     ) -> None:
-        """Confirm capacity before subscribing or submitting the first identity request."""
+        """Confirm capacity after subscription but before the first identity request."""
         characteristic = client.services.get_characteristic(_CHAR_WRITE)
         if characteristic is None:
-            raise MczBleConfigurationError("MCZ write characteristic is missing")
+            raise MczBleConfigurationError(
+                "MCZ write characteristic is missing", safe_to_log=True
+            )
         capacity = characteristic.max_write_without_response_size
         if capacity == 20 and client.backend_id == BleakBackend.BLUEZ_DBUS:
             capacity = await self._acquire_bluez_write_capacity(
@@ -502,7 +652,8 @@ class MczBleClient:
                 raise MczBleConfigurationError(
                     f"MCZ requires a {_MIN_FRAME_BYTES}-byte GATT write; this "
                     f"connection still reports {capacity}. "
-                    "Outbound fragmentation is not implemented"
+                    "Outbound fragmentation is not implemented",
+                    safe_to_log=True,
                 ) from error
         self._validate_write_capacity(capacity, _MIN_FRAME_BYTES)
 
@@ -512,7 +663,8 @@ class MczBleClient:
         if capacity < required:
             raise MczBleConfigurationError(
                 f"MCZ requires a {required}-byte GATT write; this "
-                f"connection supports {capacity}. Outbound fragmentation is not implemented"
+                f"connection supports {capacity}. Outbound fragmentation is not implemented",
+                safe_to_log=True,
             )
 
     async def _acquire_bluez_write_capacity(
@@ -530,7 +682,9 @@ class MczBleClient:
         backend = cast("BleakClientBlueZDBus", client._backend)
         services = backend.services
         if services is None:
-            raise MczBleConfigurationError("BlueZ service discovery has not completed")
+            raise MczBleConfigurationError(
+                "BlueZ service discovery has not completed", safe_to_log=True
+            )
         selected = next(
             (
                 candidate
@@ -545,7 +699,8 @@ class MczBleClient:
             or selected.handle != characteristic.handle
         ):
             raise MczBleConfigurationError(
-                "Cannot acquire BlueZ MTU through the MCZ write characteristic"
+                "Cannot acquire BlueZ MTU through the MCZ write characteristic",
+                safe_to_log=True,
             )
         async with asyncio.timeout(_CAPACITY_TIMEOUT):
             await backend._acquire_mtu()
@@ -557,7 +712,9 @@ class MczBleClient:
             raise MczBleConnectionError("BLE session changed during MTU acquisition")
         mtu = backend.mtu_size
         if type(mtu) is not int or mtu < 23:
-            raise MczBleConfigurationError("BlueZ returned an invalid negotiated MTU")
+            raise MczBleConfigurationError(
+                "BlueZ returned an invalid negotiated MTU", safe_to_log=True
+            )
         return min(mtu - 3, 512)
 
     def _on_disconnected(self, session: object, client: BleakClient) -> None:
@@ -592,7 +749,11 @@ class MczBleClient:
                     async with asyncio.timeout(_DISCONNECT_TIMEOUT):
                         await client.stop_notify(_CHAR_NOTIFY)
                 except (BleakError, TimeoutError) as error:
-                    _LOGGER.debug("BLE unsubscribe failed; disconnecting: %s", error)
+                    _LOGGER.debug(
+                        "BLE unsubscribe failed; disconnecting (%s; reason=%s)",
+                        type(error).__name__,
+                        ble_failure_reason(error) or "unavailable",
+                    )
         finally:
             if self._notifying_client is client:
                 self._notifying_client = None
@@ -605,7 +766,10 @@ class MczBleClient:
                 # The backend can settle its link in finally and still raise
                 # because the remote disconnect request itself failed.
                 _LOGGER.debug(
-                    "BLE disconnect request failed after confirmed release: %s", error
+                    "BLE disconnect request failed after confirmed release "
+                    "(%s; reason=%s)",
+                    type(error).__name__,
+                    ble_failure_reason(error) or "unavailable",
                 )
 
     async def _cleanup(self, client: BleakClient) -> None:
@@ -636,7 +800,10 @@ class MczBleClient:
                 await self._cleanup(client)
             except (BleakError, TimeoutError) as error:
                 _LOGGER.warning(
-                    "BLE cleanup after failed exchange or connection failed: %s", error
+                    "BLE cleanup failed after unsuccessful exchange or connection "
+                    "(%s; reason=%s)",
+                    type(error).__name__,
+                    ble_failure_reason(error) or "unavailable",
                 )
 
     async def disconnect(self) -> None:
@@ -673,10 +840,11 @@ class MczBleClient:
 
     @property
     def is_connected(self) -> bool:
-        """Require a complete notification subscription for an exchange-ready session."""
+        """Require subscription and completed setup for an exchange-ready session."""
         client = self._client
         return (
             client is not None
+            and self._connect_task is None
             and self._notifying_client is client
             and client.is_connected
         )

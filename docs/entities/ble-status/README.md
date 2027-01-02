@@ -17,10 +17,10 @@ acquiring readings**. Ordinary readings may be unavailable during the handover.
 **Connected** means identity verification and the complete initial acquisition
 succeeded, not that every feature is supported.
 
-**Connecting** includes confirming the Bluetooth connection's communication
-capacity and a one-second settling pause before identity verification and the
-initial readings. A connection that cannot carry a complete request is not
-reported as connected.
+**Connecting** includes a two-second settling pause, notification setup and
+confirming the Bluetooth connection's communication capacity before identity
+verification and the initial readings. A connection that cannot carry a complete
+request is not reported as connected.
 
 | Status | Meaning |
 |---|---|
