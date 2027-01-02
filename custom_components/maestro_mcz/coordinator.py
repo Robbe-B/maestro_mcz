@@ -58,6 +58,7 @@ from .maestro.ble.ble_client import (
     MczBleIdentityError,
     MczBleModbusError,
     MczBleProtocolError,
+    ble_failure_reason,
 )
 from .maestro.ble.controller.controller import MaestroBleController
 from .maestro.ble.data import MEASUREMENT_BLOCKS, BleData
@@ -1208,12 +1209,14 @@ class MczAccountCoordinator(DataUpdateCoordinator[None]):
                 outcome,
             )
         else:
+            detail = ble_failure_reason(error)
             _LOGGER.warning(
-                "BLE update for %s failed during %s (%s, %s); %s",
+                "BLE update for %s failed during %s (%s, %s)%s; %s",
                 self.stoves[code].Name,
                 failure.stage.replace("_", " "),
                 failure.category,
                 type(error).__name__,
+                f"; reason: {detail}" if detail is not None else "",
                 outcome,
             )
 

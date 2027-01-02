@@ -5954,6 +5954,20 @@ async def test_status_sensor_uses_owned_queue_and_clears_cancelled_progress(
             "connection",
             id="sanitized-backend",
         ),
+        pytest.param(
+            Mode.BLE_WITH_CLOUD_FAILOVER,
+            MczBleProtocolError("private backend detail"),
+            "protocol",
+            id="sanitized-protocol",
+        ),
+        pytest.param(
+            Mode.BLE_WITH_CLOUD_FAILOVER,
+            MczBleProtocolError(
+                "Invalid encrypted BLE response frame", safe_to_log=True
+            ),
+            "protocol",
+            id="safe-protocol-reason",
+        ),
     ],
 )
 async def test_failover_logs_safe_cause_and_observed_recovery_once(
@@ -5981,6 +5995,8 @@ async def test_failover_logs_safe_cause_and_observed_recovery_once(
     assert category in failures[0]
     assert type(error).__name__ in failures[0]
     assert "private backend detail" not in caplog.text
+    if isinstance(error, MczBleProtocolError) and error.diagnostic_reason is not None:
+        assert f"reason: {error.diagnostic_reason}" in failures[0]
     assert "BLE retry scheduled" in failures[0]
     assert (
         "no active source"

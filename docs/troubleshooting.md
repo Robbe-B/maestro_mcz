@@ -86,7 +86,10 @@ If setup fails while enabling Bluetooth notifications, download the logs from
 failed** includes the original exception and traceback without requiring debug
 logging; a later cleanup message is not necessarily its cause.
 For additional connection details, enable **debug logging** from the integration's
-menu and reproduce one failed attempt. Review logs for private details before sharing them.
+menu and reproduce one failed attempt. BLE failure details distinguish connection
+setup, an unfinished send operation and an incomplete reply. When known, warnings
+also explain which response or identity check failed.
+Review logs for private details before sharing them.
 
 Home Assistant's Bluetooth map shows received advertisements and their source,
 not proof of an active stove connection. A confirmed pairing identifies the
