@@ -470,6 +470,9 @@
       "exhaust_temperature": {
         "name": "Rookgastemperatuur"
       },
+      "power_level": {
+        "name": "Vermogensniveau"
+      },
       "board_temperature": {
         "name": "Printplaattemperatuur"
       },

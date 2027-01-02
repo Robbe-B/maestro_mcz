@@ -69,6 +69,7 @@ SCALAR_FEATURES = {
         FeatureDefinition("puffer_temperature", ValueKind.NUMBER, "celsius"),
         FeatureDefinition("wifi_probe_temperature", ValueKind.NUMBER, "celsius"),
         FeatureDefinition("current_mode", ValueKind.TEXT),
+        FeatureDefinition("power_level", ValueKind.INTEGER),
         FeatureDefinition("exhaust_temperature", ValueKind.NUMBER, "celsius"),
         FeatureDefinition("board_temperature", ValueKind.NUMBER, "celsius"),
         FeatureDefinition("exhaust_fan_speed", ValueKind.NUMBER, "rpm"),

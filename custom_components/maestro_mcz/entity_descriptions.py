@@ -582,6 +582,14 @@ ENTITY_DESCRIPTIONS = {
         state_class=None,
         enabled_by_default=True,
     ),
+    "power_level": StoveEntityDescription(
+        identity_suffix="power_level",
+        name="Power level",
+        translation_key="power_level",
+        display_precision=0,
+        state_class=SensorStateClass.MEASUREMENT,
+        enabled_by_default=True,
+    ),
     "exhaust_temperature": StoveEntityDescription(
         identity_suffix="temp_fumi",
         name="Exhaust temperature",

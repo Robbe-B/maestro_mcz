@@ -488,6 +488,9 @@
       "active_actual": {
         "name": "Aire de combustión"
       },
+      "power_level": {
+        "name": "Nivel de potencia"
+      },
       "active_setpoint": {
         "name": "Consigna de aire de combustión"
       },

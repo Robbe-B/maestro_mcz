@@ -488,6 +488,9 @@
       "active_actual": {
         "name": "Verbrennungsluft"
       },
+      "power_level": {
+        "name": "Leistungsstufe"
+      },
       "active_setpoint": {
         "name": "Verbrennungsluft Sollwert"
       },

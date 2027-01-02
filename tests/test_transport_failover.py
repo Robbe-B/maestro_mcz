@@ -7573,7 +7573,8 @@ async def test_ble_only_offline_restart(hass, entry, controller, pilot, bounds):
     controller.get_consumption_for_stove.assert_not_awaited()
     controller.get_counters_for_stove.assert_not_awaited()
     assert all(source.counters is None for source in coordinator.cloud_sources.values())
-    assert len(coordinator.stoves[CODE].features.readings) == 19
+    assert len(coordinator.stoves[CODE].features.readings) == 20
+    assert hass.states.get("sensor.living_room_power_level").state == "0"
     assert hass.states.get("sensor.living_room_ignition_count").state == "0"
     assert (
         coordinator.transports[CODE].features.readings[0].sources["ble"].value == -3.2
@@ -8020,6 +8021,7 @@ async def test_ble_update_reads_shared_blocks_and_keeps_the_temperature_operatio
         "active_database",
         "room_temperature",
         "current_mode",
+        "power_level",
         "current_state",
         "exhaust_temperature",
         "board_temperature",
@@ -8036,6 +8038,10 @@ async def test_ble_update_reads_shared_blocks_and_keeps_the_temperature_operatio
         "alarm",
     }
     assert snapshot["state"]["current_mode"]["value"] is None
+    assert snapshot["state"]["power_level"]["value"] == 0
+    assert (
+        snapshot["state"]["power_level"]["captured_at"] == block.captured_at.isoformat()
+    )
     retained_operation = next(
         feature.operation
         for feature in coordinator.stoves[CODE].features.readings
@@ -8090,11 +8096,12 @@ async def test_declared_readings_share_acquisition_and_export_without_special_ca
         call(900, 11),
     ]
     assert clients[0].read_registers.await_count == before_export
-    assert len(state.features.readings) == 20
+    assert len(state.features.readings) == 21
     assert [item.operation for item in state.features.readings] == retained_operations
     assert [item.operation.value for item in state.features.readings] == [
         -3.2,
         None,
+        0,
         "standby",
         182.3,
         38.0,
@@ -8124,6 +8131,7 @@ async def test_declared_readings_share_acquisition_and_export_without_special_ca
         "active_database",
         "room_temperature",
         "current_mode",
+        "power_level",
         "current_state",
         "exhaust_temperature",
         "board_temperature",
@@ -8144,6 +8152,8 @@ async def test_declared_readings_share_acquisition_and_export_without_special_ca
     assert snapshot["state"]["room_temperature"]["value"] == -3.2
     captured = state.source.controller.data.registers[0].captured_at.isoformat()
     assert snapshot["state"]["synthetic_reading"]["captured_at"] == captured
+    assert snapshot["state"]["power_level"]["value"] == 0
+    assert snapshot["state"]["power_level"]["captured_at"] == captured
     assert snapshot["registers"][0]["values"] == words
 
 
@@ -8316,6 +8326,7 @@ async def test_exhaust_uses_existing_entity_and_its_own_capture(
 @pytest.mark.parametrize(
     "key,source,entity_name,cloud_value,ble_value",
     [
+        ("power_level", "potenza_att", "power_level", 4, "0"),
         ("exhaust_temperature", "temp_fumi", "exhaust_temperature", 145, "182.3"),
         ("board_temperature", "temp_scheda", "board_temperature", 27, "38.0"),
         (
@@ -8582,7 +8593,7 @@ async def test_extra_block_failure_invalidates_the_whole_update(
 async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
     hass, entry, pilot, monkeypatch, caplog, mode_word, expected_mode
 ):
-    """Readings share one status request plus exhaust; unknown modes affect only the mode sensor."""
+    """Mode and power share one batch; an unknown mode must not hide the independent power reading."""
     # 1. A paired stove has the ordinary sensors, with different words beside the mode.
     monkeypatch.setattr(binding_types, "_WARNED_MODE_CODES", set())
     start, clients, _, _ = pilot
@@ -8590,6 +8601,7 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
     state = coordinator.transports[CODE]
     retained_operations = [item.operation for item in state.features.readings]
     words = [0] * 67
+    words[3] = 0x0301
     words[6] = 0xFFE0
     words[13:16] = [4, mode_word, 2]
     clients[0].read_registers.reset_mock()
@@ -8610,7 +8622,7 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
         call(1789, 2),
         call(900, 11),
     ]
-    assert len(state.features.readings) == 19
+    assert len(state.features.readings) == 20
     assert [item.operation for item in state.features.readings] == retained_operations
     assert all(
         item.sources["ble"].data is state.source.controller.data
@@ -8619,6 +8631,7 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
     assert [item.operation.value for item in state.features.readings] == [
         -3.2,
         expected_mode,
+        3,
         "power-on",
         182.3,
         38.0,
@@ -8639,12 +8652,17 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
     mode_sensor = hass.states.get("sensor.living_room_current_mode")
     assert mode_sensor.state == (expected_mode or "unavailable")
     assert mode_sensor.attributes["friendly_name"] == "Living Room Current mode"
+    power_sensor = hass.states.get("sensor.living_room_power_level")
+    assert power_sensor.state == "3"
+    assert power_sensor.attributes["friendly_name"] == "Living Room Power level"
+    assert "unit_of_measurement" not in power_sensor.attributes
     assert set(snapshot["state"]) == {
         "panel_firmware",
         "motherboard_firmware",
         "active_database",
         "room_temperature",
         "current_mode",
+        "power_level",
         "current_state",
         "exhaust_temperature",
         "board_temperature",
@@ -8661,9 +8679,11 @@ async def test_real_ble_readings_share_one_batch_and_existing_ha_sensors(
         "alarm",
     }
     assert snapshot["state"]["current_mode"]["value"] == expected_mode
+    assert snapshot["state"]["power_level"]["value"] == 3
     assert snapshot["state"]["room_temperature"]["value"] == -3.2
     captured_at = state.source.controller.data.registers[0].captured_at.isoformat()
     assert snapshot["state"]["current_mode"]["captured_at"] == captured_at
+    assert snapshot["state"]["power_level"]["captured_at"] == captured_at
     assert snapshot["state"]["room_temperature"]["captured_at"] == captured_at
     assert snapshot["registers"][0]["values"] == words
     assert snapshot["available"]
